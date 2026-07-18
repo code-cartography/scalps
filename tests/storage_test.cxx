@@ -40,6 +40,13 @@ scalps::DefinitionRecord make_record(std::string usr = "usr-b") {
     };
 }
 
+scalps::IndexIdentity make_identity(std::string hash = "sha256:old-hash") {
+    scalps::IndexIdentity identity;
+    identity.compilation_database_hash = std::move(hash);
+    identity.source_revision = "0123456789abcdef";
+    return identity;
+}
+
 void expect_equal(const scalps::DefinitionRecord &actual,
                   const scalps::DefinitionRecord &expected,
                   std::string_view message) {
@@ -58,6 +65,8 @@ void test_creation_and_round_trip(const std::filesystem::path &path) {
     scalps::DefinitionStorage storage(path);
     expect(storage.schema_version() == scalps::storage_schema_version,
            "new databases have the current schema version");
+    expect(!storage.index_identity().has_value(),
+           "new databases are distinguished from completed indexes");
 
     auto later = make_record();
     auto earlier = make_record("usr-a");
@@ -79,6 +88,127 @@ void test_creation_and_round_trip(const std::filesystem::path &path) {
     expect(records.size() == 2, "committed definitions are retrieved");
     expect_equal(records[0], earlier, "definitions use stable identity order");
     expect_equal(records[1], later, "all evidence fields survive a round trip");
+}
+
+void test_complete_index_replacement(const std::filesystem::path &path) {
+    remove_database(path);
+    const auto old_record = make_record("usr-old");
+    const auto old_identity = make_identity();
+    auto new_record = make_record("usr-new");
+    new_record.qualified_name = "fixture::replacement";
+    new_record.unqualified_name = "replacement";
+    new_record.identifier_tokens.clear();
+    new_record.direct_calls.clear();
+    new_record.referenced_fields.clear();
+    new_record.referenced_types.clear();
+    auto new_identity = make_identity("sha256:new-hash");
+    new_identity.extractor_version = 2;
+    new_identity.ranking_configuration_version = 3;
+
+    {
+        scalps::DefinitionStorage storage(path);
+        storage.replace_index({old_record}, old_identity);
+        expect(storage.definitions() ==
+                   std::vector<scalps::DefinitionRecord>{old_record},
+               "the first replacement stores definitions");
+        expect(storage.index_identity() == old_identity,
+               "the first replacement stores complete identity metadata");
+
+        storage.replace_index({new_record}, new_identity);
+        expect(storage.definitions() ==
+                   std::vector<scalps::DefinitionRecord>{new_record},
+               "replacement removes stale definitions and evidence");
+        expect(storage.index_identity() == new_identity,
+               "replacement changes identity with definitions");
+    }
+
+    scalps::DefinitionStorage reopened(path);
+    expect(reopened.definitions() ==
+               std::vector<scalps::DefinitionRecord>{new_record},
+           "replacement definitions survive reopening");
+    expect(reopened.index_identity() == new_identity,
+           "replacement identity survives reopening");
+}
+
+void test_empty_replacement_and_optional_revision(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    scalps::DefinitionStorage storage(path);
+    storage.replace_index({make_record()}, make_identity());
+
+    auto identity = make_identity("sha256:empty-index");
+    identity.source_revision.reset();
+    storage.replace_index({}, identity);
+
+    expect(storage.definitions().empty(),
+           "an empty replacement removes every stale definition");
+    expect(storage.index_identity() == identity,
+           "an empty replacement remains a complete index");
+}
+
+void test_failed_replacement_preserves_previous_index(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    scalps::DefinitionStorage storage(path);
+    const auto old_record = make_record("usr-old");
+    const auto old_identity = make_identity();
+    storage.replace_index({old_record}, old_identity);
+
+    const auto duplicate = make_record("usr-duplicate");
+    bool rejected_duplicate = false;
+    try {
+        storage.replace_index({duplicate, duplicate},
+                              make_identity("sha256:duplicate"));
+    } catch (const scalps::StorageError &error) {
+        rejected_duplicate = error.primary_code() == SQLITE_CONSTRAINT;
+    }
+    expect(rejected_duplicate,
+           "a replacement with duplicate definitions is rejected");
+    expect(storage.definitions() ==
+               std::vector<scalps::DefinitionRecord>{old_record},
+           "a failed replacement restores definitions removed earlier");
+    expect(storage.index_identity() == old_identity,
+           "a failed replacement restores the previous identity");
+
+    auto invalid_evidence = make_record("usr-invalid");
+    invalid_evidence.direct_calls.push_back(std::string("before\0after", 12));
+    bool rejected_evidence = false;
+    try {
+        storage.replace_index({invalid_evidence},
+                              make_identity("sha256:invalid"));
+    } catch (const scalps::StorageError &error) {
+        rejected_evidence = error.code() == SQLITE_MISMATCH;
+    }
+    expect(rejected_evidence, "invalid evidence aborts a complete replacement");
+    expect(storage.definitions() ==
+               std::vector<scalps::DefinitionRecord>{old_record},
+           "invalid evidence leaves the previous definitions usable");
+    expect(storage.index_identity() == old_identity,
+           "invalid evidence leaves the previous identity usable");
+}
+
+void test_invalid_identity_preserves_previous_index(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    scalps::DefinitionStorage storage(path);
+    const auto old_record = make_record("usr-old");
+    const auto old_identity = make_identity();
+    storage.replace_index({old_record}, old_identity);
+
+    auto invalid = make_identity();
+    invalid.compilation_database_hash.clear();
+    bool rejected = false;
+    try {
+        storage.replace_index({}, invalid);
+    } catch (const scalps::StorageError &error) {
+        rejected = error.code() == SQLITE_MISMATCH;
+    }
+    expect(rejected, "an incomplete replacement identity is rejected");
+    expect(storage.definitions() ==
+               std::vector<scalps::DefinitionRecord>{old_record},
+           "identity validation happens before definitions are removed");
+    expect(storage.index_identity() == old_identity,
+           "identity validation leaves previous metadata unchanged");
 }
 
 void test_uncommitted_transaction_rolls_back(
@@ -217,6 +347,62 @@ void overwrite_schema_version(const std::filesystem::path &path,
            "test database closes cleanly");
 }
 
+void execute_sql(const std::filesystem::path &path, const char *sql,
+                 std::string_view message) {
+    sqlite3 *database = nullptr;
+    expect(sqlite3_open(path.string().c_str(), &database) == SQLITE_OK,
+           "test can open the database for metadata changes");
+    expect(sqlite3_exec(database, sql, nullptr, nullptr, nullptr) == SQLITE_OK,
+           message);
+    expect(sqlite3_close(database) == SQLITE_OK,
+           "metadata test database closes cleanly");
+}
+
+void expect_open_rejected(const std::filesystem::path &path,
+                          std::string_view message) {
+    bool rejected = false;
+    try {
+        scalps::DefinitionStorage storage(path);
+    } catch (const scalps::StorageError &error) {
+        rejected = error.code() == SQLITE_SCHEMA;
+    }
+    expect(rejected, message);
+}
+
+void test_incomplete_and_malformed_identity_is_rejected(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    {
+        scalps::DefinitionStorage storage(path);
+    }
+    execute_sql(path,
+                "INSERT INTO metadata (key, value) "
+                "VALUES ('extractor_version', '1')",
+                "test can create partial index identity metadata");
+    expect_open_rejected(path, "partial index identity metadata is rejected");
+
+    remove_database(path);
+    {
+        scalps::DefinitionStorage storage(path);
+        storage.replace_index({}, make_identity());
+    }
+    execute_sql(path,
+                "UPDATE metadata SET value = 'not-an-integer' "
+                "WHERE key = 'extractor_version'",
+                "test can damage an identity version");
+    expect_open_rejected(path, "malformed index identity metadata is rejected");
+
+    remove_database(path);
+    {
+        scalps::DefinitionStorage storage(path);
+    }
+    execute_sql(path,
+                "INSERT INTO metadata (key, value) "
+                "VALUES ('unexpected_key', 'value')",
+                "test can create unknown identity metadata");
+    expect_open_rejected(path, "unknown index identity metadata is rejected");
+}
+
 void test_unsupported_and_malformed_versions(
     const std::filesystem::path &path) {
     remove_database(path);
@@ -330,6 +516,10 @@ int main(int argc, char **argv) {
     const std::filesystem::path path = argv[1];
     std::filesystem::create_directories(path.parent_path());
     test_creation_and_round_trip(path);
+    test_complete_index_replacement(path);
+    test_empty_replacement_and_optional_revision(path);
+    test_failed_replacement_preserves_previous_index(path);
+    test_invalid_identity_preserves_previous_index(path);
     test_uncommitted_transaction_rolls_back(path);
     test_insert_without_outer_transaction_persists(path);
     test_transaction_keeps_storage_alive(path);
@@ -337,6 +527,7 @@ int main(int argc, char **argv) {
     test_failure_rolls_back_complete_record(path);
     test_embedded_nul_is_rejected(path);
     test_unsupported_and_malformed_versions(path);
+    test_incomplete_and_malformed_identity_is_rejected(path);
     test_incomplete_schema_is_rejected(path);
     test_concurrent_schema_creation(path);
     remove_database(path);

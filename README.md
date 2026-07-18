@@ -185,7 +185,7 @@ Verification: focused fixtures cover namespaces, sibling methods, overloads, inl
 
    Merge identical header appearances by USR and normalized spelled location, combine relationship fields in a stable order, and diagnose conflicting records instead of choosing one silently.
 
-7. `storage: replace the complete index atomically`
+7. `storage: replace the complete index atomically` ✅ Done
 
    Write definitions and index identity in one full replacement, remove stale records only on success, and preserve the previous usable index after an extraction or database failure. Store the schema and extractor versions, compilation-database hash, ranking configuration version, and source revision when available.
 

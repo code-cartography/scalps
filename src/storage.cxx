@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -267,6 +268,13 @@ INSERT INTO definitions (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 )sql";
 
+constexpr std::string_view extractor_version_key = "extractor_version";
+constexpr std::string_view compilation_database_hash_key =
+    "compilation_database_hash";
+constexpr std::string_view ranking_configuration_version_key =
+    "ranking_configuration_version";
+constexpr std::string_view source_revision_key = "source_revision";
+
 bool database_has_schema(sqlite3 *database) {
     auto statement =
         prepare(database,
@@ -341,6 +349,133 @@ int read_schema_version(sqlite3 *database) {
                            "read schema version failed: metadata is ambiguous");
     }
     return version;
+}
+
+int parse_metadata_integer(std::string_view key, std::string_view value) {
+    int parsed = 0;
+    const auto result =
+        std::from_chars(value.data(), value.data() + value.size(), parsed);
+    if (result.ec != std::errc{} || result.ptr != value.data() + value.size() ||
+        parsed <= 0) {
+        throw StorageError(SQLITE_SCHEMA,
+                           "read index identity failed: metadata '" +
+                               std::string(key) +
+                               "' is not a positive integer");
+    }
+    return parsed;
+}
+
+std::optional<IndexIdentity> read_index_identity(sqlite3 *database) {
+    auto statement = prepare(database,
+                             "SELECT key, value FROM metadata "
+                             "WHERE key <> 'schema_version' ORDER BY key",
+                             "read index identity");
+    std::unordered_map<std::string, std::string> values;
+    for (;;) {
+        const auto code = sqlite3_step(statement.get());
+        if (code == SQLITE_DONE) {
+            break;
+        }
+        if (code != SQLITE_ROW) {
+            throw_error(database, "read index identity", code);
+        }
+        auto key = column_text(database, statement.get(), 0,
+                               "read index identity key");
+        auto value = column_text(database, statement.get(), 1,
+                                 "read index identity value");
+        values.emplace(std::move(key), std::move(value));
+    }
+
+    if (values.empty()) {
+        return std::nullopt;
+    }
+
+    for (const auto &[key, value] : values) {
+        (void)value;
+        if (key != extractor_version_key &&
+            key != compilation_database_hash_key &&
+            key != ranking_configuration_version_key &&
+            key != source_revision_key) {
+            throw StorageError(SQLITE_SCHEMA,
+                               "read index identity failed: unknown metadata "
+                               "key '" +
+                                   key + "'");
+        }
+    }
+
+    const auto extractor = values.find(std::string(extractor_version_key));
+    const auto database_hash =
+        values.find(std::string(compilation_database_hash_key));
+    const auto ranking =
+        values.find(std::string(ranking_configuration_version_key));
+    if (extractor == values.end() || database_hash == values.end() ||
+        ranking == values.end()) {
+        throw StorageError(
+            SQLITE_SCHEMA,
+            "read index identity failed: required metadata is incomplete");
+    }
+    if (database_hash->second.empty()) {
+        throw StorageError(
+            SQLITE_SCHEMA,
+            "read index identity failed: compilation database hash is empty");
+    }
+
+    IndexIdentity identity;
+    identity.schema_version = read_schema_version(database);
+    identity.extractor_version =
+        parse_metadata_integer(extractor_version_key, extractor->second);
+    identity.compilation_database_hash = database_hash->second;
+    identity.ranking_configuration_version = parse_metadata_integer(
+        ranking_configuration_version_key, ranking->second);
+    const auto revision = values.find(std::string(source_revision_key));
+    if (revision != values.end()) {
+        if (revision->second.empty()) {
+            throw StorageError(
+                SQLITE_SCHEMA,
+                "read index identity failed: source revision is empty");
+        }
+        identity.source_revision = revision->second;
+    }
+    return identity;
+}
+
+void validate_index_identity(const IndexIdentity &identity) {
+    if (identity.schema_version != storage_schema_version) {
+        throw StorageError(
+            SQLITE_SCHEMA,
+            "replace index failed: identity schema version does not match "
+            "the storage schema");
+    }
+    if (identity.extractor_version <= 0) {
+        throw StorageError(
+            SQLITE_MISMATCH,
+            "replace index failed: extractor version must be positive");
+    }
+    if (identity.compilation_database_hash.empty()) {
+        throw StorageError(
+            SQLITE_MISMATCH,
+            "replace index failed: compilation database hash is empty");
+    }
+    if (identity.ranking_configuration_version <= 0) {
+        throw StorageError(
+            SQLITE_MISMATCH,
+            "replace index failed: ranking configuration version must be "
+            "positive");
+    }
+    if (identity.source_revision && identity.source_revision->empty()) {
+        throw StorageError(SQLITE_MISMATCH,
+                           "replace index failed: source revision is empty");
+    }
+}
+
+void insert_metadata(sqlite3 *database, std::string_view key,
+                     std::string_view value) {
+    auto statement =
+        prepare(database, "INSERT INTO metadata (key, value) VALUES (?, ?)",
+                "prepare index identity insertion");
+    bind_text(database, statement.get(), 1, key, "bind index identity key");
+    bind_text(database, statement.get(), 2, value, "bind index identity value");
+    expect_done(database, statement.get(), "insert index identity");
 }
 
 void validate_schema(sqlite3 *database) {
@@ -452,6 +587,7 @@ public:
                                    std::to_string(storage_schema_version));
         }
         validate_schema(database_.get());
+        (void)read_index_identity(database_.get());
     }
 
     sqlite3 *database() const { return database_.get(); }
@@ -537,6 +673,32 @@ void DefinitionStorage::insert(const DefinitionRecord &record) {
     savepoint.release();
 }
 
+void DefinitionStorage::replace_index(
+    const std::vector<DefinitionRecord> &records,
+    const IndexIdentity &identity) {
+    validate_index_identity(identity);
+
+    auto transaction = begin_transaction();
+    auto *database = implementation_->database();
+    execute(database, "DELETE FROM definitions", "remove stale definitions");
+    execute(database, "DELETE FROM metadata WHERE key <> 'schema_version'",
+            "remove stale index identity");
+    insert_metadata(database, extractor_version_key,
+                    std::to_string(identity.extractor_version));
+    insert_metadata(database, compilation_database_hash_key,
+                    identity.compilation_database_hash);
+    insert_metadata(database, ranking_configuration_version_key,
+                    std::to_string(identity.ranking_configuration_version));
+    if (identity.source_revision) {
+        insert_metadata(database, source_revision_key,
+                        *identity.source_revision);
+    }
+    for (const auto &record : records) {
+        insert(record);
+    }
+    transaction.commit();
+}
+
 std::vector<DefinitionRecord> DefinitionStorage::definitions() const {
     auto *database = implementation_->database();
     auto statement = prepare(database,
@@ -601,6 +763,10 @@ std::vector<DefinitionRecord> DefinitionStorage::definitions() const {
     load_evidence(database, "referenced_types", "name", record_indices, records,
                   &DefinitionRecord::referenced_types);
     return records;
+}
+
+std::optional<IndexIdentity> DefinitionStorage::index_identity() const {
+    return read_index_identity(implementation_->database());
 }
 
 int DefinitionStorage::schema_version() const {

@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -11,6 +12,29 @@
 namespace scalps {
 
 inline constexpr int storage_schema_version = 1;
+inline constexpr int current_extractor_version = 1;
+inline constexpr int current_ranking_configuration_version = 1;
+
+// Identifies the inputs and code that produced one complete index. An absent
+// source_revision means the project revision could not be determined.
+struct IndexIdentity {
+    int schema_version = storage_schema_version;
+    int extractor_version = current_extractor_version;
+    std::string compilation_database_hash;
+    int ranking_configuration_version = current_ranking_configuration_version;
+    std::optional<std::string> source_revision;
+
+    friend bool operator==(const IndexIdentity &left,
+                           const IndexIdentity &right) {
+        return left.schema_version == right.schema_version &&
+               left.extractor_version == right.extractor_version &&
+               left.compilation_database_hash ==
+                   right.compilation_database_hash &&
+               left.ranking_configuration_version ==
+                   right.ranking_configuration_version &&
+               left.source_revision == right.source_revision;
+    }
+};
 
 class StorageError : public std::runtime_error {
 public:
@@ -39,9 +63,19 @@ public:
     DefinitionStorage(DefinitionStorage &&) noexcept;
     DefinitionStorage &operator=(DefinitionStorage &&) noexcept;
 
+    // Low-level operations retained for focused storage use and tests. Normal
+    // indexing should use replace_index() so records cannot become visible
+    // without their identity metadata.
     StorageTransaction begin_transaction();
     void insert(const DefinitionRecord &record);
+    // Replaces definitions and index identity in one transaction. The caller
+    // must finish extraction and merging before invoking this operation.
+    void replace_index(const std::vector<DefinitionRecord> &records,
+                       const IndexIdentity &identity);
     std::vector<DefinitionRecord> definitions() const;
+    // Returns nullopt for a database whose schema exists but which has not yet
+    // received a complete index. Partial identity metadata is an error.
+    std::optional<IndexIdentity> index_identity() const;
     int schema_version() const;
 
 private:
