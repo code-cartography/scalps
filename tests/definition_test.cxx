@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -27,6 +28,19 @@ void test_source_range_conventions() {
            "source ranges are half-open byte ranges");
     expect(range.begin.line == 1 && range.begin.column == 1,
            "display coordinates are one-based");
+    expect(range.end.line == 1 && range.end.column == 12 &&
+               range.end.byte_offset == 11,
+           "the end display position matches the half-open byte range");
+
+    const std::string utf8_source = u8"void café() {}";
+    const scalps::SourceRange utf8_range{
+        "src/utf8.cxx",
+        {1, 1, 0},
+        {1, 16, 15},
+    };
+    expect(utf8_source.size() == utf8_range.end.byte_offset &&
+               utf8_range.end.column == utf8_range.end.byte_offset + 1,
+           "columns and offsets count UTF-8 bytes");
 }
 
 scalps::DefinitionRecord make_record() {
@@ -83,13 +97,36 @@ void test_identity_uses_usr_and_written_start() {
     repeated_appearance.body = "body captured by another translation unit";
     expect(record.identity() == repeated_appearance.identity(),
            "non-identity evidence does not change identity");
+
+    auto different_path_spelling = record;
+    different_path_spelling.source_range.file =
+        "tests/fixtures/./definitions.cxx";
+    expect(!(record.identity() == different_path_spelling.identity()),
+           "path spelling remains significant until producers normalize it");
 }
 
 void test_identity_order_is_stable() {
-    const scalps::DefinitionIdentity first{"usr-a", "b.cxx", 20};
-    const scalps::DefinitionIdentity second{"usr-b", "a.cxx", 10};
+    const scalps::DefinitionIdentity first_usr{"usr-a", "z.cxx", 20};
+    const scalps::DefinitionIdentity second_usr{"usr-b", "a.cxx", 10};
+    const scalps::DefinitionIdentity first_file{"usr", "a.cxx", 20};
+    const scalps::DefinitionIdentity second_file{"usr", "b.cxx", 10};
+    const scalps::DefinitionIdentity first_offset{"usr", "file.cxx", 10};
+    const scalps::DefinitionIdentity second_offset{"usr", "file.cxx", 20};
 
-    expect(first < second, "identity ordering starts with USR");
+    expect(first_usr < second_usr, "identity ordering starts with USR");
+    expect(first_file < second_file,
+           "identity ordering uses file after equal USRs");
+    expect(first_offset < second_offset,
+           "identity ordering uses offset after equal USRs and files");
+}
+
+void test_record_equality_covers_all_evidence() {
+    const auto record = make_record();
+    auto changed = record;
+
+    expect(record == changed, "equal records compare equal");
+    changed.documentation = "Different documentation.";
+    expect(!(record == changed), "different evidence makes records unequal");
 }
 
 void test_relationship_order_is_stable() {
@@ -121,5 +158,6 @@ int main() {
     test_record_keeps_evidence_separate();
     test_identity_uses_usr_and_written_start();
     test_identity_order_is_stable();
+    test_record_equality_covers_all_evidence();
     test_relationship_order_is_stable();
 }

@@ -38,18 +38,7 @@ scalps::DefinitionRecord make_record(std::string usr = "usr-b") {
 void expect_equal(const scalps::DefinitionRecord &actual,
                   const scalps::DefinitionRecord &expected,
                   std::string_view message) {
-    expect(actual.usr == expected.usr && actual.kind == expected.kind &&
-               actual.qualified_name == expected.qualified_name &&
-               actual.unqualified_name == expected.unqualified_name &&
-               actual.identifier_tokens == expected.identifier_tokens &&
-               actual.signature == expected.signature &&
-               actual.documentation == expected.documentation &&
-               actual.source_range == expected.source_range &&
-               actual.body == expected.body &&
-               actual.direct_calls == expected.direct_calls &&
-               actual.referenced_fields == expected.referenced_fields &&
-               actual.referenced_types == expected.referenced_types,
-           message);
+    expect(actual == expected, message);
 }
 
 void remove_database(const std::filesystem::path &path) {
