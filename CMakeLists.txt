@@ -3,12 +3,52 @@ cmake_minimum_required(VERSION 3.20)
 project(scalps VERSION 0.1.0 LANGUAGES CXX)
 
 include(CTest)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+find_package(LLVM 19.1 CONFIG QUIET)
+if(NOT LLVM_FOUND)
+    message(FATAL_ERROR
+        "LLVM 19.1 development files were not found. Install llvm19-devel or set LLVM_DIR.")
+endif()
+
+find_package(Clang 19.1 CONFIG QUIET)
+if(NOT Clang_FOUND)
+    message(FATAL_ERROR
+        "Clang 19.1 development files were not found. Install clang19-devel or set Clang_DIR.")
+endif()
+
+find_package(SQLite3 3.35 QUIET)
+if(NOT SQLite3_FOUND)
+    message(FATAL_ERROR
+        "SQLite 3 development files were not found. Install sqlite3-devel.")
+endif()
+
+add_library(scalps_clang INTERFACE)
+target_include_directories(scalps_clang SYSTEM INTERFACE
+    ${LLVM_INCLUDE_DIRS}
+    ${CLANG_INCLUDE_DIRS}
+)
+target_link_libraries(scalps_clang INTERFACE clang-cpp)
+
+add_library(scalps_sqlite INTERFACE)
+target_link_libraries(scalps_sqlite INTERFACE SQLite::SQLite3)
+
+add_library(scalps_core STATIC
+    src/cli.cxx
+)
+target_compile_features(scalps_core PUBLIC cxx_std_17)
+target_include_directories(scalps_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(scalps_core PRIVATE
+    scalps_clang
+    scalps_sqlite
+)
 
 add_executable(scalps
     src/main.cxx
 )
-
-target_compile_features(scalps PRIVATE cxx_std_17)
+target_link_libraries(scalps PRIVATE scalps_core)
 
 if(BUILD_TESTING)
     add_subdirectory(tests)

@@ -139,14 +139,6 @@ These examples guide development; they are not a formal benchmark. When a result
 
 ## Roadmap
 
-### Phase 0 - Stand up the project
-
-Fix the initial scope and command names, add the CMake project, create the `scalps` executable with `index`, `search`, and `--help` parsing, and add a small test target with C++ extraction fixtures.
-
-Deliverable: a buildable command-line project ready for Clang extraction work.
-
-Verification: configure, build, and test succeed; the CLI accepts its two operations and reports invalid input clearly.
-
 ### Phase 1 - Extract C++ definitions with Clang
 
 Build the LibTooling indexer. Read the compilation database, extract function and method definitions spelled in project files, attach leading documentation, compute exact source ranges, and merge repeated header appearances. Add SQLite schema creation and transactional full-index replacement.
@@ -154,6 +146,40 @@ Build the LibTooling indexer. Read the compilation database, extract function an
 Deliverable: `index` creates a database whose records point to the correct definitions.
 
 Verification: focused fixtures cover namespaces, sibling methods, overloads, inline header definitions, comments, parse failures, and duplicate translation-unit appearances. Selected scalpel-editor records agree with its source locations.
+
+#### Phase 1 commit plan
+
+1. `build: add Clang and SQLite dependencies`
+
+   Find the Clang, LLVM, and SQLite development packages with clear configuration errors, put the command-line code behind a library boundary, and generate a compilation database containing the extraction fixture.
+
+2. `index: define extracted definition records`
+
+   Add the internal definition record, including identity, names, declaration kind, written signature, documentation, source range, body, and resolved relationship names. Document and test the source-location conventions and stable identity fields.
+
+3. `storage: create the versioned SQLite index`
+
+   Add checked SQLite resource wrappers, create versioned metadata and definition tables with distinct evidence fields, and test insertion, retrieval, and transaction rollback. FTS population remains part of Phase 2.
+
+4. `index: load and validate the compilation database`
+
+   Accept the JSON file or its directory, normalize translation-unit paths, reject missing or unusable databases, and report missing source files and invalid commands. Define an explicit project-root rule so external source can be excluded consistently.
+
+5. `index: extract function and method definitions with Clang`
+
+   Visit written definitions, generate Clang USRs, capture names, signatures, documentation, bodies, exact spelled ranges, direct calls, and referenced fields or types, and report definitions whose source locations cannot be represented accurately. Cover namespace functions, methods, overloads, templates, inline definitions, operators, and exclusions with fixtures.
+
+6. `index: merge repeated definitions and report conflicts`
+
+   Merge identical header appearances by USR and normalized spelled location, combine relationship fields in a stable order, and diagnose conflicting records instead of choosing one silently.
+
+7. `storage: replace the complete index atomically`
+
+   Write definitions and index identity in one full replacement, remove stale records only on success, and preserve the previous usable index after an extraction or database failure. Store the schema and extractor versions, compilation-database hash, ranking configuration version, and source revision when available.
+
+8. `cli: run indexing and report completeness`
+
+   Connect `scalps index` to loading, extraction, merging, and storage. Print useful counts, send file-specific diagnostics to standard error, return documented statuses for incomplete or failed indexes, and verify the resulting database end to end.
 
 ### Phase 2 - Implement the model-free ranker
 

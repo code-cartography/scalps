@@ -10,3 +10,11 @@ add_test(
         -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/cli-test
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake
 )
+
+add_test(
+    NAME scalps_fixture_compilation_database
+    COMMAND ${CMAKE_COMMAND}
+        -DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json
+        -DFIXTURE_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/definitions.cxx
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/compilation_database_test.cmake
+)
