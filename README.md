@@ -149,11 +149,11 @@ Verification: focused fixtures cover namespaces, sibling methods, overloads, inl
 
 #### Phase 1 commit plan
 
-1. `build: add Clang and SQLite dependencies`
+1. `build: add Clang and SQLite dependencies` ✅ Done
 
    Find the Clang, LLVM, and SQLite development packages with clear configuration errors, put the command-line code behind a library boundary, and generate a compilation database containing the extraction fixture.
 
-2. `index: define extracted definition records`
+2. `index: define extracted definition records` ✅ Done
 
    Add the internal definition record, including identity, names, declaration kind, written signature, documentation, source range, body, and resolved relationship names. Document and test the source-location conventions and stable identity fields.
 

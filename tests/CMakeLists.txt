@@ -3,6 +3,16 @@ add_library(scalps_fixture OBJECT
 )
 target_compile_features(scalps_fixture PRIVATE cxx_std_17)
 
+add_executable(scalps_definition_test
+    definition_test.cxx
+)
+target_link_libraries(scalps_definition_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_definition
+    COMMAND scalps_definition_test
+)
+
 add_test(
     NAME scalps_cli
     COMMAND ${CMAKE_COMMAND}

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(scalps VERSION 0.1.0 LANGUAGES CXX)
+project(scalps VERSION 0.1.0 LANGUAGES C CXX)
 
 include(CTest)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -35,6 +35,7 @@ target_link_libraries(scalps_sqlite INTERFACE SQLite::SQLite3)
 
 add_library(scalps_core STATIC
     src/cli.cxx
+    src/definition.cxx
 )
 target_compile_features(scalps_core PUBLIC cxx_std_17)
 target_include_directories(scalps_core PUBLIC
