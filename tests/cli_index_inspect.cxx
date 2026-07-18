@@ -1,0 +1,56 @@
+#include "scalps/storage.hxx"
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <string_view>
+
+namespace {
+
+void fail(std::string_view message) {
+    std::cerr << "CLI index inspection failed: " << message << '\n';
+    std::exit(1);
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    if (argc < 5) {
+        fail("expected index, revision, count, and definition names");
+    }
+
+    scalps::DefinitionStorage storage(std::filesystem::absolute(argv[1]));
+    const auto identity = storage.index_identity();
+    if (!identity) {
+        fail("index identity is missing");
+    }
+    const std::string expected_revision = argv[2];
+    if (identity->source_revision != expected_revision) {
+        fail("source revision does not match");
+    }
+    if (identity->compilation_database_hash.rfind("sha256:", 0) != 0 ||
+        identity->compilation_database_hash.size() != 71) {
+        fail("compilation database hash is not a SHA-256 value");
+    }
+
+    const auto definitions = storage.definitions();
+    const auto expected_count = static_cast<std::size_t>(std::stoul(argv[3]));
+    if (definitions.size() != expected_count) {
+        fail("definition count does not match");
+    }
+    for (int index = 4; index < argc; ++index) {
+        const auto found = std::find_if(
+            definitions.begin(), definitions.end(), [&](const auto &record) {
+                return record.qualified_name == argv[index] &&
+                       !record.source_range.file.empty() &&
+                       record.source_range.begin.line != 0 &&
+                       record.source_range.end.byte_offset >
+                           record.source_range.begin.byte_offset;
+            });
+        if (found == definitions.end()) {
+            fail("expected definition and source range were not stored");
+        }
+    }
+}

@@ -1,0 +1,24 @@
+#pragma once
+
+#include "scalps/compilation_database.hxx"
+#include "scalps/extraction.hxx"
+#include "scalps/merge.hxx"
+#include "scalps/storage.hxx"
+
+#include <filesystem>
+
+namespace scalps {
+
+// A usable index represents every accepted project translation unit and every
+// definition that extraction observed. Commands outside the project root are
+// an intentional exclusion and therefore do not make an index incomplete.
+bool indexing_is_complete(const LoadedCompilationDatabase &database,
+                          const ExtractionResult &extraction,
+                          const MergeResult &merge) noexcept;
+
+// Builds the identity stored with a complete replacement. Failure to read the
+// compilation database is fatal; source revision discovery is best effort.
+IndexIdentity make_index_identity(const std::filesystem::path &database_file,
+                                  const std::filesystem::path &project_root);
+
+} // namespace scalps

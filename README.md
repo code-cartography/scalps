@@ -50,6 +50,28 @@ paths are resolved from their compile-command working directories, and commands
 whose source files are missing, invalid, or outside the project root are
 reported instead of being silently accepted.
 
+`index` returns 0 only after a complete replacement is committed. It returns 1
+when missing or invalid project commands, failed translation units, skipped
+definitions, or merge conflicts make the run incomplete. An incomplete run
+reports its counts and diagnostics but does not create or replace the index.
+Commands for source files deliberately outside the project root are reported
+but do not make the project index incomplete. Command-line, loading, and storage
+failures return 2.
+
+A successful run ends with a summary like:
+
+```text
+Indexing summary:
+  compilation commands: 2 accepted of 2
+  translation units: 2 successful, 0 failed of 2
+  extracted appearances: 24
+  repeated appearances: 3
+  skipped definitions: 0
+  conflicting definitions: 0
+  merged definitions: 21
+Index written: /work/project/.scalps/index.sqlite
+```
+
 A result includes the qualified name, kind, file, definition range, score, and score contributions:
 
 ```text
@@ -189,7 +211,7 @@ Verification: focused fixtures cover namespaces, sibling methods, overloads, inl
 
    Write definitions and index identity in one full replacement, remove stale records only on success, and preserve the previous usable index after an extraction or database failure. Store the schema and extractor versions, compilation-database hash, ranking configuration version, and source revision when available.
 
-8. `cli: run indexing and report completeness`
+8. `cli: run indexing and report completeness` ✅ Done
 
    Connect `scalps index` to loading, extraction, merging, and storage. Print useful counts, send file-specific diagnostics to standard error, return documented statuses for incomplete or failed indexes, and verify the resulting database end to end.
 

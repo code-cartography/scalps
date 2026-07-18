@@ -1,18 +1,39 @@
 if(NOT DEFINED SCALPS_EXECUTABLE)
     message(FATAL_ERROR "SCALPS_EXECUTABLE is required")
 endif()
+if(NOT DEFINED SCALPS_INDEX_INSPECT)
+    message(FATAL_ERROR "SCALPS_INDEX_INSPECT is required")
+endif()
 
 file(REMOVE_RECURSE "${TEST_DIRECTORY}")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}/build")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}/configured")
-file(WRITE "${TEST_DIRECTORY}/source.cxx" "void source() {}\n")
+file(MAKE_DIRECTORY "${TEST_DIRECTORY}/malformed")
+file(MAKE_DIRECTORY "${TEST_DIRECTORY}/.git/refs/heads")
+set(revision "0123456789abcdef0123456789abcdef01234567")
+file(WRITE "${TEST_DIRECTORY}/.git/HEAD" "ref: refs/heads/main\n")
+file(WRITE "${TEST_DIRECTORY}/.git/refs/heads/main" "${revision}\n")
+file(WRITE "${TEST_DIRECTORY}/shared.hxx"
+    "namespace fixture { inline int shared() { return 1; } }\n")
+file(WRITE "${TEST_DIRECTORY}/source.cxx"
+    "#include \"shared.hxx\"\nnamespace fixture { int source() { return shared(); } }\n")
+file(WRITE "${TEST_DIRECTORY}/source_second.cxx"
+    "#include \"shared.hxx\"\nnamespace fixture { int sourceSecond() { return shared(); } }\n")
+file(WRITE "${TEST_DIRECTORY}/malformed.cxx"
+    "namespace fixture { int malformed( { return 0; } }\n")
 set(compile_command
-    "{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"source.cxx\",\"arguments\":[\"clang++\",\"-c\"]}")
+    "{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"source.cxx\",\"arguments\":[\"clang++\",\"-std=c++17\",\"-I${TEST_DIRECTORY}\",\"-c\",\"source.cxx\"]}")
+set(second_compile_command
+    "{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"source_second.cxx\",\"arguments\":[\"clang++\",\"-std=c++17\",\"-I${TEST_DIRECTORY}\",\"-c\",\"source_second.cxx\"]}")
+set(malformed_compile_command
+    "{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"malformed.cxx\",\"arguments\":[\"clang++\",\"-std=c++17\",\"-c\",\"malformed.cxx\"]}")
 file(WRITE "${TEST_DIRECTORY}/build/compile_commands.json"
-    "[${compile_command}]")
+    "[${compile_command},${second_compile_command}]")
 file(WRITE "${TEST_DIRECTORY}/configured/compile_commands.json"
     "[${compile_command},{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"missing.cxx\",\"arguments\":[\"clang++\",\"-c\"]}]")
+file(WRITE "${TEST_DIRECTORY}/malformed/compile_commands.json"
+    "[${malformed_compile_command}]")
 
 function(run_scalps result_variable output_variable error_variable)
     execute_process(
@@ -44,21 +65,63 @@ require_equal("${error}" "" "--help stderr")
 run_scalps(result output error index)
 require_equal("${result}" "0" "index exit status")
 require_equal("${output}"
-    "index command ready\ncompilation database: ${TEST_DIRECTORY}/build/compile_commands.json\nproject root: ${TEST_DIRECTORY}\ncommands: 1 accepted of 1\nindex: .scalps/index.sqlite\n"
+    "Indexing summary:\n  compilation commands: 2 accepted of 2\n  translation units: 2 successful, 0 failed of 2\n  extracted appearances: 4\n  repeated appearances: 1\n  skipped definitions: 0\n  conflicting definitions: 0\n  merged definitions: 3\nIndex written: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
     "index defaults")
 require_equal("${error}" "" "index stderr")
+execute_process(
+    COMMAND "${SCALPS_INDEX_INSPECT}"
+        "${TEST_DIRECTORY}/.scalps/index.sqlite"
+        "${revision}" 3 fixture::shared fixture::source fixture::sourceSecond
+    RESULT_VARIABLE inspect_result
+    ERROR_VARIABLE inspect_error
+)
+require_equal("${inspect_result}" "0" "stored index inspection")
+require_equal("${inspect_error}" "" "stored index inspection stderr")
 
 run_scalps(result output error index
     --compile-commands configured
     --project-root .
     --index state/search.sqlite)
-require_equal("${result}" "0" "index options exit status")
+require_equal("${result}" "1" "incomplete command exit status")
 require_equal("${output}"
-    "index command ready\ncompilation database: ${TEST_DIRECTORY}/configured/compile_commands.json\nproject root: ${TEST_DIRECTORY}\ncommands: 1 accepted of 2\nindex: state/search.sqlite\n"
-    "index options")
+    "Indexing summary:\n  compilation commands: 1 accepted of 2\n  translation units: 1 successful, 0 failed of 1\n  extracted appearances: 2\n  repeated appearances: 0\n  skipped definitions: 0\n  conflicting definitions: 0\n  merged definitions: 2\n"
+    "incomplete command summary")
 if(NOT error MATCHES
     "scalps: warning: compilation command 2 \\(missing.cxx\\): translation-unit file does not exist or is not a regular file")
     message(FATAL_ERROR "missing source warning:\n${error}")
+endif()
+if(NOT error MATCHES "indexing was incomplete; the existing index was not replaced")
+    message(FATAL_ERROR "incomplete index error:\n${error}")
+endif()
+if(EXISTS "${TEST_DIRECTORY}/state/search.sqlite")
+    message(FATAL_ERROR "incomplete indexing created a database")
+endif()
+
+run_scalps(result output error index
+    --compile-commands malformed
+    --index .scalps/index.sqlite)
+require_equal("${result}" "1" "parse failure exit status")
+if(NOT output MATCHES "translation units: 0 successful, 1 failed of 1")
+    message(FATAL_ERROR "parse failure summary:\n${output}")
+endif()
+if(NOT error MATCHES "malformed.cxx:[0-9]+:[0-9]+:")
+    message(FATAL_ERROR "parse failure location:\n${error}")
+endif()
+execute_process(
+    COMMAND "${SCALPS_INDEX_INSPECT}"
+        "${TEST_DIRECTORY}/.scalps/index.sqlite"
+        "${revision}" 3 fixture::shared fixture::source fixture::sourceSecond
+    RESULT_VARIABLE inspect_result
+    ERROR_VARIABLE inspect_error
+)
+require_equal("${inspect_result}" "0" "incomplete run preserves index")
+require_equal("${inspect_error}" "" "preserved index inspection stderr")
+
+file(WRITE "${TEST_DIRECTORY}/occupied" "not a directory\n")
+run_scalps(result output error index --index occupied/index.sqlite)
+require_equal("${result}" "2" "storage path failure exit status")
+if(NOT error MATCHES "cannot create index directory")
+    message(FATAL_ERROR "storage path failure:\n${error}")
 endif()
 
 run_scalps(result output error index --compile-commands missing.json)

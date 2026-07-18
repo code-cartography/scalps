@@ -50,6 +50,7 @@ add_library(scalps_core STATIC
     src/compilation_database.cxx
     src/definition.cxx
     src/extraction.cxx
+    src/indexing.cxx
     src/merge.cxx
     src/storage.cxx
 )

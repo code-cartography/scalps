@@ -60,10 +60,27 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/storage-test/index.sqlite
 )
 
+add_executable(scalps_indexing_test
+    indexing_test.cxx
+)
+target_link_libraries(scalps_indexing_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_indexing
+    COMMAND scalps_indexing_test
+        ${CMAKE_CURRENT_BINARY_DIR}/indexing-test
+)
+
+add_executable(scalps_cli_index_inspect
+    cli_index_inspect.cxx
+)
+target_link_libraries(scalps_cli_index_inspect PRIVATE scalps_core)
+
 add_test(
     NAME scalps_cli
     COMMAND ${CMAKE_COMMAND}
         -DSCALPS_EXECUTABLE=$<TARGET_FILE:scalps>
+        -DSCALPS_INDEX_INSPECT=$<TARGET_FILE:scalps_cli_index_inspect>
         -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/cli-test
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake
 )

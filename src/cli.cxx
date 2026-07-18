@@ -1,10 +1,16 @@
 #include "scalps/cli.hxx"
 #include "scalps/compilation_database.hxx"
+#include "scalps/extraction.hxx"
+#include "scalps/indexing.hxx"
+#include "scalps/merge.hxx"
+#include "scalps/storage.hxx"
 
 #include <filesystem>
 #include <ostream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace scalps {
@@ -13,6 +19,9 @@ namespace {
 constexpr std::string_view default_compile_commands =
     "build/compile_commands.json";
 constexpr std::string_view default_index = ".scalps/index.sqlite";
+constexpr int complete_status = 0;
+constexpr int incomplete_status = 1;
+constexpr int failure_status = 2;
 
 void print_help(std::ostream &output) {
     output << "Usage:\n"
@@ -29,13 +38,23 @@ void print_help(std::ostream &output) {
               "  compilation database: "
            << default_compile_commands << "\n"
            << "  project root: working directory\n"
-           << "  index: " << default_index << "\n";
+           << "  index: " << default_index << "\n"
+           << "\n"
+           << "Index exit statuses:\n"
+           << "  0  A complete index was written.\n"
+           << "  1  Indexing was incomplete; the existing index was kept.\n"
+           << "  2  The command or indexing operation failed.\n";
 }
 
 int report_error(std::ostream &error, std::string_view message) {
     error << "scalps: error: " << message << "\n"
           << "Try 'scalps --help' for usage.\n";
-    return 2;
+    return failure_status;
+}
+
+int report_failure(std::ostream &error, std::string_view message) {
+    error << "scalps: error: " << message << '\n';
+    return failure_status;
 }
 
 void report_compilation_command_diagnostics(
@@ -46,6 +65,81 @@ void report_compilation_command_diagnostics(
               << diagnostic.command_index + 1 << " (" << diagnostic.file
               << "): " << diagnostic.message << '\n';
     }
+}
+
+void report_extraction_diagnostics(
+    std::ostream &error, const std::vector<ExtractionDiagnostic> &diagnostics) {
+    for (const auto &diagnostic : diagnostics) {
+        error << "scalps: warning: " << diagnostic.file;
+        if (diagnostic.line != 0) {
+            error << ':' << diagnostic.line;
+            if (diagnostic.column != 0) {
+                error << ':' << diagnostic.column;
+            }
+        }
+        error << ": " << diagnostic.message;
+        if (!diagnostic.translation_unit.empty() &&
+            diagnostic.translation_unit != diagnostic.file) {
+            error << " [translation unit " << diagnostic.translation_unit
+                  << ']';
+        }
+        error << '\n';
+    }
+}
+
+void report_merge_diagnostics(std::ostream &error,
+                              const std::vector<MergeDiagnostic> &diagnostics) {
+    for (const auto &diagnostic : diagnostics) {
+        error << "scalps: warning: " << diagnostic.identity.file << '@'
+              << diagnostic.identity.begin_byte_offset << " ("
+              << diagnostic.identity.usr << "): " << diagnostic.message;
+        if (!diagnostic.translation_units.empty()) {
+            error << "; translation units:";
+            for (const auto &translation_unit : diagnostic.translation_units) {
+                error << ' ' << translation_unit;
+            }
+        }
+        error << '\n';
+    }
+}
+
+void print_index_summary(std::ostream &output,
+                         const LoadedCompilationDatabase &database,
+                         const ExtractionResult &extraction,
+                         const MergeResult &merge) {
+    output << "Indexing summary:\n"
+           << "  compilation commands: " << database.commands.size()
+           << " accepted of " << database.total_command_count << "\n"
+           << "  translation units: " << extraction.successful_translation_units
+           << " successful, " << extraction.failed_translation_units
+           << " failed of " << extraction.attempted_translation_units << "\n"
+           << "  extracted appearances: " << merge.input_appearances << "\n"
+           << "  repeated appearances: " << merge.repeated_appearances << "\n"
+           << "  skipped definitions: " << extraction.skipped_definitions
+           << "\n"
+           << "  conflicting definitions: " << merge.conflicting_definitions
+           << "\n"
+           << "  merged definitions: " << merge.definitions.size() << "\n";
+}
+
+std::filesystem::path
+resolve_index_path(const std::filesystem::path &index,
+                   const std::filesystem::path &working_directory) {
+    const auto resolved =
+        (index.is_absolute() ? index : working_directory / index)
+            .lexically_normal();
+    if (resolved.filename().empty()) {
+        throw std::runtime_error("index path does not name a file: " +
+                                 resolved.string());
+    }
+    std::error_code error;
+    std::filesystem::create_directories(resolved.parent_path(), error);
+    if (error) {
+        throw std::runtime_error("cannot create index directory '" +
+                                 resolved.parent_path().string() +
+                                 "': " + error.message());
+    }
+    return resolved;
 }
 
 bool read_option_value(const std::vector<std::string_view> &arguments,
@@ -70,7 +164,7 @@ int run_index(const std::vector<std::string_view> &arguments,
         const auto argument = arguments[position];
         if (argument == "--help") {
             print_help(output);
-            return 0;
+            return complete_status;
         }
         if (argument == "--compile-commands") {
             if (!read_option_value(arguments, position, compile_commands)) {
@@ -101,19 +195,33 @@ int run_index(const std::vector<std::string_view> &arguments,
                                              working_directory);
     } catch (const CompilationDatabaseError &load_error) {
         report_compilation_command_diagnostics(error, load_error.diagnostics());
-        return report_error(error, load_error.what());
+        return report_failure(error, load_error.what());
     }
 
     report_compilation_command_diagnostics(error, database.diagnostics);
+    try {
+        auto extraction = extract_definitions(database);
+        report_extraction_diagnostics(error, extraction.diagnostics);
+        auto merge = merge_definitions(extraction.appearances);
+        report_merge_diagnostics(error, merge.diagnostics);
+        print_index_summary(output, database, extraction, merge);
 
-    output << "index command ready\n"
-           << "compilation database: " << database.database_file.string()
-           << "\n"
-           << "project root: " << database.project_root.string() << "\n"
-           << "commands: " << database.commands.size() << " accepted of "
-           << database.total_command_count << "\n"
-           << "index: " << index.string() << "\n";
-    return 0;
+        if (!indexing_is_complete(database, extraction, merge)) {
+            error << "scalps: error: indexing was incomplete; the existing "
+                     "index was not replaced\n";
+            return incomplete_status;
+        }
+
+        const auto identity =
+            make_index_identity(database.database_file, database.project_root);
+        const auto index_path = resolve_index_path(index, working_directory);
+        DefinitionStorage storage(index_path);
+        storage.replace_index(merge.definitions, identity);
+        output << "Index written: " << index_path.string() << "\n";
+        return complete_status;
+    } catch (const std::exception &index_error) {
+        return report_failure(error, index_error.what());
+    }
 }
 
 int run_search(const std::vector<std::string_view> &arguments,
@@ -125,7 +233,7 @@ int run_search(const std::vector<std::string_view> &arguments,
         const auto argument = arguments[position];
         if (argument == "--help") {
             print_help(output);
-            return 0;
+            return complete_status;
         }
         if (argument == "--index") {
             if (!read_option_value(arguments, position, index)) {
@@ -151,7 +259,7 @@ int run_search(const std::vector<std::string_view> &arguments,
         output << ' ' << part;
     }
     output << '\n';
-    return 0;
+    return complete_status;
 }
 
 } // namespace
@@ -172,7 +280,7 @@ int run(int argc, char **argv, const std::filesystem::path &working_directory,
             return report_error(error, "--help does not accept arguments");
         }
         print_help(output);
-        return 0;
+        return complete_status;
     }
 
     const auto command = arguments.front();
