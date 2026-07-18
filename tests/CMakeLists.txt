@@ -13,6 +13,17 @@ add_test(
     COMMAND scalps_definition_test
 )
 
+add_executable(scalps_compilation_database_test
+    compilation_database_loader_test.cxx
+)
+target_link_libraries(scalps_compilation_database_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_compilation_database
+    COMMAND scalps_compilation_database_test
+        ${CMAKE_CURRENT_BINARY_DIR}/compilation-database-test
+)
+
 add_executable(scalps_storage_test
     storage_test.cxx
 )

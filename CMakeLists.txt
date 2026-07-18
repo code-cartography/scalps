@@ -29,13 +29,14 @@ target_include_directories(scalps_clang SYSTEM INTERFACE
     ${LLVM_INCLUDE_DIRS}
     ${CLANG_INCLUDE_DIRS}
 )
-target_link_libraries(scalps_clang INTERFACE clang-cpp)
+target_link_libraries(scalps_clang INTERFACE clang-cpp LLVM)
 
 add_library(scalps_sqlite INTERFACE)
 target_link_libraries(scalps_sqlite INTERFACE SQLite::SQLite3)
 
 add_library(scalps_core STATIC
     src/cli.cxx
+    src/compilation_database.cxx
     src/definition.cxx
     src/storage.cxx
 )

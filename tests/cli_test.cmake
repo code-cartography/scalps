@@ -4,6 +4,15 @@ endif()
 
 file(REMOVE_RECURSE "${TEST_DIRECTORY}")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}")
+file(MAKE_DIRECTORY "${TEST_DIRECTORY}/build")
+file(MAKE_DIRECTORY "${TEST_DIRECTORY}/configured")
+file(WRITE "${TEST_DIRECTORY}/source.cxx" "void source() {}\n")
+set(compile_command
+    "{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"source.cxx\",\"arguments\":[\"clang++\",\"-c\"]}")
+file(WRITE "${TEST_DIRECTORY}/build/compile_commands.json"
+    "[${compile_command}]")
+file(WRITE "${TEST_DIRECTORY}/configured/compile_commands.json"
+    "[${compile_command},{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"missing.cxx\",\"arguments\":[\"clang++\",\"-c\"]}]")
 
 function(run_scalps result_variable output_variable error_variable)
     execute_process(
@@ -35,18 +44,29 @@ require_equal("${error}" "" "--help stderr")
 run_scalps(result output error index)
 require_equal("${result}" "0" "index exit status")
 require_equal("${output}"
-    "index command ready\ncompilation database: build/compile_commands.json\nindex: .scalps/index.sqlite\n"
+    "index command ready\ncompilation database: ${TEST_DIRECTORY}/build/compile_commands.json\nproject root: ${TEST_DIRECTORY}\ncommands: 1 accepted of 1\nindex: .scalps/index.sqlite\n"
     "index defaults")
 require_equal("${error}" "" "index stderr")
 
 run_scalps(result output error index
-    --compile-commands configured/compile_commands.json
+    --compile-commands configured
+    --project-root .
     --index state/search.sqlite)
 require_equal("${result}" "0" "index options exit status")
 require_equal("${output}"
-    "index command ready\ncompilation database: configured/compile_commands.json\nindex: state/search.sqlite\n"
+    "index command ready\ncompilation database: ${TEST_DIRECTORY}/configured/compile_commands.json\nproject root: ${TEST_DIRECTORY}\ncommands: 1 accepted of 2\nindex: state/search.sqlite\n"
     "index options")
-require_equal("${error}" "" "index options stderr")
+if(NOT error MATCHES
+    "scalps: warning: compilation command 2 \\(missing.cxx\\): translation-unit file does not exist or is not a regular file")
+    message(FATAL_ERROR "missing source warning:\n${error}")
+endif()
+
+run_scalps(result output error index --compile-commands missing.json)
+require_equal("${result}" "2" "missing compilation database exit status")
+require_equal("${output}" "" "missing compilation database stdout")
+if(NOT error MATCHES "compilation database path does not exist")
+    message(FATAL_ERROR "missing compilation database error:\n${error}")
+endif()
 
 run_scalps(result output error search set line wrap mode)
 require_equal("${result}" "0" "search exit status")

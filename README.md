@@ -37,9 +37,18 @@ scalpel-editor is the first real project used to develop the tool. Small fixture
 Given a configured C++ project, a user builds an index and searches it:
 
 ```sh
-scalps index --compile-commands ../scalpel-editor/build/compile_commands.json
+scalps index \
+    --compile-commands ../scalpel-editor/build \
+    --project-root ../scalpel-editor
 scalps search "set line wrap mode"
 ```
+
+`--compile-commands` accepts either `compile_commands.json` or the directory
+that contains it. The project root defaults to the directory where `scalps` is
+run. Set `--project-root` when indexing a different checkout. Translation-unit
+paths are resolved from their compile-command working directories, and commands
+whose source files are missing, invalid, or outside the project root are
+reported instead of being silently accepted.
 
 A result includes the qualified name, kind, file, definition range, score, and score contributions:
 
@@ -161,7 +170,7 @@ Verification: focused fixtures cover namespaces, sibling methods, overloads, inl
 
    Add checked SQLite resource wrappers, create versioned metadata and definition tables with distinct evidence fields, and test insertion, retrieval, and transaction rollback. FTS population remains part of Phase 2.
 
-4. `index: load and validate the compilation database`
+4. `index: load and validate the compilation database` ✅ Done
 
    Accept the JSON file or its directory, normalize translation-unit paths, reject missing or unusable databases, and report missing source files and invalid commands. Define an explicit project-root rule so external source can be excluded consistently.
 
