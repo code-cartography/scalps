@@ -77,6 +77,14 @@ void test_identity(const fs::path &directory) {
     expect(identity.source_revision == revision,
            "identity discovers a loose Git HEAD revision");
 
+    fs::remove(directory / ".git/refs/heads/main");
+    write_file(directory / ".git/packed-refs",
+               std::string(revision) + " refs/heads/main\r\n");
+    const auto packed_identity =
+        scalps::make_index_identity(database, directory);
+    expect(packed_identity.source_revision == revision,
+           "identity discovers a CRLF packed Git revision");
+
     fs::remove_all(directory / ".git");
     fs::create_directory(directory / ".git");
     const auto without_git = scalps::make_index_identity(database, directory);

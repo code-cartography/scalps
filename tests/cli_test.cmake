@@ -77,6 +77,11 @@ execute_process(
 )
 require_equal("${inspect_result}" "0" "stored index inspection")
 require_equal("${inspect_error}" "" "stored index inspection stderr")
+file(GLOB temporary_indexes
+    "${TEST_DIRECTORY}/.scalps/index.sqlite.tmp-*")
+if(temporary_indexes)
+    message(FATAL_ERROR "temporary indexes remain: ${temporary_indexes}")
+endif()
 
 run_scalps(result output error index
     --compile-commands configured
@@ -87,10 +92,10 @@ require_equal("${output}"
     "Indexing summary:\n  compilation commands: 1 accepted of 2\n  translation units: 1 successful, 0 failed of 1\n  extracted appearances: 2\n  repeated appearances: 0\n  skipped definitions: 0\n  conflicting definitions: 0\n  merged definitions: 2\n"
     "incomplete command summary")
 if(NOT error MATCHES
-    "scalps: warning: compilation command 2 \\(missing.cxx\\): translation-unit file does not exist or is not a regular file")
-    message(FATAL_ERROR "missing source warning:\n${error}")
+    "scalps: error: compilation command 2 \\(missing.cxx\\): translation-unit file does not exist or is not a regular file")
+    message(FATAL_ERROR "missing source diagnostic:\n${error}")
 endif()
-if(NOT error MATCHES "indexing was incomplete; the existing index was not replaced")
+if(NOT error MATCHES "indexing was incomplete; no index was written")
     message(FATAL_ERROR "incomplete index error:\n${error}")
 endif()
 if(EXISTS "${TEST_DIRECTORY}/state/search.sqlite")
@@ -120,7 +125,8 @@ require_equal("${inspect_error}" "" "preserved index inspection stderr")
 file(WRITE "${TEST_DIRECTORY}/occupied" "not a directory\n")
 run_scalps(result output error index --index occupied/index.sqlite)
 require_equal("${result}" "2" "storage path failure exit status")
-if(NOT error MATCHES "cannot create index directory")
+require_equal("${output}" "" "storage path preflight stdout")
+if(NOT error MATCHES "index parent is not a directory")
     message(FATAL_ERROR "storage path failure:\n${error}")
 endif()
 

@@ -80,7 +80,7 @@ std::optional<fs::path> git_directory(const fs::path &project_root) {
     return std::nullopt;
 }
 
-std::optional<fs::path> common_git_directory(const fs::path &git_dir) {
+fs::path common_git_directory(const fs::path &git_dir) {
     const auto common = read_text_file(git_dir / "commondir");
     if (!common || common->empty()) {
         return git_dir;
@@ -101,7 +101,10 @@ std::optional<std::string> packed_reference(const fs::path &common_dir,
     std::string_view remaining{*contents};
     while (!remaining.empty()) {
         const auto newline = remaining.find('\n');
-        const auto line = remaining.substr(0, newline);
+        auto line = remaining.substr(0, newline);
+        if (!line.empty() && line.back() == '\r') {
+            line.remove_suffix(1);
+        }
         const auto separator = line.find(' ');
         if (!line.empty() && line.front() != '#' && line.front() != '^' &&
             separator != std::string_view::npos &&
@@ -152,14 +155,11 @@ std::optional<std::string> source_revision(const fs::path &project_root) {
         return loose;
     }
     const auto common_dir = common_git_directory(*git_dir);
-    if (!common_dir) {
-        return std::nullopt;
-    }
-    if (const auto loose = read_text_file(*common_dir / reference_path);
+    if (const auto loose = read_text_file(common_dir / reference_path);
         loose && is_object_id(*loose)) {
         return loose;
     }
-    return packed_reference(*common_dir, reference);
+    return packed_reference(common_dir, reference);
 }
 
 std::string database_hash(const fs::path &path) {

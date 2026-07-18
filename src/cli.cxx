@@ -5,6 +5,9 @@
 #include "scalps/merge.hxx"
 #include "scalps/storage.hxx"
 
+#include <llvm/ADT/SmallString.h>
+#include <llvm/Support/FileSystem.h>
+
 #include <filesystem>
 #include <ostream>
 #include <stdexcept>
@@ -42,7 +45,7 @@ void print_help(std::ostream &output) {
            << "\n"
            << "Index exit statuses:\n"
            << "  0  A complete index was written.\n"
-           << "  1  Indexing was incomplete; the existing index was kept.\n"
+           << "  1  Indexing was incomplete; no index was written.\n"
            << "  2  The command or indexing operation failed.\n";
 }
 
@@ -61,7 +64,11 @@ void report_compilation_command_diagnostics(
     std::ostream &error,
     const std::vector<CompilationCommandDiagnostic> &diagnostics) {
     for (const auto &diagnostic : diagnostics) {
-        error << "scalps: warning: compilation command "
+        const auto level =
+            diagnostic.issue == CompilationCommandIssue::external_source
+                ? "warning"
+                : "error";
+        error << "scalps: " << level << ": compilation command "
               << diagnostic.command_index + 1 << " (" << diagnostic.file
               << "): " << diagnostic.message << '\n';
     }
@@ -70,7 +77,7 @@ void report_compilation_command_diagnostics(
 void report_extraction_diagnostics(
     std::ostream &error, const std::vector<ExtractionDiagnostic> &diagnostics) {
     for (const auto &diagnostic : diagnostics) {
-        error << "scalps: warning: " << diagnostic.file;
+        error << "scalps: error: " << diagnostic.file;
         if (diagnostic.line != 0) {
             error << ':' << diagnostic.line;
             if (diagnostic.column != 0) {
@@ -90,7 +97,7 @@ void report_extraction_diagnostics(
 void report_merge_diagnostics(std::ostream &error,
                               const std::vector<MergeDiagnostic> &diagnostics) {
     for (const auto &diagnostic : diagnostics) {
-        error << "scalps: warning: " << diagnostic.identity.file << '@'
+        error << "scalps: error: " << diagnostic.identity.file << '@'
               << diagnostic.identity.begin_byte_offset << " ("
               << diagnostic.identity.usr << "): " << diagnostic.message;
         if (!diagnostic.translation_units.empty()) {
@@ -132,14 +139,122 @@ resolve_index_path(const std::filesystem::path &index,
         throw std::runtime_error("index path does not name a file: " +
                                  resolved.string());
     }
+    return resolved;
+}
+
+void check_index_destination(const std::filesystem::path &index) {
     std::error_code error;
-    std::filesystem::create_directories(resolved.parent_path(), error);
+    const auto index_status = std::filesystem::status(index, error);
+    if (error && error != std::errc::no_such_file_or_directory &&
+        error != std::errc::not_a_directory) {
+        throw std::runtime_error("cannot inspect index path '" +
+                                 index.string() + "': " + error.message());
+    }
+    if (!error && std::filesystem::exists(index_status) &&
+        !std::filesystem::is_regular_file(index_status)) {
+        throw std::runtime_error("index path is not a regular file: " +
+                                 index.string());
+    }
+
+    auto ancestor = index.parent_path();
+    while (!ancestor.empty()) {
+        error.clear();
+        const auto ancestor_status = std::filesystem::status(ancestor, error);
+        if (!error && std::filesystem::exists(ancestor_status)) {
+            if (!std::filesystem::is_directory(ancestor_status)) {
+                throw std::runtime_error("index parent is not a directory: " +
+                                         ancestor.string());
+            }
+            return;
+        }
+        if (error && error != std::errc::no_such_file_or_directory &&
+            error != std::errc::not_a_directory) {
+            throw std::runtime_error("cannot inspect index parent '" +
+                                     ancestor.string() +
+                                     "': " + error.message());
+        }
+        const auto parent = ancestor.parent_path();
+        if (parent == ancestor) {
+            break;
+        }
+        ancestor = parent;
+    }
+    throw std::runtime_error("index path has no usable parent: " +
+                             index.string());
+}
+
+void create_index_directory(const std::filesystem::path &index) {
+    std::error_code error;
+    std::filesystem::create_directories(index.parent_path(), error);
     if (error) {
         throw std::runtime_error("cannot create index directory '" +
-                                 resolved.parent_path().string() +
+                                 index.parent_path().string() +
                                  "': " + error.message());
     }
-    return resolved;
+}
+
+class TemporaryIndex {
+  public:
+    explicit TemporaryIndex(const std::filesystem::path &destination) {
+        llvm::SmallString<256> path;
+        const auto model = destination.string() + ".tmp-%%%%%%%%";
+        const auto error = llvm::sys::fs::createUniqueFile(model, path);
+        if (error) {
+            throw std::runtime_error("cannot create temporary index beside '" +
+                                     destination.string() +
+                                     "': " + error.message());
+        }
+        path_ = std::string(path);
+    }
+
+    ~TemporaryIndex() {
+        if (!path_.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove(path_, ignored);
+        }
+    }
+
+    TemporaryIndex(const TemporaryIndex &) = delete;
+    TemporaryIndex &operator=(const TemporaryIndex &) = delete;
+
+    const std::filesystem::path &path() const { return path_; }
+
+    void install(const std::filesystem::path &destination) {
+        std::error_code error;
+        std::filesystem::rename(path_, destination, error);
+        if (error) {
+            throw std::runtime_error("cannot install index '" +
+                                     destination.string() +
+                                     "': " + error.message());
+        }
+        path_.clear();
+    }
+
+  private:
+    std::filesystem::path path_;
+};
+
+void write_complete_index(const std::filesystem::path &index,
+                          const std::vector<DefinitionRecord> &definitions,
+                          const IndexIdentity &identity) {
+    std::error_code error;
+    const bool existed = std::filesystem::exists(index, error);
+    if (error) {
+        throw std::runtime_error("cannot inspect index path '" +
+                                 index.string() + "': " + error.message());
+    }
+    if (existed) {
+        DefinitionStorage storage(index);
+        storage.replace_index(definitions, identity);
+        return;
+    }
+
+    TemporaryIndex temporary(index);
+    {
+        DefinitionStorage storage(temporary.path());
+        storage.replace_index(definitions, identity);
+    }
+    temporary.install(index);
 }
 
 bool read_option_value(const std::vector<std::string_view> &arguments,
@@ -189,6 +304,14 @@ int run_index(const std::vector<std::string_view> &arguments,
                                        std::string(argument) + "'");
     }
 
+    std::filesystem::path index_path;
+    try {
+        index_path = resolve_index_path(index, working_directory);
+        check_index_destination(index_path);
+    } catch (const std::exception &path_error) {
+        return report_failure(error, path_error.what());
+    }
+
     LoadedCompilationDatabase database;
     try {
         database = load_compilation_database(compile_commands, project_root,
@@ -207,16 +330,15 @@ int run_index(const std::vector<std::string_view> &arguments,
         print_index_summary(output, database, extraction, merge);
 
         if (!indexing_is_complete(database, extraction, merge)) {
-            error << "scalps: error: indexing was incomplete; the existing "
-                     "index was not replaced\n";
+            error << "scalps: error: indexing was incomplete; no index was "
+                     "written\n";
             return incomplete_status;
         }
 
         const auto identity =
             make_index_identity(database.database_file, database.project_root);
-        const auto index_path = resolve_index_path(index, working_directory);
-        DefinitionStorage storage(index_path);
-        storage.replace_index(merge.definitions, identity);
+        create_index_directory(index_path);
+        write_complete_index(index_path, merge.definitions, identity);
         output << "Index written: " << index_path.string() << "\n";
         return complete_status;
     } catch (const std::exception &index_error) {
