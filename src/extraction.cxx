@@ -1,0 +1,579 @@
+#include "scalps/extraction.hxx"
+
+#include <clang/AST/ASTContext.h>
+#include <clang/AST/DeclCXX.h>
+#include <clang/AST/DeclTemplate.h>
+#include <clang/AST/RecursiveASTVisitor.h>
+#include <clang/AST/TypeLoc.h>
+#include <clang/ASTMatchers/ASTMatchFinder.h>
+#include <clang/ASTMatchers/ASTMatchers.h>
+#include <clang/Basic/Diagnostic.h>
+#include <clang/Basic/SourceManager.h>
+#include <clang/Index/USRGeneration.h>
+#include <clang/Lex/Lexer.h>
+#include <clang/Tooling/ArgumentsAdjusters.h>
+#include <clang/Tooling/CompilationDatabase.h>
+#include <clang/Tooling/Tooling.h>
+#include <llvm/ADT/SmallString.h>
+#include <llvm/ADT/SmallVector.h>
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace scalps {
+namespace {
+
+namespace fs = std::filesystem;
+using clang::ast_matchers::MatchFinder;
+
+class SingleCommandDatabase : public clang::tooling::CompilationDatabase {
+  public:
+    explicit SingleCommandDatabase(const CompilationCommand &command)
+        : file_(command.file.string()),
+          command_(command.directory.string(), file_, command.arguments,
+                   command.output) {}
+
+    std::vector<clang::tooling::CompileCommand>
+    getCompileCommands(llvm::StringRef file) const override {
+        if (file == file_) {
+            return {command_};
+        }
+        return {};
+    }
+
+    std::vector<std::string> getAllFiles() const override { return {file_}; }
+
+    std::vector<clang::tooling::CompileCommand>
+    getAllCompileCommands() const override {
+        return {command_};
+    }
+
+  private:
+    std::string file_;
+    clang::tooling::CompileCommand command_;
+};
+
+class TranslationUnitDiagnostics : public clang::DiagnosticConsumer {
+  public:
+    explicit TranslationUnitDiagnostics(std::string translation_unit)
+        : translation_unit_(std::move(translation_unit)) {}
+
+    void HandleDiagnostic(clang::DiagnosticsEngine::Level level,
+                          const clang::Diagnostic &info) override {
+        clang::DiagnosticConsumer::HandleDiagnostic(level, info);
+        if (level < clang::DiagnosticsEngine::Error) {
+            return;
+        }
+        had_error_ = true;
+
+        llvm::SmallString<256> formatted;
+        info.FormatDiagnostic(formatted);
+
+        ExtractionDiagnostic diagnostic;
+        diagnostic.issue = ExtractionIssue::parse_failure;
+        diagnostic.translation_unit = translation_unit_;
+        diagnostic.file = translation_unit_;
+        diagnostic.message = std::string(formatted);
+
+        const auto location = info.getLocation();
+        if (location.isValid() && info.hasSourceManager()) {
+            const auto &source_manager = info.getSourceManager();
+            const auto spelling = source_manager.getSpellingLoc(location);
+            const auto filename = source_manager.getFilename(spelling);
+            if (!filename.empty()) {
+                diagnostic.file = filename.str();
+            }
+            bool invalid = false;
+            diagnostic.line =
+                source_manager.getSpellingLineNumber(spelling, &invalid);
+            if (invalid) {
+                diagnostic.line = 0;
+            }
+            invalid = false;
+            diagnostic.column =
+                source_manager.getSpellingColumnNumber(spelling, &invalid);
+            if (invalid) {
+                diagnostic.column = 0;
+            }
+        }
+        diagnostics_.push_back(std::move(diagnostic));
+    }
+
+    bool had_error() const { return had_error_; }
+
+    std::vector<ExtractionDiagnostic> take_diagnostics() {
+        return std::move(diagnostics_);
+    }
+
+  private:
+    std::string translation_unit_;
+    bool had_error_ = false;
+    std::vector<ExtractionDiagnostic> diagnostics_;
+};
+
+std::string trim_right(std::string text) {
+    while (!text.empty() &&
+           std::isspace(static_cast<unsigned char>(text.back()))) {
+        text.pop_back();
+    }
+    return text;
+}
+
+std::string qualified_name(const clang::NamedDecl &declaration) {
+    return declaration.getQualifiedNameAsString();
+}
+
+class RelationshipVisitor
+    : public clang::RecursiveASTVisitor<RelationshipVisitor> {
+  public:
+    explicit RelationshipVisitor(DefinitionRecord &record) : record_(record) {}
+
+    bool TraverseLambdaExpr(clang::LambdaExpr *) { return true; }
+
+    bool TraverseCXXRecordDecl(clang::CXXRecordDecl *) { return true; }
+
+    bool VisitCallExpr(clang::CallExpr *expression) {
+        if (const auto *callee = expression->getDirectCallee()) {
+            record_.direct_calls.push_back(qualified_name(*callee));
+        }
+        return true;
+    }
+
+    bool VisitCXXConstructExpr(clang::CXXConstructExpr *expression) {
+        if (const auto *constructor = expression->getConstructor()) {
+            record_.direct_calls.push_back(qualified_name(*constructor));
+        }
+        return true;
+    }
+
+    bool VisitMemberExpr(clang::MemberExpr *expression) {
+        if (const auto *field =
+                llvm::dyn_cast<clang::FieldDecl>(expression->getMemberDecl())) {
+            record_.referenced_fields.push_back(qualified_name(*field));
+        }
+        return true;
+    }
+
+    bool VisitTypeLoc(clang::TypeLoc location) {
+        if (const auto builtin = location.getAs<clang::BuiltinTypeLoc>()) {
+            record_.referenced_types.push_back(builtin.getType().getAsString());
+        } else if (const auto tag = location.getAs<clang::TagTypeLoc>()) {
+            record_.referenced_types.push_back(qualified_name(*tag.getDecl()));
+        } else if (const auto type = location.getAs<clang::TypedefTypeLoc>()) {
+            record_.referenced_types.push_back(
+                qualified_name(*type.getTypedefNameDecl()));
+        } else if (const auto type =
+                       location.getAs<clang::TemplateSpecializationTypeLoc>()) {
+            if (const auto *declaration =
+                    type.getTypePtr()->getTemplateName().getAsTemplateDecl()) {
+                record_.referenced_types.push_back(
+                    qualified_name(*declaration));
+            }
+        } else if (const auto type =
+                       location.getAs<clang::InjectedClassNameTypeLoc>()) {
+            record_.referenced_types.push_back(qualified_name(*type.getDecl()));
+        }
+        return true;
+    }
+
+  private:
+    DefinitionRecord &record_;
+};
+
+DefinitionKind definition_kind(const clang::FunctionDecl &declaration) {
+    if (llvm::isa<clang::CXXConstructorDecl>(declaration)) {
+        return DefinitionKind::constructor;
+    }
+    if (llvm::isa<clang::CXXDestructorDecl>(declaration)) {
+        return DefinitionKind::destructor;
+    }
+    if (llvm::isa<clang::CXXConversionDecl>(declaration)) {
+        return DefinitionKind::conversion_function;
+    }
+    if (llvm::isa<clang::CXXMethodDecl>(declaration)) {
+        return DefinitionKind::method;
+    }
+    return DefinitionKind::function;
+}
+
+bool is_written_definition(const clang::FunctionDecl &declaration) {
+    if (declaration.isImplicit() ||
+        !declaration.isThisDeclarationADefinition()) {
+        return false;
+    }
+    switch (declaration.getTemplateSpecializationKind()) {
+    case clang::TSK_ImplicitInstantiation:
+    case clang::TSK_ExplicitInstantiationDeclaration:
+    case clang::TSK_ExplicitInstantiationDefinition:
+        return false;
+    case clang::TSK_Undeclared:
+    case clang::TSK_ExplicitSpecialization:
+        return true;
+    }
+    return false;
+}
+
+struct ExtractedRange {
+    SourceRange source_range;
+    clang::FileID file_id;
+    unsigned begin_offset = 0;
+    unsigned end_offset = 0;
+    std::string buffer;
+};
+
+class DefinitionCallback : public MatchFinder::MatchCallback {
+  public:
+    DefinitionCallback(const LoadedCompilationDatabase &database,
+                       const CompilationCommand &command,
+                       std::vector<DefinitionRecord> &definitions,
+                       std::vector<ExtractionDiagnostic> &diagnostics,
+                       std::size_t &skipped_definitions)
+        : database_(database), command_(command), definitions_(definitions),
+          diagnostics_(diagnostics), skipped_definitions_(skipped_definitions) {
+    }
+
+    void run(const MatchFinder::MatchResult &result) override {
+        const auto *declaration =
+            result.Nodes.getNodeAs<clang::FunctionDecl>("definition");
+        if (!declaration || !is_written_definition(*declaration)) {
+            return;
+        }
+        extract(*declaration, *result.Context);
+    }
+
+  private:
+    void report(ExtractionIssue issue, const clang::SourceLocation location,
+                const clang::SourceManager &source_manager,
+                std::string message) {
+        ExtractionDiagnostic diagnostic;
+        diagnostic.issue = issue;
+        diagnostic.translation_unit = command_.project_file;
+        diagnostic.file = command_.project_file;
+        diagnostic.message = std::move(message);
+
+        if (location.isValid()) {
+            const auto spelling = source_manager.getSpellingLoc(location);
+            const auto filename = source_manager.getFilename(spelling);
+            if (!filename.empty()) {
+                fs::path path(filename.str());
+                if (path.is_relative()) {
+                    path = command_.directory / path;
+                }
+                if (const auto relative =
+                        project_relative_path(path, database_.project_root)) {
+                    diagnostic.file = *relative;
+                } else {
+                    diagnostic.file = filename.str();
+                }
+            }
+            bool invalid = false;
+            diagnostic.line =
+                source_manager.getSpellingLineNumber(spelling, &invalid);
+            if (invalid) {
+                diagnostic.line = 0;
+            }
+            invalid = false;
+            diagnostic.column =
+                source_manager.getSpellingColumnNumber(spelling, &invalid);
+            if (invalid) {
+                diagnostic.column = 0;
+            }
+        }
+        diagnostics_.push_back(std::move(diagnostic));
+        ++skipped_definitions_;
+    }
+
+    std::optional<ExtractedRange>
+    source_range(const clang::FunctionDecl &declaration,
+                 clang::ASTContext &context) {
+        const auto &source_manager = context.getSourceManager();
+        auto raw_begin = declaration.getBeginLoc();
+        if (const auto *function_template =
+                declaration.getDescribedFunctionTemplate()) {
+            raw_begin = function_template->getBeginLoc();
+        }
+        const auto last_token = declaration.getEndLoc();
+        if (raw_begin.isInvalid() || last_token.isInvalid()) {
+            report(ExtractionIssue::unrepresentable_source, raw_begin,
+                   source_manager, "definition has invalid source boundaries");
+            return std::nullopt;
+        }
+
+        auto begin = source_manager.getSpellingLoc(raw_begin);
+        const auto filename = source_manager.getFilename(begin);
+        if (filename.empty()) {
+            report(ExtractionIssue::unrepresentable_source, begin,
+                   source_manager, "definition has no written file");
+            return std::nullopt;
+        }
+        fs::path path(filename.str());
+        if (path.is_relative()) {
+            path = command_.directory / path;
+        }
+        const auto project_file =
+            project_relative_path(path, database_.project_root);
+        if (!project_file) {
+            return std::nullopt;
+        }
+        if (raw_begin.isMacroID() || last_token.isMacroID()) {
+            report(ExtractionIssue::unrepresentable_source, raw_begin,
+                   source_manager, "definition has macro-generated boundaries");
+            return std::nullopt;
+        }
+
+        const auto end = clang::Lexer::getLocForEndOfToken(
+            source_manager.getSpellingLoc(last_token), 0, source_manager,
+            context.getLangOpts());
+        if (end.isInvalid()) {
+            report(ExtractionIssue::unrepresentable_source, begin,
+                   source_manager,
+                   "definition end cannot be converted to a byte range");
+            return std::nullopt;
+        }
+
+        const auto begin_file = source_manager.getFileID(begin);
+        const auto end_file = source_manager.getFileID(end);
+        if (begin_file.isInvalid() || begin_file != end_file) {
+            report(ExtractionIssue::unrepresentable_source, begin,
+                   source_manager,
+                   "definition boundaries are not in one written file");
+            return std::nullopt;
+        }
+
+        bool invalid = false;
+        const auto buffer = source_manager.getBufferData(begin_file, &invalid);
+        if (invalid) {
+            report(ExtractionIssue::unrepresentable_source, begin,
+                   source_manager, "definition source text is unavailable");
+            return std::nullopt;
+        }
+        const auto begin_offset = source_manager.getFileOffset(begin);
+        const auto end_offset = source_manager.getFileOffset(end);
+        if (end_offset < begin_offset || end_offset > buffer.size()) {
+            report(ExtractionIssue::unrepresentable_source, begin,
+                   source_manager, "definition byte range is invalid");
+            return std::nullopt;
+        }
+
+        bool coordinate_invalid = false;
+        const SourcePosition begin_position{
+            source_manager.getSpellingLineNumber(begin, &coordinate_invalid),
+            0,
+            begin_offset,
+        };
+        if (coordinate_invalid) {
+            report(ExtractionIssue::unrepresentable_source, begin,
+                   source_manager, "definition start line is unavailable");
+            return std::nullopt;
+        }
+        auto positioned_begin = begin_position;
+        positioned_begin.column =
+            source_manager.getSpellingColumnNumber(begin, &coordinate_invalid);
+        if (coordinate_invalid) {
+            report(ExtractionIssue::unrepresentable_source, begin,
+                   source_manager, "definition start column is unavailable");
+            return std::nullopt;
+        }
+        SourcePosition end_position{
+            source_manager.getSpellingLineNumber(end, &coordinate_invalid),
+            0,
+            end_offset,
+        };
+        if (coordinate_invalid) {
+            report(ExtractionIssue::unrepresentable_source, begin,
+                   source_manager, "definition end line is unavailable");
+            return std::nullopt;
+        }
+        end_position.column =
+            source_manager.getSpellingColumnNumber(end, &coordinate_invalid);
+        if (coordinate_invalid) {
+            report(ExtractionIssue::unrepresentable_source, begin,
+                   source_manager, "definition end column is unavailable");
+            return std::nullopt;
+        }
+
+        return ExtractedRange{
+            {*project_file, positioned_begin, end_position},
+            begin_file,
+            begin_offset,
+            end_offset,
+            buffer.str(),
+        };
+    }
+
+    void extract(const clang::FunctionDecl &declaration,
+                 clang::ASTContext &context) {
+        auto range = source_range(declaration, context);
+        if (!range) {
+            return;
+        }
+
+        llvm::SmallVector<char, 128> usr;
+        if (clang::index::generateUSRForDecl(&declaration, usr)) {
+            report(ExtractionIssue::usr_failure, declaration.getLocation(),
+                   context.getSourceManager(),
+                   "Clang could not generate a USR for the definition");
+            return;
+        }
+
+        DefinitionRecord record;
+        record.usr.assign(usr.begin(), usr.end());
+        record.kind = definition_kind(declaration);
+        record.qualified_name = declaration.getQualifiedNameAsString();
+        record.unqualified_name = declaration.getNameAsString();
+        record.source_range = range->source_range;
+
+        const auto &source_manager = context.getSourceManager();
+        if (const auto *comment =
+                context.getRawCommentForDeclNoCache(&declaration)) {
+            if (comment->isDocumentation()) {
+                record.documentation = comment->getFormattedText(
+                    source_manager, context.getDiagnostics());
+            }
+        }
+
+        unsigned signature_end = range->end_offset;
+        const bool has_written_body =
+            declaration.doesThisDeclarationHaveABody() &&
+            !declaration.isDefaulted() && !declaration.isDeletedAsWritten();
+        if (has_written_body) {
+            const auto *body = declaration.getBody();
+            const auto body_begin = body->getBeginLoc();
+            const auto body_last_token = body->getEndLoc();
+            if (body_begin.isInvalid() || body_last_token.isInvalid() ||
+                body_begin.isMacroID() || body_last_token.isMacroID()) {
+                report(
+                    ExtractionIssue::unrepresentable_source,
+                    declaration.getLocation(), source_manager,
+                    "function body has invalid or macro-generated boundaries");
+                return;
+            }
+            const auto written_body_begin =
+                source_manager.getSpellingLoc(body_begin);
+            const auto body_end = clang::Lexer::getLocForEndOfToken(
+                source_manager.getSpellingLoc(body_last_token), 0,
+                source_manager, context.getLangOpts());
+            if (body_end.isInvalid() ||
+                source_manager.getFileID(written_body_begin) !=
+                    range->file_id ||
+                source_manager.getFileID(body_end) != range->file_id) {
+                report(ExtractionIssue::unrepresentable_source,
+                       declaration.getLocation(), source_manager,
+                       "function body is not in the definition's written file");
+                return;
+            }
+            const auto body_begin_offset =
+                source_manager.getFileOffset(written_body_begin);
+            const auto body_end_offset = source_manager.getFileOffset(body_end);
+            if (body_begin_offset < range->begin_offset ||
+                body_end_offset < body_begin_offset ||
+                body_end_offset > range->end_offset) {
+                report(ExtractionIssue::unrepresentable_source,
+                       declaration.getLocation(), source_manager,
+                       "function body byte range is invalid");
+                return;
+            }
+            signature_end = body_begin_offset;
+            record.body = range->buffer.substr(
+                body_begin_offset, body_end_offset - body_begin_offset);
+        }
+        record.signature = trim_right(range->buffer.substr(
+            range->begin_offset, signature_end - range->begin_offset));
+
+        RelationshipVisitor relationships(record);
+        if (auto *type_source = declaration.getTypeSourceInfo()) {
+            relationships.TraverseTypeLoc(type_source->getTypeLoc());
+        }
+        if (const auto *constructor =
+                llvm::dyn_cast<clang::CXXConstructorDecl>(&declaration)) {
+            for (const auto *initializer : constructor->inits()) {
+                relationships.TraverseStmt(initializer->getInit());
+                if (initializer->isMemberInitializer()) {
+                    record.referenced_fields.push_back(
+                        qualified_name(*initializer->getMember()));
+                }
+            }
+        }
+        if (has_written_body) {
+            auto *body = declaration.getBody();
+            relationships.TraverseStmt(body);
+        }
+        record.normalize_relationships();
+        definitions_.push_back(std::move(record));
+    }
+
+    const LoadedCompilationDatabase &database_;
+    const CompilationCommand &command_;
+    std::vector<DefinitionRecord> &definitions_;
+    std::vector<ExtractionDiagnostic> &diagnostics_;
+    std::size_t &skipped_definitions_;
+};
+
+} // namespace
+
+ExtractionResult
+extract_definitions(const LoadedCompilationDatabase &compilation_database) {
+    ExtractionResult result;
+    result.attempted_translation_units = compilation_database.commands.size();
+
+    for (const auto &command : compilation_database.commands) {
+        std::vector<DefinitionRecord> translation_unit_definitions;
+        std::vector<ExtractionDiagnostic> translation_unit_diagnostics;
+        std::size_t skipped_definitions = 0;
+
+        DefinitionCallback callback(
+            compilation_database, command, translation_unit_definitions,
+            translation_unit_diagnostics, skipped_definitions);
+        MatchFinder finder;
+        finder.addMatcher(clang::ast_matchers::functionDecl(
+                              clang::ast_matchers::isDefinition())
+                              .bind("definition"),
+                          &callback);
+
+        SingleCommandDatabase database(command);
+        clang::tooling::ClangTool tool(database, {command.file.string()});
+        tool.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
+            {"-resource-dir=" SCALPS_CLANG_RESOURCE_DIRECTORY},
+            clang::tooling::ArgumentInsertPosition::END));
+        TranslationUnitDiagnostics clang_diagnostics(command.project_file);
+        tool.setDiagnosticConsumer(&clang_diagnostics);
+        tool.setPrintErrorMessage(false);
+        const auto status =
+            tool.run(clang::tooling::newFrontendActionFactory(&finder).get());
+
+        auto parse_diagnostics = clang_diagnostics.take_diagnostics();
+        const bool failed = status != 0 || clang_diagnostics.had_error();
+        if (failed) {
+            ++result.failed_translation_units;
+            if (parse_diagnostics.empty()) {
+                parse_diagnostics.push_back(
+                    {ExtractionIssue::parse_failure, command.project_file,
+                     command.project_file, 0, 0,
+                     "Clang failed to process the translation unit"});
+            }
+        } else {
+            ++result.successful_translation_units;
+            result.definitions.insert(
+                result.definitions.end(),
+                std::make_move_iterator(translation_unit_definitions.begin()),
+                std::make_move_iterator(translation_unit_definitions.end()));
+        }
+        result.skipped_definitions += skipped_definitions;
+        result.diagnostics.insert(
+            result.diagnostics.end(),
+            std::make_move_iterator(translation_unit_diagnostics.begin()),
+            std::make_move_iterator(translation_unit_diagnostics.end()));
+        result.diagnostics.insert(
+            result.diagnostics.end(),
+            std::make_move_iterator(parse_diagnostics.begin()),
+            std::make_move_iterator(parse_diagnostics.end()));
+    }
+    return result;
+}
+
+} // namespace scalps

@@ -4,8 +4,14 @@
 
 namespace fixture {
 
+template <typename T> T identity(T value) { return value; }
+
 class Editor {
-public:
+  public:
+    explicit Editor(int mode);
+    Editor(const Editor &) = delete;
+    ~Editor();
+
     void setWrapMode(int mode);
     void setWrapIndentMode(int mode);
     void setWrapVisualFlags(int flags);
@@ -14,11 +20,18 @@ public:
     void search(std::string_view text, bool match_case);
 
     int wrapMode() const { return wrap_mode_; }
+    explicit operator int() const;
+    int operator()(int adjustment) const;
 
-private:
+    template <typename T> T adjust(T value) const { return value + wrap_mode_; }
+
+  private:
     int wrap_mode_ = 0;
 };
 
 void resetEditor(Editor &editor);
+void declarationOnly();
+int overloaded(int value);
+int overloaded(int value, int adjustment);
 
 } // namespace fixture

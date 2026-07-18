@@ -18,6 +18,17 @@ if(NOT Clang_FOUND)
         "Clang 19.1 development files were not found. Install clang19-devel or set Clang_DIR.")
 endif()
 
+find_path(SCALPS_CLANG_RESOURCE_DIRECTORY
+    NAMES include/stddef.h
+    HINTS ${LLVM_LIBRARY_DIRS}
+    PATH_SUFFIXES clang/${LLVM_VERSION_MAJOR}
+    NO_DEFAULT_PATH
+)
+if(NOT SCALPS_CLANG_RESOURCE_DIRECTORY)
+    message(FATAL_ERROR
+        "Clang ${LLVM_VERSION_MAJOR} builtin headers were not found below the LLVM library directories.")
+endif()
+
 find_package(SQLite3 3.35 QUIET)
 if(NOT SQLite3_FOUND)
     message(FATAL_ERROR
@@ -38,11 +49,15 @@ add_library(scalps_core STATIC
     src/cli.cxx
     src/compilation_database.cxx
     src/definition.cxx
+    src/extraction.cxx
     src/storage.cxx
 )
 target_compile_features(scalps_core PUBLIC cxx_std_17)
 target_include_directories(scalps_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_compile_definitions(scalps_core PRIVATE
+    SCALPS_CLANG_RESOURCE_DIRECTORY="${SCALPS_CLANG_RESOURCE_DIRECTORY}"
 )
 target_link_libraries(scalps_core PRIVATE
     scalps_clang

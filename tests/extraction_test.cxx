@@ -1,0 +1,251 @@
+#include "scalps/compilation_database.hxx"
+#include "scalps/extraction.hxx"
+
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+namespace fs = std::filesystem;
+
+void expect(bool condition, std::string_view message) {
+    if (!condition) {
+        std::cerr << "extraction test failed: " << message << '\n';
+        std::exit(1);
+    }
+}
+
+std::string read_file(const fs::path &path) {
+    std::ifstream input(path, std::ios::binary);
+    expect(input.good(), "fixture source can be opened");
+    return {std::istreambuf_iterator<char>(input),
+            std::istreambuf_iterator<char>()};
+}
+
+std::vector<const scalps::DefinitionRecord *>
+find_records(const scalps::ExtractionResult &result, std::string_view name) {
+    std::vector<const scalps::DefinitionRecord *> records;
+    for (const auto &record : result.definitions) {
+        if (record.qualified_name == name) {
+            records.push_back(&record);
+        }
+    }
+    return records;
+}
+
+const scalps::DefinitionRecord &find_one(const scalps::ExtractionResult &result,
+                                         std::string_view name) {
+    const auto records = find_records(result, name);
+    expect(records.size() == 1, "expected one record for requested name");
+    return *records.front();
+}
+
+bool contains(const std::vector<std::string> &values, std::string_view value) {
+    return std::find(values.begin(), values.end(), value) != values.end();
+}
+
+std::string source_text(const scalps::DefinitionRecord &record,
+                        const fs::path &project_root) {
+    const auto source = read_file(project_root / record.source_range.file);
+    const auto begin = record.source_range.begin.byte_offset;
+    const auto end = record.source_range.end.byte_offset;
+    expect(begin <= end && end <= source.size(),
+           "record byte range is within its source file");
+    return source.substr(begin, end - begin);
+}
+
+scalps::LoadedCompilationDatabase
+fixture_database(const fs::path &compile_commands,
+                 const fs::path &project_root) {
+    auto loaded = scalps::load_compilation_database(compile_commands,
+                                                    project_root, project_root);
+    scalps::LoadedCompilationDatabase fixtures;
+    fixtures.database_file = loaded.database_file;
+    fixtures.project_root = loaded.project_root;
+    for (auto &command : loaded.commands) {
+        if (command.project_file == "tests/fixtures/definitions.cxx" ||
+            command.project_file == "tests/fixtures/definitions_second.cxx") {
+            fixtures.commands.push_back(std::move(command));
+        }
+    }
+    fixtures.total_command_count = fixtures.commands.size();
+    expect(fixtures.commands.size() == 2,
+           "compilation database contains both extraction fixtures");
+    return fixtures;
+}
+
+void test_written_definitions(const scalps::ExtractionResult &result,
+                              const fs::path &project_root) {
+    if (result.failed_translation_units != 0) {
+        for (const auto &diagnostic : result.diagnostics) {
+            std::cerr << diagnostic.file << ':' << diagnostic.line << ':'
+                      << diagnostic.column << ": " << diagnostic.message
+                      << '\n';
+        }
+    }
+    expect(result.attempted_translation_units == 2 &&
+               result.successful_translation_units == 2 &&
+               result.failed_translation_units == 0,
+           "both valid translation units are processed successfully");
+
+    const auto &set_wrap = find_one(result, "fixture::Editor::setWrapMode");
+    expect(set_wrap.kind == scalps::DefinitionKind::method,
+           "ordinary C++ methods have method kind");
+    expect(set_wrap.unqualified_name == "setWrapMode",
+           "unqualified method name is extracted");
+    expect(set_wrap.identifier_tokens.empty(),
+           "Phase 1 leaves identifier tokens for Phase 2");
+    expect(set_wrap.signature == "void Editor::setWrapMode(int mode)",
+           "signature ends before the body");
+    expect(set_wrap.body == "{\n    wrap_mode_ = mode;\n}",
+           "body text includes its braces");
+    expect(set_wrap.documentation == "Set the line wrapping mode.",
+           "documentation attached to the definition is formatted");
+    expect(source_text(set_wrap, project_root) ==
+               set_wrap.signature + " " + set_wrap.body,
+           "definition range covers the exact written definition");
+    expect(set_wrap.source_range.begin.line > 0 &&
+               set_wrap.source_range.begin.column > 0 &&
+               set_wrap.source_range.end.line > 0 &&
+               set_wrap.source_range.end.column > 0,
+           "source coordinates are one-based and available");
+    expect(contains(set_wrap.referenced_fields, "fixture::Editor::wrap_mode_"),
+           "resolved field references are extracted");
+    expect(contains(set_wrap.referenced_types, "int") &&
+               contains(set_wrap.referenced_types, "void"),
+           "written signature types are extracted");
+
+    const auto constructors = find_records(result, "fixture::Editor::Editor");
+    expect(constructors.size() == 3,
+           "the written constructor and deleted header constructor appear");
+    const auto constructor =
+        std::find_if(constructors.begin(), constructors.end(),
+                     [](const auto *record) { return !record->body.empty(); });
+    expect(constructor != constructors.end() &&
+               (*constructor)->kind == scalps::DefinitionKind::constructor,
+           "constructors have constructor kind");
+    expect(contains((*constructor)->referenced_fields,
+                    "fixture::Editor::wrap_mode_"),
+           "constructor member initializers are extracted");
+
+    const auto &destructor = find_one(result, "fixture::Editor::~Editor");
+    expect(destructor.kind == scalps::DefinitionKind::destructor &&
+               destructor.body.empty(),
+           "defaulted destructors are definitions without bodies");
+
+    const auto &conversion = find_one(result, "fixture::Editor::operator int");
+    expect(conversion.kind == scalps::DefinitionKind::conversion_function,
+           "conversion functions have conversion-function kind");
+    const auto &call_operator = find_one(result, "fixture::Editor::operator()");
+    expect(call_operator.kind == scalps::DefinitionKind::method &&
+               call_operator.unqualified_name == "operator()",
+           "overloaded operators retain their written names");
+
+    const auto overloaded = find_records(result, "fixture::overloaded");
+    expect(overloaded.size() == 2 && overloaded[0]->usr != overloaded[1]->usr,
+           "overloads have distinct USRs");
+    expect(contains(overloaded[1]->direct_calls, "fixture::overloaded"),
+           "resolved direct calls are extracted");
+
+    const auto &reset = find_one(result, "fixture::resetEditor");
+    expect(contains(reset.direct_calls, "fixture::Editor::setWrapMode") &&
+               contains(reset.direct_calls, "fixture::identity"),
+           "direct calls include methods and function templates");
+    expect(!contains(reset.direct_calls, "fixture::Editor::search"),
+           "calls inside nested lambdas are not direct enclosing calls");
+
+    expect(find_records(result, "fixture::identity").size() == 2,
+           "a function template appears once per including translation unit");
+    const auto identity = find_records(result, "fixture::identity").front();
+    expect(identity->signature == "template <typename T> T identity(T value)" &&
+               source_text(*identity, project_root).rfind("template <", 0) == 0,
+           "function template ranges include the written template prefix");
+    expect(find_records(result, "fixture::Editor::wrapMode").size() == 2,
+           "an inline method remains unmerged across translation units");
+    expect(find_records(result, "fixture::Editor::adjust").size() == 2,
+           "implicit template instantiations are excluded");
+    expect(find_records(result, "fixture::declarationOnly").empty(),
+           "declarations without definitions are excluded");
+
+    expect(std::none_of(result.definitions.begin(), result.definitions.end(),
+                        [](const auto &record) {
+                            return record.qualified_name.rfind("std::", 0) == 0;
+                        }),
+           "definitions outside the project root are excluded");
+    expect(find_records(result, "fixture::generatedByMacro").empty(),
+           "macro-generated definitions are skipped");
+    expect(result.skipped_definitions == 1,
+           "the skipped macro definition is counted");
+    expect(
+        std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                    [](const auto &diagnostic) {
+                        return diagnostic.issue ==
+                               scalps::ExtractionIssue::unrepresentable_source;
+                    }),
+        "the skipped macro definition is diagnosed");
+}
+
+void test_parse_failure(const scalps::CompilationCommand &valid_command,
+                        const fs::path &compiler,
+                        const fs::path &project_root) {
+    const auto fixture_directory = project_root / "tests/fixtures";
+    const auto malformed = fixture_directory / "malformed.cxx";
+
+    scalps::LoadedCompilationDatabase database;
+    database.project_root = project_root;
+    database.total_command_count = 2;
+    database.commands.push_back(
+        {project_root,
+         malformed,
+         "tests/fixtures/malformed.cxx",
+         {compiler.string(), "-std=c++17", "-I" + fixture_directory.string(),
+          "-c", malformed.string()},
+         {}});
+    database.commands.push_back(valid_command);
+
+    const auto result = scalps::extract_definitions(database);
+    expect(result.attempted_translation_units == 2 &&
+               result.successful_translation_units == 1 &&
+               result.failed_translation_units == 1,
+           "processing continues after a malformed translation unit");
+    expect(!result.definitions.empty() &&
+               find_records(result, "fixture::malformedDefinition").empty(),
+           "partial malformed records are discarded but valid records remain");
+    expect(std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                       [](const auto &diagnostic) {
+                           return diagnostic.issue ==
+                                      scalps::ExtractionIssue::parse_failure &&
+                                  diagnostic.line > 0 &&
+                                  !diagnostic.message.empty();
+                       }),
+           "parse errors include a location and message");
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    expect(argc == 4,
+           "expected compile_commands, project root, and compiler arguments");
+    const fs::path compile_commands = fs::absolute(argv[1]);
+    const fs::path project_root = fs::absolute(argv[2]);
+    const fs::path compiler = fs::absolute(argv[3]);
+
+    const auto database = fixture_database(compile_commands, project_root);
+    const auto result = scalps::extract_definitions(database);
+    test_written_definitions(result, project_root);
+
+    const auto repeated = scalps::extract_definitions(database);
+    expect(result.definitions == repeated.definitions,
+           "repeated extraction returns definitions in stable order");
+    expect(result.diagnostics.size() == repeated.diagnostics.size(),
+           "repeated extraction returns a stable diagnostic count");
+
+    test_parse_failure(database.commands.front(), compiler, project_root);
+}

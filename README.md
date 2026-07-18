@@ -77,7 +77,10 @@ Each definition record stores at least:
 
 - Clang USR and declaration kind.
 - Qualified and unqualified names.
-- Identifier tokens split from qualified, CamelCase, snake_case, and operator names.
+- Identifier tokens split from qualified, CamelCase, snake_case, and operator
+  names. Phase 1 leaves this field empty; Phase 2 defines and applies the
+  shared identifier-splitting rules used by both indexed definitions and
+  queries.
 - Signature and template parameters.
 - Leading documentation attached to the definition.
 - File path and exact spelled source range.
@@ -176,7 +179,7 @@ Verification: focused fixtures cover namespaces, sibling methods, overloads, inl
 
 5. `index: extract function and method definitions with Clang`
 
-   Visit written definitions, generate Clang USRs, capture names, signatures, documentation, bodies, exact spelled ranges, direct calls, and referenced fields or types, and report definitions whose source locations cannot be represented accurately. Cover namespace functions, methods, overloads, templates, inline definitions, operators, and exclusions with fixtures.
+   Visit written definitions, generate Clang USRs, capture names, signatures, documentation, bodies, exact spelled ranges, direct calls, and referenced fields or types, and report definitions whose source locations cannot be represented accurately. Leave identifier tokens empty until Phase 2 defines the shared splitting rules. Cover namespace functions, methods, overloads, templates, inline definitions, operators, and exclusions with fixtures.
 
 6. `index: merge repeated definitions and report conflicts`
 

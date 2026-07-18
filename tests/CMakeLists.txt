@@ -1,5 +1,6 @@
 add_library(scalps_fixture OBJECT
     fixtures/definitions.cxx
+    fixtures/definitions_second.cxx
 )
 target_compile_features(scalps_fixture PRIVATE cxx_std_17)
 
@@ -11,6 +12,19 @@ target_link_libraries(scalps_definition_test PRIVATE scalps_core)
 add_test(
     NAME scalps_definition
     COMMAND scalps_definition_test
+)
+
+add_executable(scalps_extraction_test
+    extraction_test.cxx
+)
+target_link_libraries(scalps_extraction_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_extraction
+    COMMAND scalps_extraction_test
+        ${CMAKE_BINARY_DIR}/compile_commands.json
+        ${CMAKE_SOURCE_DIR}
+        ${CMAKE_CXX_COMPILER}
 )
 
 add_executable(scalps_compilation_database_test
