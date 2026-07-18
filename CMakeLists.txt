@@ -36,6 +36,7 @@ target_link_libraries(scalps_sqlite INTERFACE SQLite::SQLite3)
 add_library(scalps_core STATIC
     src/cli.cxx
     src/definition.cxx
+    src/storage.cxx
 )
 target_compile_features(scalps_core PUBLIC cxx_std_17)
 target_include_directories(scalps_core PUBLIC

@@ -157,7 +157,7 @@ Verification: focused fixtures cover namespaces, sibling methods, overloads, inl
 
    Add the internal definition record, including identity, names, declaration kind, written signature, documentation, source range, body, and resolved relationship names. Document and test the source-location conventions and stable identity fields.
 
-3. `storage: create the versioned SQLite index`
+3. `storage: create the versioned SQLite index` ✅ Done
 
    Add checked SQLite resource wrappers, create versioned metadata and definition tables with distinct evidence fields, and test insertion, retrieval, and transaction rollback. FTS population remains part of Phase 2.
 

@@ -13,6 +13,17 @@ add_test(
     COMMAND scalps_definition_test
 )
 
+add_executable(scalps_storage_test
+    storage_test.cxx
+)
+target_link_libraries(scalps_storage_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_storage
+    COMMAND scalps_storage_test
+        ${CMAKE_CURRENT_BINARY_DIR}/storage-test/index.sqlite
+)
+
 add_test(
     NAME scalps_cli
     COMMAND ${CMAKE_COMMAND}
