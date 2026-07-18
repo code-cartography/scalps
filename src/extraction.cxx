@@ -16,8 +16,8 @@
 #include <clang/Tooling/Tooling.h>
 #include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/SmallVector.h>
+#include <llvm/ADT/StringRef.h>
 
-#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <optional>
@@ -60,8 +60,10 @@ class SingleCommandDatabase : public clang::tooling::CompilationDatabase {
 
 class TranslationUnitDiagnostics : public clang::DiagnosticConsumer {
   public:
-    explicit TranslationUnitDiagnostics(std::string translation_unit)
-        : translation_unit_(std::move(translation_unit)) {}
+    TranslationUnitDiagnostics(const LoadedCompilationDatabase &database,
+                               const CompilationCommand &command)
+        : project_root_(database.project_root), directory_(command.directory),
+          translation_unit_(command.project_file) {}
 
     void HandleDiagnostic(clang::DiagnosticsEngine::Level level,
                           const clang::Diagnostic &info) override {
@@ -86,7 +88,16 @@ class TranslationUnitDiagnostics : public clang::DiagnosticConsumer {
             const auto spelling = source_manager.getSpellingLoc(location);
             const auto filename = source_manager.getFilename(spelling);
             if (!filename.empty()) {
-                diagnostic.file = filename.str();
+                fs::path path(filename.str());
+                if (path.is_relative()) {
+                    path = directory_ / path;
+                }
+                if (const auto relative =
+                        project_relative_path(path, project_root_)) {
+                    diagnostic.file = *relative;
+                } else {
+                    diagnostic.file = filename.str();
+                }
             }
             bool invalid = false;
             diagnostic.line =
@@ -111,6 +122,8 @@ class TranslationUnitDiagnostics : public clang::DiagnosticConsumer {
     }
 
   private:
+    fs::path project_root_;
+    fs::path directory_;
     std::string translation_unit_;
     bool had_error_ = false;
     std::vector<ExtractionDiagnostic> diagnostics_;
@@ -206,6 +219,12 @@ bool is_written_definition(const clang::FunctionDecl &declaration) {
         !declaration.isThisDeclarationADefinition()) {
         return false;
     }
+    for (auto *context = declaration.getLexicalDeclContext(); context;
+         context = context->getParent()) {
+        if (context->isFunctionOrMethod()) {
+            return false;
+        }
+    }
     switch (declaration.getTemplateSpecializationKind()) {
     case clang::TSK_ImplicitInstantiation:
     case clang::TSK_ExplicitInstantiationDeclaration:
@@ -223,7 +242,7 @@ struct ExtractedRange {
     clang::FileID file_id;
     unsigned begin_offset = 0;
     unsigned end_offset = 0;
-    std::string buffer;
+    llvm::StringRef buffer;
 };
 
 class DefinitionCallback : public MatchFinder::MatchCallback {
@@ -296,6 +315,11 @@ class DefinitionCallback : public MatchFinder::MatchCallback {
         if (const auto *function_template =
                 declaration.getDescribedFunctionTemplate()) {
             raw_begin = function_template->getBeginLoc();
+        } else if (declaration.getTemplateSpecializationKind() ==
+                       clang::TSK_ExplicitSpecialization &&
+                   declaration.getNumTemplateParameterLists() != 0) {
+            raw_begin =
+                declaration.getTemplateParameterList(0)->getTemplateLoc();
         }
         const auto last_token = declaration.getEndLoc();
         if (raw_begin.isInvalid() || last_token.isInvalid()) {
@@ -402,7 +426,7 @@ class DefinitionCallback : public MatchFinder::MatchCallback {
             begin_file,
             begin_offset,
             end_offset,
-            buffer.str(),
+            buffer,
         };
     }
 
@@ -479,11 +503,16 @@ class DefinitionCallback : public MatchFinder::MatchCallback {
                 return;
             }
             signature_end = body_begin_offset;
-            record.body = range->buffer.substr(
-                body_begin_offset, body_end_offset - body_begin_offset);
+            record.body = range->buffer
+                              .substr(body_begin_offset,
+                                      body_end_offset - body_begin_offset)
+                              .str();
         }
-        record.signature = trim_right(range->buffer.substr(
-            range->begin_offset, signature_end - range->begin_offset));
+        record.signature =
+            trim_right(range->buffer
+                           .substr(range->begin_offset,
+                                   signature_end - range->begin_offset)
+                           .str());
 
         RelationshipVisitor relationships(record);
         if (auto *type_source = declaration.getTypeSourceInfo()) {
@@ -540,7 +569,8 @@ extract_definitions(const LoadedCompilationDatabase &compilation_database) {
         tool.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
             {"-resource-dir=" SCALPS_CLANG_RESOURCE_DIRECTORY},
             clang::tooling::ArgumentInsertPosition::END));
-        TranslationUnitDiagnostics clang_diagnostics(command.project_file);
+        TranslationUnitDiagnostics clang_diagnostics(compilation_database,
+                                                     command);
         tool.setDiagnosticConsumer(&clang_diagnostics);
         tool.setPrintErrorMessage(false);
         const auto status =
@@ -558,16 +588,16 @@ extract_definitions(const LoadedCompilationDatabase &compilation_database) {
             }
         } else {
             ++result.successful_translation_units;
+            result.skipped_definitions += skipped_definitions;
             result.definitions.insert(
                 result.definitions.end(),
                 std::make_move_iterator(translation_unit_definitions.begin()),
                 std::make_move_iterator(translation_unit_definitions.end()));
+            result.diagnostics.insert(
+                result.diagnostics.end(),
+                std::make_move_iterator(translation_unit_diagnostics.begin()),
+                std::make_move_iterator(translation_unit_diagnostics.end()));
         }
-        result.skipped_definitions += skipped_definitions;
-        result.diagnostics.insert(
-            result.diagnostics.end(),
-            std::make_move_iterator(translation_unit_diagnostics.begin()),
-            std::make_move_iterator(translation_unit_diagnostics.end()));
         result.diagnostics.insert(
             result.diagnostics.end(),
             std::make_move_iterator(parse_diagnostics.begin()),

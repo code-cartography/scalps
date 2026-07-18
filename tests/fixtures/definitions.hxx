@@ -6,6 +6,8 @@ namespace fixture {
 
 template <typename T> T identity(T value) { return value; }
 
+template <typename T> T specialized(T value);
+
 class Editor {
   public:
     explicit Editor(int mode);

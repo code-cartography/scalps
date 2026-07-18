@@ -25,9 +25,19 @@ Editor::operator int() const { return wrap_mode_; }
 
 int Editor::operator()(int adjustment) const { return wrap_mode_ + adjustment; }
 
+template <> int specialized<int>(int value) {
+    return value + 1;
+}
+
 void resetEditor(Editor &editor) {
+    struct LocalWorker {
+        int calculate() const { return 1; }
+    };
+
     editor.setWrapMode(0);
     (void)identity(1);
+    LocalWorker worker;
+    (void)worker.calculate();
     auto deferred = [&editor] { editor.search("later"); };
     (void)deferred;
 }

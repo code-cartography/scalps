@@ -151,7 +151,11 @@ void test_written_definitions(const scalps::ExtractionResult &result,
     const auto overloaded = find_records(result, "fixture::overloaded");
     expect(overloaded.size() == 2 && overloaded[0]->usr != overloaded[1]->usr,
            "overloads have distinct USRs");
-    expect(contains(overloaded[1]->direct_calls, "fixture::overloaded"),
+    const auto calling_overload = std::find_if(
+        overloaded.begin(), overloaded.end(), [](const auto *record) {
+            return contains(record->direct_calls, "fixture::overloaded");
+        });
+    expect(calling_overload != overloaded.end(),
            "resolved direct calls are extracted");
 
     const auto &reset = find_one(result, "fixture::resetEditor");
@@ -160,6 +164,18 @@ void test_written_definitions(const scalps::ExtractionResult &result,
            "direct calls include methods and function templates");
     expect(!contains(reset.direct_calls, "fixture::Editor::search"),
            "calls inside nested lambdas are not direct enclosing calls");
+    expect(std::count_if(result.definitions.begin(), result.definitions.end(),
+                         [](const auto &record) {
+                             return record.unqualified_name == "operator()";
+                         }) == 1,
+           "lambda call operators are not extracted as definitions");
+    expect(std::none_of(result.definitions.begin(), result.definitions.end(),
+                        [](const auto &record) {
+                            return record.qualified_name.find(
+                                       "LocalWorker::calculate") !=
+                                   std::string::npos;
+                        }),
+           "methods of function-local classes are not extracted");
 
     expect(find_records(result, "fixture::identity").size() == 2,
            "a function template appears once per including translation unit");
@@ -167,6 +183,12 @@ void test_written_definitions(const scalps::ExtractionResult &result,
     expect(identity->signature == "template <typename T> T identity(T value)" &&
                source_text(*identity, project_root).rfind("template <", 0) == 0,
            "function template ranges include the written template prefix");
+    const auto &specialized = find_one(result, "fixture::specialized");
+    expect(specialized.signature ==
+                   "template <> int specialized<int>(int value)" &&
+               source_text(specialized, project_root).rfind("template <>", 0) ==
+                   0,
+           "explicit specialization ranges include the template clause");
     expect(find_records(result, "fixture::Editor::wrapMode").size() == 2,
            "an inline method remains unmerged across translation units");
     expect(find_records(result, "fixture::Editor::adjust").size() == 2,
@@ -218,10 +240,22 @@ void test_parse_failure(const scalps::CompilationCommand &valid_command,
     expect(!result.definitions.empty() &&
                find_records(result, "fixture::malformedDefinition").empty(),
            "partial malformed records are discarded but valid records remain");
+    expect(result.skipped_definitions == 1,
+           "skip counts only include successful translation units");
+    expect(std::none_of(result.diagnostics.begin(), result.diagnostics.end(),
+                        [](const auto &diagnostic) {
+                            return diagnostic.translation_unit ==
+                                       "tests/fixtures/malformed.cxx" &&
+                                   diagnostic.issue !=
+                                       scalps::ExtractionIssue::parse_failure;
+                        }),
+           "definition diagnostics from failed translation units are dropped");
     expect(std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
                        [](const auto &diagnostic) {
                            return diagnostic.issue ==
                                       scalps::ExtractionIssue::parse_failure &&
+                                  diagnostic.file ==
+                                      "tests/fixtures/malformed.cxx" &&
                                   diagnostic.line > 0 &&
                                   !diagnostic.message.empty();
                        }),
