@@ -24,7 +24,21 @@ struct ExtractionDiagnostic {
     std::string message;
 };
 
-// Definitions contains raw translation-unit appearances. In particular, an
+// One definition as observed while processing a translation unit. The origin
+// stays outside DefinitionRecord because it explains extraction and merge
+// diagnostics but is not definition evidence stored in the index.
+struct ExtractedDefinition {
+    std::string translation_unit;
+    DefinitionRecord definition;
+
+    friend bool operator==(const ExtractedDefinition &left,
+                           const ExtractedDefinition &right) {
+        return left.translation_unit == right.translation_unit &&
+               left.definition == right.definition;
+    }
+};
+
+// Appearances contains raw translation-unit observations. In particular, an
 // inline definition in a header may occur more than once. A later indexing
 // stage merges those appearances.
 struct ExtractionResult {
@@ -32,7 +46,7 @@ struct ExtractionResult {
     std::size_t successful_translation_units = 0;
     std::size_t failed_translation_units = 0;
     std::size_t skipped_definitions = 0;
-    std::vector<DefinitionRecord> definitions;
+    std::vector<ExtractedDefinition> appearances;
     std::vector<ExtractionDiagnostic> diagnostics;
 };
 

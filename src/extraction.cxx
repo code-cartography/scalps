@@ -589,10 +589,10 @@ extract_definitions(const LoadedCompilationDatabase &compilation_database) {
         } else {
             ++result.successful_translation_units;
             result.skipped_definitions += skipped_definitions;
-            result.definitions.insert(
-                result.definitions.end(),
-                std::make_move_iterator(translation_unit_definitions.begin()),
-                std::make_move_iterator(translation_unit_definitions.end()));
+            for (auto &definition : translation_unit_definitions) {
+                result.appearances.push_back(
+                    {command.project_file, std::move(definition)});
+            }
             result.diagnostics.insert(
                 result.diagnostics.end(),
                 std::make_move_iterator(translation_unit_diagnostics.begin()),

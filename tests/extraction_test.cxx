@@ -1,5 +1,6 @@
 #include "scalps/compilation_database.hxx"
 #include "scalps/extraction.hxx"
+#include "scalps/merge.hxx"
 
 #include <algorithm>
 #include <cstdlib>
@@ -32,7 +33,8 @@ std::string read_file(const fs::path &path) {
 std::vector<const scalps::DefinitionRecord *>
 find_records(const scalps::ExtractionResult &result, std::string_view name) {
     std::vector<const scalps::DefinitionRecord *> records;
-    for (const auto &record : result.definitions) {
+    for (const auto &appearance : result.appearances) {
+        const auto &record = appearance.definition;
         if (record.qualified_name == name) {
             records.push_back(&record);
         }
@@ -49,6 +51,13 @@ const scalps::DefinitionRecord &find_one(const scalps::ExtractionResult &result,
 
 bool contains(const std::vector<std::string> &values, std::string_view value) {
     return std::find(values.begin(), values.end(), value) != values.end();
+}
+
+std::size_t count_records(const std::vector<scalps::DefinitionRecord> &records,
+                          std::string_view name) {
+    return std::count_if(
+        records.begin(), records.end(),
+        [name](const auto &record) { return record.qualified_name == name; });
 }
 
 std::string source_text(const scalps::DefinitionRecord &record,
@@ -164,14 +173,15 @@ void test_written_definitions(const scalps::ExtractionResult &result,
            "direct calls include methods and function templates");
     expect(!contains(reset.direct_calls, "fixture::Editor::search"),
            "calls inside nested lambdas are not direct enclosing calls");
-    expect(std::count_if(result.definitions.begin(), result.definitions.end(),
-                         [](const auto &record) {
-                             return record.unqualified_name == "operator()";
+    expect(std::count_if(result.appearances.begin(), result.appearances.end(),
+                         [](const auto &appearance) {
+                             return appearance.definition.unqualified_name ==
+                                    "operator()";
                          }) == 1,
            "lambda call operators are not extracted as definitions");
-    expect(std::none_of(result.definitions.begin(), result.definitions.end(),
-                        [](const auto &record) {
-                            return record.qualified_name.find(
+    expect(std::none_of(result.appearances.begin(), result.appearances.end(),
+                        [](const auto &appearance) {
+                            return appearance.definition.qualified_name.find(
                                        "LocalWorker::calculate") !=
                                    std::string::npos;
                         }),
@@ -179,6 +189,17 @@ void test_written_definitions(const scalps::ExtractionResult &result,
 
     expect(find_records(result, "fixture::identity").size() == 2,
            "a function template appears once per including translation unit");
+    expect(std::any_of(result.appearances.begin(), result.appearances.end(),
+                       [](const auto &appearance) {
+                           return appearance.translation_unit ==
+                                  "tests/fixtures/definitions.cxx";
+                       }) &&
+               std::any_of(result.appearances.begin(), result.appearances.end(),
+                           [](const auto &appearance) {
+                               return appearance.translation_unit ==
+                                      "tests/fixtures/definitions_second.cxx";
+                           }),
+           "each appearance retains its translation-unit origin");
     const auto identity = find_records(result, "fixture::identity").front();
     expect(identity->signature == "template <typename T> T identity(T value)" &&
                source_text(*identity, project_root).rfind("template <", 0) == 0,
@@ -196,9 +217,10 @@ void test_written_definitions(const scalps::ExtractionResult &result,
     expect(find_records(result, "fixture::declarationOnly").empty(),
            "declarations without definitions are excluded");
 
-    expect(std::none_of(result.definitions.begin(), result.definitions.end(),
-                        [](const auto &record) {
-                            return record.qualified_name.rfind("std::", 0) == 0;
+    expect(std::none_of(result.appearances.begin(), result.appearances.end(),
+                        [](const auto &appearance) {
+                            return appearance.definition.qualified_name.rfind(
+                                       "std::", 0) == 0;
                         }),
            "definitions outside the project root are excluded");
     expect(find_records(result, "fixture::generatedByMacro").empty(),
@@ -212,6 +234,28 @@ void test_written_definitions(const scalps::ExtractionResult &result,
                                scalps::ExtractionIssue::unrepresentable_source;
                     }),
         "the skipped macro definition is diagnosed");
+}
+
+void test_merged_definitions(const scalps::ExtractionResult &extraction) {
+    const auto merged = scalps::merge_definitions(extraction.appearances);
+
+    expect(merged.input_appearances == extraction.appearances.size() &&
+               merged.repeated_appearances > 0,
+           "merge reports repeated header appearances");
+    expect(merged.conflicting_definitions == 0 && merged.diagnostics.empty(),
+           "compatible fixture appearances merge without conflicts");
+    expect(merged.definitions.size() + merged.repeated_appearances ==
+               extraction.appearances.size(),
+           "each compatible repeated appearance is removed once");
+    expect(count_records(merged.definitions, "fixture::identity") == 1 &&
+               count_records(merged.definitions, "fixture::Editor::wrapMode") ==
+                   1 &&
+               count_records(merged.definitions, "fixture::Editor::adjust") ==
+                   1,
+           "repeated inline and template definitions collapse by identity");
+    expect(count_records(merged.definitions, "fixture::Editor::setWrapMode") ==
+               1,
+           "an out-of-line source definition remains unchanged");
 }
 
 void test_parse_failure(const scalps::CompilationCommand &valid_command,
@@ -237,7 +281,7 @@ void test_parse_failure(const scalps::CompilationCommand &valid_command,
                result.successful_translation_units == 1 &&
                result.failed_translation_units == 1,
            "processing continues after a malformed translation unit");
-    expect(!result.definitions.empty() &&
+    expect(!result.appearances.empty() &&
                find_records(result, "fixture::malformedDefinition").empty(),
            "partial malformed records are discarded but valid records remain");
     expect(result.skipped_definitions == 1,
@@ -274,9 +318,10 @@ int main(int argc, char **argv) {
     const auto database = fixture_database(compile_commands, project_root);
     const auto result = scalps::extract_definitions(database);
     test_written_definitions(result, project_root);
+    test_merged_definitions(result);
 
     const auto repeated = scalps::extract_definitions(database);
-    expect(result.definitions == repeated.definitions,
+    expect(result.appearances == repeated.appearances,
            "repeated extraction returns definitions in stable order");
     expect(result.diagnostics.size() == repeated.diagnostics.size(),
            "repeated extraction returns a stable diagnostic count");

@@ -27,6 +27,16 @@ add_test(
         ${CMAKE_CXX_COMPILER}
 )
 
+add_executable(scalps_merge_test
+    merge_test.cxx
+)
+target_link_libraries(scalps_merge_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_merge
+    COMMAND scalps_merge_test
+)
+
 add_executable(scalps_compilation_database_test
     compilation_database_loader_test.cxx
 )

@@ -177,11 +177,11 @@ Verification: focused fixtures cover namespaces, sibling methods, overloads, inl
 
    Accept the JSON file or its directory, normalize translation-unit paths, reject missing or unusable databases, and report missing source files and invalid commands. Define an explicit project-root rule so external source can be excluded consistently.
 
-5. `index: extract function and method definitions with Clang`
+5. `index: extract function and method definitions with Clang` ✅ Done
 
    Visit written definitions, generate Clang USRs, capture names, signatures, documentation, bodies, exact spelled ranges, direct calls, and referenced fields or types, and report definitions whose source locations cannot be represented accurately. Leave identifier tokens empty until Phase 2 defines the shared splitting rules. Cover namespace functions, methods, overloads, templates, inline definitions, operators, and exclusions with fixtures.
 
-6. `index: merge repeated definitions and report conflicts`
+6. `index: merge repeated definitions and report conflicts` ✅ Done
 
    Merge identical header appearances by USR and normalized spelled location, combine relationship fields in a stable order, and diagnose conflicting records instead of choosing one silently.
 
