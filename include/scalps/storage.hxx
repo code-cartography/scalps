@@ -16,7 +16,10 @@ class StorageError : public std::runtime_error {
 public:
     StorageError(int code, const std::string &message);
 
+    // Returns SQLite's extended result code when one is available.
     int code() const noexcept { return code_; }
+    // Returns the corresponding primary result code.
+    int primary_code() const noexcept { return code_ & 0xff; }
 
 private:
     int code_;
@@ -43,7 +46,7 @@ public:
 
 private:
     class Implementation;
-    std::unique_ptr<Implementation> implementation_;
+    std::shared_ptr<Implementation> implementation_;
 
     friend class StorageTransaction;
 };
@@ -61,9 +64,10 @@ public:
     void commit();
 
 private:
-    explicit StorageTransaction(DefinitionStorage::Implementation *storage);
+    explicit StorageTransaction(
+        std::shared_ptr<DefinitionStorage::Implementation> storage);
 
-    DefinitionStorage::Implementation *storage_ = nullptr;
+    std::shared_ptr<DefinitionStorage::Implementation> storage_;
     bool active_ = false;
 
     friend class DefinitionStorage;

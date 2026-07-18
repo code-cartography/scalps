@@ -2,11 +2,16 @@
 
 #include <sqlite3.h>
 
+#include <condition_variable>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <iostream>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -88,6 +93,40 @@ void test_uncommitted_transaction_rolls_back(
            "an uncommitted transaction rolls back on scope exit");
 }
 
+void test_insert_without_outer_transaction_persists(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    const auto expected = make_record();
+    {
+        scalps::DefinitionStorage storage(path);
+        storage.insert(expected);
+    }
+    {
+        scalps::DefinitionStorage storage(path);
+        const auto records = storage.definitions();
+        expect(records == std::vector<scalps::DefinitionRecord>{expected},
+               "a savepoint-only insert persists after reopening");
+    }
+}
+
+void test_transaction_keeps_storage_alive(const std::filesystem::path &path) {
+    remove_database(path);
+    const auto expected = make_record();
+    std::optional<scalps::StorageTransaction> transaction;
+    {
+        scalps::DefinitionStorage storage(path);
+        transaction.emplace(storage.begin_transaction());
+        storage.insert(expected);
+    }
+    transaction->commit();
+    transaction.reset();
+
+    scalps::DefinitionStorage storage(path);
+    const auto records = storage.definitions();
+    expect(records == std::vector<scalps::DefinitionRecord>{expected},
+           "a transaction safely outlives its storage handle");
+}
+
 void test_definition_kinds_round_trip(const std::filesystem::path &path) {
     remove_database(path);
     scalps::DefinitionStorage storage(path);
@@ -121,6 +160,7 @@ void test_failure_rolls_back_complete_record(
     remove_database(path);
     scalps::DefinitionStorage storage(path);
     bool rejected_duplicate = false;
+    bool returned_extended_code = false;
     try {
         auto transaction = storage.begin_transaction();
         const auto record = make_record();
@@ -128,9 +168,12 @@ void test_failure_rolls_back_complete_record(
         storage.insert(record);
         transaction.commit();
     } catch (const scalps::StorageError &error) {
-        rejected_duplicate = (error.code() & 0xff) == SQLITE_CONSTRAINT;
+        rejected_duplicate = error.primary_code() == SQLITE_CONSTRAINT;
+        returned_extended_code = error.code() == SQLITE_CONSTRAINT_UNIQUE;
     }
     expect(rejected_duplicate, "duplicate definition identities are rejected");
+    expect(returned_extended_code,
+           "constraint errors retain SQLite's extended result code");
     expect(storage.definitions().empty(),
            "a failed transaction leaves no definition or evidence rows");
 }
@@ -223,6 +266,59 @@ void test_incomplete_schema_is_rejected(const std::filesystem::path &path) {
     expect(rejected, "an incomplete current-version schema is rejected");
 }
 
+void test_concurrent_schema_creation(const std::filesystem::path &path) {
+    constexpr std::size_t connection_count = 4;
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        remove_database(path);
+        std::mutex mutex;
+        std::condition_variable condition;
+        std::size_t ready = 0;
+        bool start = false;
+        std::vector<std::exception_ptr> errors(connection_count);
+        std::vector<std::thread> threads;
+
+        for (std::size_t index = 0; index < connection_count; ++index) {
+            threads.emplace_back([&, index] {
+                {
+                    std::unique_lock<std::mutex> lock(mutex);
+                    ++ready;
+                    condition.notify_all();
+                    condition.wait(lock, [&] { return start; });
+                }
+                try {
+                    scalps::DefinitionStorage storage(path);
+                    expect(storage.schema_version() ==
+                               scalps::storage_schema_version,
+                           "concurrent opener sees the current schema");
+                } catch (...) {
+                    errors[index] = std::current_exception();
+                }
+            });
+        }
+
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            condition.wait(lock, [&] { return ready == connection_count; });
+            start = true;
+        }
+        condition.notify_all();
+        for (auto &thread : threads) {
+            thread.join();
+        }
+        for (const auto &error : errors) {
+            if (error != nullptr) {
+                try {
+                    std::rethrow_exception(error);
+                } catch (const std::exception &exception) {
+                    std::cerr << "concurrent schema creation failed: "
+                              << exception.what() << '\n';
+                }
+                expect(false, "all concurrent schema openers succeed");
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -235,10 +331,13 @@ int main(int argc, char **argv) {
     std::filesystem::create_directories(path.parent_path());
     test_creation_and_round_trip(path);
     test_uncommitted_transaction_rolls_back(path);
+    test_insert_without_outer_transaction_persists(path);
+    test_transaction_keeps_storage_alive(path);
     test_definition_kinds_round_trip(path);
     test_failure_rolls_back_complete_record(path);
     test_embedded_nul_is_rejected(path);
     test_unsupported_and_malformed_versions(path);
     test_incomplete_schema_is_rejected(path);
+    test_concurrent_schema_creation(path);
     remove_database(path);
 }

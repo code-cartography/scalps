@@ -16,7 +16,8 @@ add_test(
 add_executable(scalps_storage_test
     storage_test.cxx
 )
-target_link_libraries(scalps_storage_test PRIVATE scalps_core)
+find_package(Threads REQUIRED)
+target_link_libraries(scalps_storage_test PRIVATE scalps_core Threads::Threads)
 
 add_test(
     NAME scalps_storage

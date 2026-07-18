@@ -9,6 +9,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 namespace scalps {
@@ -283,22 +284,26 @@ bool database_has_schema(sqlite3 *database) {
     throw_error(database, "inspect database schema", code);
 }
 
-void create_schema(sqlite3 *database) {
+void create_schema_if_needed(sqlite3 *database) {
     execute(database, "BEGIN IMMEDIATE", "begin schema creation");
     try {
-        const auto code = sqlite3_exec(database, schema_sql.data(), nullptr,
-                                       nullptr, nullptr);
-        if (code != SQLITE_OK) {
-            throw_error(database, "create storage schema", code);
+        // Another process may have created the schema while this connection
+        // waited for the write lock.
+        if (!database_has_schema(database)) {
+            const auto code = sqlite3_exec(database, schema_sql.data(), nullptr,
+                                           nullptr, nullptr);
+            if (code != SQLITE_OK) {
+                throw_error(database, "create storage schema", code);
+            }
+            auto statement = prepare(database,
+                                     "INSERT INTO metadata (key, value) "
+                                     "VALUES ('schema_version', ?)",
+                                     "store schema version");
+            const auto version = std::to_string(storage_schema_version);
+            bind_text(database, statement.get(), 1, version,
+                      "store schema version");
+            expect_done(database, statement.get(), "store schema version");
         }
-        auto statement = prepare(database,
-                                 "INSERT INTO metadata (key, value) "
-                                 "VALUES ('schema_version', ?)",
-                                 "store schema version");
-        const auto version = std::to_string(storage_schema_version);
-        bind_text(database, statement.get(), 1, version,
-                  "store schema version");
-        expect_done(database, statement.get(), "store schema version");
         execute(database, "COMMIT", "commit schema creation");
     } catch (...) {
         sqlite3_exec(database, "ROLLBACK", nullptr, nullptr, nullptr);
@@ -372,28 +377,39 @@ void insert_list(sqlite3 *database, sqlite3_int64 definition_id,
     }
 }
 
-std::vector<std::string> read_list(sqlite3 *database,
-                                   sqlite3_int64 definition_id,
-                                   std::string_view table,
-                                   std::string_view value_column) {
-    const auto sql = "SELECT " + std::string(value_column) + " FROM " +
-                     std::string(table) +
-                     " WHERE definition_id = ? ORDER BY ordinal";
+void load_evidence(
+    sqlite3 *database, std::string_view table, std::string_view value_column,
+    const std::unordered_map<sqlite3_int64, std::size_t> &record_indices,
+    std::vector<DefinitionRecord> &records,
+    std::vector<std::string> DefinitionRecord::*field) {
+    const auto sql = "SELECT definition_id, ordinal, " +
+                     std::string(value_column) + " FROM " + std::string(table) +
+                     " ORDER BY definition_id, ordinal";
     auto statement = prepare(database, sql, "read definition evidence");
-    check(database, "bind definition evidence owner",
-          sqlite3_bind_int64(statement.get(), 1, definition_id));
-
-    std::vector<std::string> values;
     for (;;) {
         const auto code = sqlite3_step(statement.get());
         if (code == SQLITE_DONE) {
-            return values;
+            return;
         }
         if (code != SQLITE_ROW) {
             throw_error(database, "read definition evidence", code);
         }
-        values.push_back(column_text(database, statement.get(), 0,
-                                     "read definition evidence"));
+        if (sqlite3_column_type(statement.get(), 0) != SQLITE_INTEGER) {
+            throw StorageError(
+                SQLITE_MISMATCH,
+                "read definition evidence failed: expected an owner integer");
+        }
+        const auto definition_id = sqlite3_column_int64(statement.get(), 0);
+        column_size(statement.get(), 1, "read definition evidence ordinal");
+        const auto record = record_indices.find(definition_id);
+        if (record == record_indices.end()) {
+            throw StorageError(
+                SQLITE_CONSTRAINT_FOREIGNKEY,
+                "read definition evidence failed: owner does not exist");
+        }
+        (records[record->second].*field)
+            .push_back(column_text(database, statement.get(), 2,
+                                   "read definition evidence"));
     }
 }
 
@@ -416,6 +432,8 @@ public:
             throw_error(database_.get(), "open index '" + path_text + "'",
                         code);
         }
+        check(database_.get(), "set database busy timeout",
+              sqlite3_busy_timeout(database_.get(), 5000));
         check(database_.get(), "enable extended result codes",
               sqlite3_extended_result_codes(database_.get(), 1));
         check(database_.get(), "enable foreign keys",
@@ -424,7 +442,7 @@ public:
         verify_foreign_keys();
 
         if (!database_has_schema(database_.get())) {
-            create_schema(database_.get());
+            create_schema_if_needed(database_.get());
         }
         const auto version = read_schema_version(database_.get());
         if (version != storage_schema_version) {
@@ -460,7 +478,7 @@ private:
 };
 
 DefinitionStorage::DefinitionStorage(const std::filesystem::path &path)
-    : implementation_(std::make_unique<Implementation>(path)) {}
+    : implementation_(std::make_shared<Implementation>(path)) {}
 
 DefinitionStorage::~DefinitionStorage() = default;
 DefinitionStorage::DefinitionStorage(DefinitionStorage &&) noexcept = default;
@@ -468,7 +486,7 @@ DefinitionStorage &
 DefinitionStorage::operator=(DefinitionStorage &&) noexcept = default;
 
 StorageTransaction DefinitionStorage::begin_transaction() {
-    return StorageTransaction(implementation_.get());
+    return StorageTransaction(implementation_);
 }
 
 void DefinitionStorage::insert(const DefinitionRecord &record) {
@@ -530,10 +548,11 @@ std::vector<DefinitionRecord> DefinitionStorage::definitions() const {
                              "ORDER BY usr, source_file, begin_byte_offset",
                              "read definitions");
     std::vector<DefinitionRecord> records;
+    std::unordered_map<sqlite3_int64, std::size_t> record_indices;
     for (;;) {
         const auto code = sqlite3_step(statement.get());
         if (code == SQLITE_DONE) {
-            return records;
+            break;
         }
         if (code != SQLITE_ROW) {
             throw_error(database, "read definitions", code);
@@ -568,15 +587,20 @@ std::vector<DefinitionRecord> DefinitionStorage::definitions() const {
         record.source_range.end.byte_offset =
             column_size(statement.get(), 13, "read end byte offset");
         record.body = column_text(database, statement.get(), 14, "read body");
-        record.identifier_tokens =
-            read_list(database, id, "identifier_tokens", "token");
-        record.direct_calls = read_list(database, id, "direct_calls", "name");
-        record.referenced_fields =
-            read_list(database, id, "referenced_fields", "name");
-        record.referenced_types =
-            read_list(database, id, "referenced_types", "name");
+        record_indices.emplace(id, records.size());
         records.push_back(std::move(record));
     }
+    statement.reset();
+
+    load_evidence(database, "identifier_tokens", "token", record_indices,
+                  records, &DefinitionRecord::identifier_tokens);
+    load_evidence(database, "direct_calls", "name", record_indices, records,
+                  &DefinitionRecord::direct_calls);
+    load_evidence(database, "referenced_fields", "name", record_indices,
+                  records, &DefinitionRecord::referenced_fields);
+    load_evidence(database, "referenced_types", "name", record_indices, records,
+                  &DefinitionRecord::referenced_types);
+    return records;
 }
 
 int DefinitionStorage::schema_version() const {
@@ -584,8 +608,8 @@ int DefinitionStorage::schema_version() const {
 }
 
 StorageTransaction::StorageTransaction(
-    DefinitionStorage::Implementation *storage)
-    : storage_(storage), active_(true) {
+    std::shared_ptr<DefinitionStorage::Implementation> storage)
+    : storage_(std::move(storage)), active_(true) {
     storage_->execute_sql("BEGIN IMMEDIATE", "begin storage transaction");
 }
 
