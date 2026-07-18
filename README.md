@@ -1,0 +1,182 @@
+# scalps: C++ definition search prototype
+
+## Project description
+
+This project (scalps, short for scalpel search) is a local C++ code-search experiment built to answer a narrow question: given a short developer description such as `set line wrap mode`, can a search tool rank the intended C++ definition above closely related definitions in the same concern?
+
+Existing embedding search has been useful for finding a likely file, but it has not reliably selected the requested definition. Fixed text windows can omit or mix definitions, while language-aware chunks still leave a dense embedding model to distinguish sibling operations such as `SetWrapMode`, `SetWrapIndentMode`, and `SetWrapVisualFlags`. Larger comments and concern-focused files do not solve that ranking problem consistently.
+
+The prototype will treat a C++ definition, not a text window, as the primary search result. It will use Clang and the project's compilation database to extract qualified definitions and their source ranges. It will rank those definitions first with identifier and field-aware lexical evidence. Learned retrieval may add candidates for paraphrased queries, but it will not replace strong structural or literal evidence.
+
+The first implementation will be a standalone C++ command-line program with two operations: `scalps index` and `scalps search`. It will use Clang LibTooling for source analysis and SQLite FTS5 for storage and lexical search. The first useful version only needs to index C++ function and method definitions and return concise human-readable results.
+
+scalpel-editor is the first real project used to develop the tool. Small fixtures will cover extraction edge cases, while searches over scalpel-editor will show whether the tool is useful in practice. Models, performance work, incremental indexing, and integration with another search tool can wait until the model-free version produces worthwhile results.
+
+## Goals
+
+- Rank the definition of `Editor::SetWrapMode` first for `set line wrap mode` without arranging source around search-tool behavior or adding search-oriented comments.
+- Return one result per C++ function or method definition, with the qualified name and exact source range visible.
+- Distinguish closely related definitions through identifier shape, documentation, signature, and selected body evidence.
+- Make every score explainable enough to diagnose why a result won.
+- Produce stable results from a fixed index and query: repeated searches must return the same order.
+
+## Non-goals
+
+- Supporting languages other than C++.
+- Replacing `rg`, Clang tooling, or compiler checks for exact proof of definitions and references.
+- Inferring program behavior from incomplete or uncompilable source.
+- Building an editor integration, interactive user interface, remote service, or multi-user database.
+- Supporting repositories without a usable compilation database in the first version.
+- Adding a model before the model-free tool proves useful.
+- Measuring or optimizing performance before search quality is useful.
+- Adding incremental indexing before full indexing works correctly.
+- Preserving compatibility with another search tool's storage format.
+
+## User workflow
+
+Given a configured C++ project, a user builds an index and searches it:
+
+```sh
+scalps index --compile-commands ../scalpel-editor/build/compile_commands.json
+scalps search "set line wrap mode"
+```
+
+A result includes the qualified name, kind, file, definition range, score, and score contributions:
+
+```text
+1. Editor::SetWrapMode  scintilla/src/EditorWrapping.cxx:48
+   score 31.4: name 20.0, documentation 7.1, signature 3.0, body 1.3
+```
+
+The initial interface is the command-line output. Machine-readable output can be added when a working search pipeline gives it a concrete shape.
+
+## Design principles
+
+### Search definitions, not accidental windows
+
+Each function or method definition receives a stable record derived from its Clang identity and spelled source location. A definition is indexed as one unit. Other definition kinds and child records can be considered after functions and methods work well.
+
+### Let C++ structure decide C++ boundaries
+
+The indexer reads `compile_commands.json` and runs Clang over translation units with their actual compile options. It records declarations spelled in project files and excludes compiler, standard-library, and external dependency declarations. Repeated appearances of a header definition are merged by Clang USR and source location.
+
+The indexer must report parse failures, skipped files, duplicate conflicts, and any fallback records. It must not silently make an incomplete index appear complete.
+
+### Preserve distinct evidence fields
+
+Each definition record stores at least:
+
+- Clang USR and declaration kind.
+- Qualified and unqualified names.
+- Identifier tokens split from qualified, CamelCase, snake_case, and operator names.
+- Signature and template parameters.
+- Leading documentation attached to the definition.
+- File path and exact spelled source range.
+- Body text for definitions that have one.
+- Names of directly called functions and referenced fields or types when Clang resolves them.
+
+Names, documentation, signatures, relationships, bodies, and paths remain separate search fields. Combining them into one text blob would lose the weighting needed to distinguish a direct operation from a related implementation detail.
+
+### Make literal evidence strong and specific
+
+Query processing lowercases and tokenizes plain words, splits identifier-shaped input, and applies a small documented normalization set such as `wrap` / `wrapping`. It recognizes common operation forms including `set`, `get`, `is`, `add`, `delete`, `show`, and `hide` without inventing a broad synonym system.
+
+Name scoring rewards query coverage and penalizes unmatched qualifiers. Thus `SetWrapMode` should beat `SetWrapIndentMode` for `set wrap mode`: both cover the query terms, but only the latter adds `indent`. Qualified definition matches rank above incidental mentions in another body.
+
+### Keep results reproducible and inspectable
+
+The same index, settings, and query must produce the same order. Ties use documented stable keys, and displayed results expose their score components.
+
+## Architecture
+
+### Indexer
+
+A C++ LibTooling executable reads the compilation database and visits project declarations with Clang AST matchers. It extracts definition records, merges duplicate header appearances, and writes them in one transaction. The initial implementation may rebuild the complete index; incremental invalidation belongs later.
+
+### Storage
+
+SQLite owns definition metadata and an FTS5 index. The database schema is versioned. Index identity includes the source revision when available, compilation-database hash, extractor version, schema version, and ranking configuration.
+
+Model storage is not part of the initial design.
+
+### Candidate generation
+
+The baseline candidate set is the union of:
+
+- Field-aware FTS results.
+- Identifier-token coverage results.
+- Exact qualified or unqualified name results.
+
+Candidate generation fetches more records than the requested display limit so the final ranker can compare sibling definitions.
+
+### Final ranking
+
+The first ranker is a documented weighted formula over:
+
+- Exact and prefix name matches.
+- Identifier token coverage.
+- Extra identifier tokens not supported by the query.
+- Operation-form agreement, such as query `set` and symbol prefix `Set`.
+- Documentation and signature BM25 scores.
+- Selected called-symbol and referenced-name matches.
+- Lower-weight body and path scores.
+
+Start with simple weights that make structural and literal matches decisive. Keep the formula small enough that a poor result can be understood from its printed score components.
+
+### Output
+
+Human output is concise and score-aware. Errors and incomplete-index warnings are explicit.
+
+## Evaluation
+
+Small C++ fixtures cover extraction cases such as namespaces, sibling methods, overloads, inline definitions, and definitions in headers. scalpel-editor supplies the first useful searches:
+
+- `set line wrap mode` should return `Editor::SetWrapMode` first.
+- `find text in target` should return `Editor::SearchInTarget` near the top.
+- `show an autocomplete list` should return `ScintillaBase::AutoCShow` near the top.
+
+These examples guide development; they are not a formal benchmark. When a result is poor, inspect the extracted fields and score contributions instead of changing scalpel-editor's source to accommodate the tool.
+
+## Roadmap
+
+### Phase 0 - Stand up the project
+
+Fix the initial scope and command names, add the CMake project, create the `scalps` executable with `index`, `search`, and `--help` parsing, and add a small test target with C++ extraction fixtures.
+
+Deliverable: a buildable command-line project ready for Clang extraction work.
+
+Verification: configure, build, and test succeed; the CLI accepts its two operations and reports invalid input clearly.
+
+### Phase 1 - Extract C++ definitions with Clang
+
+Build the LibTooling indexer. Read the compilation database, extract function and method definitions spelled in project files, attach leading documentation, compute exact source ranges, and merge repeated header appearances. Add SQLite schema creation and transactional full-index replacement.
+
+Deliverable: `index` creates a database whose records point to the correct definitions.
+
+Verification: focused fixtures cover namespaces, sibling methods, overloads, inline header definitions, comments, parse failures, and duplicate translation-unit appearances. Selected scalpel-editor records agree with its source locations.
+
+### Phase 2 - Implement the model-free ranker
+
+Add query tokenization, C++ identifier splitting, operation-form classification, FTS5 fields, identifier coverage, unmatched-qualifier penalties, stable tie-breaking, and human output. Keep the score formula small and print every component.
+
+Deliverable: structural and lexical search over definition records.
+
+Verification: unit tests cover tokenization and each score component, repeated searches are identical, and the motivating scalpel-editor searches return useful results.
+
+### Phase 3 - Try it on real work
+
+Use scalps during scalpel-editor development and inspect the searches that help or fail. Fix extraction and ranking problems that occur in ordinary use. Add tests for useful cases as they are found.
+
+Deliverable: a model-free tool that is useful enough to keep using.
+
+Verification: the example searches work, failures remain visible, and results explain why they were ranked.
+
+### After the model-free tool is useful
+
+Decide from experience whether to add more definition kinds, machine-readable output, learned retrieval, performance work, incremental indexing, or integration with another tool. None of these are commitments in the initial prototype.
+
+## Completion criteria
+
+The initial prototype is complete when it extracts C++ function and method definitions with Clang, indexes their distinct evidence fields, and returns useful, explainable results for searches over scalpel-editor.
+
+Source code must remain organized for readers. No completion criterion permits padding files, moving definitions to influence a chunk boundary, duplicating documentation, or adding comments written for a benchmark query.
