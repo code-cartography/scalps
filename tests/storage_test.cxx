@@ -60,6 +60,141 @@ void remove_database(const std::filesystem::path &path) {
     std::filesystem::remove(path.string() + "-wal");
 }
 
+std::size_t fts_match_count(const std::filesystem::path &path,
+                            std::string_view field, std::string_view query) {
+    sqlite3 *database = nullptr;
+    expect(sqlite3_open(path.string().c_str(), &database) == SQLITE_OK,
+           "test can open the database for an FTS5 query");
+    const auto sql = "SELECT count(*) FROM definition_fts WHERE " +
+                     std::string(field) + " MATCH ?";
+    sqlite3_stmt *statement = nullptr;
+    expect(sqlite3_prepare_v2(database, sql.c_str(), -1, &statement, nullptr) ==
+               SQLITE_OK,
+           "test can prepare a field-scoped FTS5 query");
+    expect(sqlite3_bind_text(statement, 1, query.data(),
+                             static_cast<int>(query.size()),
+                             SQLITE_TRANSIENT) == SQLITE_OK,
+           "test can bind an FTS5 query");
+    expect(sqlite3_step(statement) == SQLITE_ROW,
+           "field-scoped FTS5 query returns a count");
+    const auto count = sqlite3_column_int64(statement, 0);
+    expect(count >= 0, "FTS5 match count is nonnegative");
+    expect(sqlite3_step(statement) == SQLITE_DONE,
+           "field-scoped FTS5 query returns one row");
+    expect(sqlite3_finalize(statement) == SQLITE_OK,
+           "FTS5 query statement finalizes cleanly");
+    expect(sqlite3_close(database) == SQLITE_OK,
+           "FTS5 query database closes cleanly");
+    return static_cast<std::size_t>(count);
+}
+
+std::size_t fts_row_count(const std::filesystem::path &path) {
+    sqlite3 *database = nullptr;
+    expect(sqlite3_open(path.string().c_str(), &database) == SQLITE_OK,
+           "test can open the database to count FTS5 rows");
+    sqlite3_stmt *statement = nullptr;
+    expect(sqlite3_prepare_v2(database, "SELECT count(*) FROM definition_fts",
+                              -1, &statement, nullptr) == SQLITE_OK,
+           "test can prepare an FTS5 row count");
+    expect(sqlite3_step(statement) == SQLITE_ROW,
+           "FTS5 row count returns a row");
+    const auto count = sqlite3_column_int64(statement, 0);
+    expect(count >= 0, "FTS5 row count is nonnegative");
+    expect(sqlite3_step(statement) == SQLITE_DONE,
+           "FTS5 row count returns one row");
+    expect(sqlite3_finalize(statement) == SQLITE_OK,
+           "FTS5 row-count statement finalizes cleanly");
+    expect(sqlite3_close(database) == SQLITE_OK,
+           "FTS5 row-count database closes cleanly");
+    return static_cast<std::size_t>(count);
+}
+
+std::string fts_column(const std::filesystem::path &path,
+                       std::string_view column) {
+    sqlite3 *database = nullptr;
+    expect(sqlite3_open(path.string().c_str(), &database) == SQLITE_OK,
+           "test can open the database to inspect an FTS5 column");
+    const auto sql = "SELECT " + std::string(column) +
+                     " FROM definition_fts ORDER BY rowid LIMIT 1";
+    sqlite3_stmt *statement = nullptr;
+    expect(sqlite3_prepare_v2(database, sql.c_str(), -1, &statement, nullptr) ==
+               SQLITE_OK,
+           "test can prepare an FTS5 column query");
+    expect(sqlite3_step(statement) == SQLITE_ROW,
+           "FTS5 column query returns a row");
+    const auto *text = sqlite3_column_text(statement, 0);
+    const auto size = sqlite3_column_bytes(statement, 0);
+    const std::string value(reinterpret_cast<const char *>(text),
+                            static_cast<std::size_t>(size));
+    expect(sqlite3_step(statement) == SQLITE_DONE,
+           "FTS5 column query returns one row");
+    expect(sqlite3_finalize(statement) == SQLITE_OK,
+           "FTS5 column query finalizes cleanly");
+    expect(sqlite3_close(database) == SQLITE_OK,
+           "FTS5 inspection database closes cleanly");
+    return value;
+}
+
+void test_field_aware_fts(const std::filesystem::path &path) {
+    remove_database(path);
+    auto record = make_record("usr-fts");
+    record.qualified_name = "fixture::namebeacon";
+    record.unqualified_name = "namebeacon";
+    record.documentation = "docbeacon";
+    record.signature = "sigbeacon";
+    record.direct_calls = {"callfirst", "callbeacon"};
+    record.referenced_fields = {"fieldbeacon"};
+    record.referenced_types = {"typebeacon"};
+    record.body = "bodybeacon";
+    record.source_range.file = "fixtures/pathbeacon.cxx";
+
+    scalps::DefinitionStorage storage(path);
+    storage.replace_index({record}, make_identity());
+
+    const std::vector<std::pair<std::string_view, std::string_view>> fields{
+        {"names", "namebeacon"},
+        {"documentation", "docbeacon"},
+        {"signature", "sigbeacon"},
+        {"direct_calls", "callbeacon"},
+        {"referenced_fields", "fieldbeacon"},
+        {"referenced_types", "typebeacon"},
+        {"body", "bodybeacon"},
+        {"path", "pathbeacon"},
+    };
+    for (const auto &[matching_field, query] : fields) {
+        for (const auto &[searched_field, unused] : fields) {
+            (void)unused;
+            const auto expected = matching_field == searched_field ? 1U : 0U;
+            expect(fts_match_count(path, searched_field, query) == expected,
+                   "FTS5 evidence remains in its own field");
+        }
+    }
+    expect(fts_column(path, "direct_calls") == "callfirst\ncallbeacon",
+           "list evidence keeps its stable order in FTS5");
+}
+
+void test_empty_fts_fields(const std::filesystem::path &path) {
+    remove_database(path);
+    auto record = make_record("usr-empty-fts");
+    record.documentation.clear();
+    record.signature.clear();
+    record.direct_calls.clear();
+    record.referenced_fields.clear();
+    record.referenced_types.clear();
+    record.body.clear();
+
+    scalps::DefinitionStorage storage(path);
+    storage.replace_index({record}, make_identity());
+
+    for (const auto field : {"documentation", "signature", "direct_calls",
+                             "referenced_fields", "referenced_types", "body"}) {
+        expect(fts_column(path, field).empty(),
+               "absent evidence produces an empty FTS5 field");
+    }
+    expect(fts_match_count(path, "names", "setWrapMode") == 1,
+           "empty evidence fields do not prevent other FTS5 matches");
+}
+
 void test_creation_and_round_trip(const std::filesystem::path &path) {
     remove_database(path);
     scalps::DefinitionStorage storage(path);
@@ -120,6 +255,12 @@ void test_complete_index_replacement(const std::filesystem::path &path) {
                "replacement removes stale definitions and evidence");
         expect(storage.index_identity() == new_identity,
                "replacement changes identity with definitions");
+        expect(fts_match_count(path, "names", "setWrapMode") == 0,
+               "replacement removes stale FTS5 terms");
+        expect(fts_match_count(path, "names", "replacement") == 1,
+               "replacement adds new FTS5 terms");
+        expect(fts_row_count(path) == 1,
+               "replacement keeps one FTS5 row per definition");
     }
 
     scalps::DefinitionStorage reopened(path);
@@ -144,6 +285,8 @@ void test_empty_replacement_and_optional_revision(
            "an empty replacement removes every stale definition");
     expect(storage.index_identity() == identity,
            "an empty replacement remains a complete index");
+    expect(fts_row_count(path) == 0,
+           "an empty replacement removes every stale FTS5 row");
 }
 
 void test_failed_replacement_preserves_previous_index(
@@ -169,6 +312,10 @@ void test_failed_replacement_preserves_previous_index(
            "a failed replacement restores definitions removed earlier");
     expect(storage.index_identity() == old_identity,
            "a failed replacement restores the previous identity");
+    expect(fts_match_count(path, "names", "setWrapMode") == 1,
+           "a failed replacement restores the previous FTS5 row");
+    expect(fts_match_count(path, "names", "duplicate") == 0,
+           "a failed replacement leaves no partial FTS5 row");
 
     auto invalid_evidence = make_record("usr-invalid");
     invalid_evidence.direct_calls.push_back(std::string("before\0after", 12));
@@ -185,6 +332,8 @@ void test_failed_replacement_preserves_previous_index(
            "invalid evidence leaves the previous definitions usable");
     expect(storage.index_identity() == old_identity,
            "invalid evidence leaves the previous identity usable");
+    expect(fts_match_count(path, "names", "setWrapMode") == 1,
+           "invalid evidence preserves the previous FTS5 row");
 }
 
 void test_invalid_identity_preserves_previous_index(
@@ -221,6 +370,8 @@ void test_uncommitted_transaction_rolls_back(
     }
     expect(storage.definitions().empty(),
            "an uncommitted transaction rolls back on scope exit");
+    expect(fts_row_count(path) == 0,
+           "an uncommitted transaction rolls back its FTS5 row");
 }
 
 void test_insert_without_outer_transaction_persists(
@@ -369,6 +520,17 @@ void expect_open_rejected(const std::filesystem::path &path,
     expect(rejected, message);
 }
 
+void expect_open_failed(const std::filesystem::path &path,
+                        std::string_view message) {
+    bool rejected = false;
+    try {
+        scalps::DefinitionStorage storage(path);
+    } catch (const scalps::StorageError &) {
+        rejected = true;
+    }
+    expect(rejected, message);
+}
+
 void test_incomplete_and_malformed_identity_is_rejected(
     const std::filesystem::path &path) {
     remove_database(path);
@@ -409,7 +571,7 @@ void test_unsupported_and_malformed_versions(
     {
         scalps::DefinitionStorage storage(path);
     }
-    overwrite_schema_version(path, "2");
+    overwrite_schema_version(path, "1");
     bool unsupported = false;
     try {
         scalps::DefinitionStorage storage(path);
@@ -437,9 +599,9 @@ void test_incomplete_schema_is_rejected(const std::filesystem::path &path) {
     sqlite3 *database = nullptr;
     expect(sqlite3_open(path.string().c_str(), &database) == SQLITE_OK,
            "test can open the database before damaging its schema");
-    expect(sqlite3_exec(database, "DROP TABLE referenced_types", nullptr,
-                        nullptr, nullptr) == SQLITE_OK,
-           "test can remove a required table");
+    expect(sqlite3_exec(database, "DROP TABLE definition_fts", nullptr, nullptr,
+                        nullptr) == SQLITE_OK,
+           "test can remove the required FTS5 table");
     expect(sqlite3_close(database) == SQLITE_OK,
            "damaged test database closes cleanly");
 
@@ -450,6 +612,16 @@ void test_incomplete_schema_is_rejected(const std::filesystem::path &path) {
         rejected = error.code() != SQLITE_OK;
     }
     expect(rejected, "an incomplete current-version schema is rejected");
+
+    remove_database(path);
+    {
+        scalps::DefinitionStorage storage(path);
+    }
+    execute_sql(path,
+                "DROP TABLE definition_fts;"
+                "CREATE VIRTUAL TABLE definition_fts USING fts5(names)",
+                "test can replace the FTS5 table with missing fields");
+    expect_open_failed(path, "an FTS5 table with missing fields is rejected");
 }
 
 void test_concurrent_schema_creation(const std::filesystem::path &path) {
@@ -516,6 +688,8 @@ int main(int argc, char **argv) {
     const std::filesystem::path path = argv[1];
     std::filesystem::create_directories(path.parent_path());
     test_creation_and_round_trip(path);
+    test_field_aware_fts(path);
+    test_empty_fts_fields(path);
     test_complete_index_replacement(path);
     test_empty_replacement_and_optional_revision(path);
     test_failed_replacement_preserves_previous_index(path);

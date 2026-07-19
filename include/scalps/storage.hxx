@@ -11,7 +11,7 @@
 
 namespace scalps {
 
-inline constexpr int storage_schema_version = 1;
+inline constexpr int storage_schema_version = 2;
 inline constexpr int current_extractor_version = 2;
 inline constexpr int current_ranking_configuration_version = 1;
 

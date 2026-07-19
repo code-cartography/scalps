@@ -258,6 +258,16 @@ CREATE TABLE referenced_types (
     name TEXT NOT NULL,
     PRIMARY KEY (definition_id, ordinal)
 );
+CREATE VIRTUAL TABLE definition_fts USING fts5(
+    names,
+    documentation,
+    signature,
+    direct_calls,
+    referenced_fields,
+    referenced_types,
+    body,
+    path
+);
 )sql";
 
 constexpr std::string_view insert_definition_sql = R"sql(
@@ -316,6 +326,25 @@ void create_schema_if_needed(sqlite3 *database) {
     } catch (...) {
         sqlite3_exec(database, "ROLLBACK", nullptr, nullptr, nullptr);
         throw;
+    }
+}
+
+void verify_fts5(sqlite3 *database) {
+    const auto create_code = sqlite3_exec(
+        database,
+        "CREATE VIRTUAL TABLE temp.scalps_fts5_check USING fts5(value)",
+        nullptr, nullptr, nullptr);
+    if (create_code != SQLITE_OK) {
+        throw StorageError(
+            create_code,
+            "open index failed: SQLite FTS5 support is required: " +
+                std::string(sqlite3_errmsg(database)));
+    }
+    const auto drop_code =
+        sqlite3_exec(database, "DROP TABLE temp.scalps_fts5_check", nullptr,
+                     nullptr, nullptr);
+    if (drop_code != SQLITE_OK) {
+        throw_error(database, "finish SQLite FTS5 support check", drop_code);
     }
 }
 
@@ -492,6 +521,61 @@ void validate_schema(sqlite3 *database) {
             "LEFT JOIN referenced_types AS rt ON rt.definition_id = d.id "
             "LIMIT 0",
             "validate storage schema");
+    prepare(database,
+            "SELECT rowid, names, documentation, signature, direct_calls, "
+            "referenced_fields, referenced_types, body, path "
+            "FROM definition_fts WHERE definition_fts MATCH ? LIMIT 0",
+            "validate FTS5 storage schema");
+}
+
+std::string join_lines(const std::vector<std::string> &values) {
+    // Preserve the record's evidence order while keeping neighboring names
+    // from becoming one token in the FTS5 input.
+    std::string joined;
+    for (const auto &value : values) {
+        if (!joined.empty()) {
+            joined.push_back('\n');
+        }
+        joined.append(value);
+    }
+    return joined;
+}
+
+void insert_fts(sqlite3 *database, sqlite3_int64 definition_id,
+                const DefinitionRecord &record) {
+    auto statement =
+        prepare(database,
+                "INSERT INTO definition_fts ("
+                "rowid, names, documentation, signature, direct_calls, "
+                "referenced_fields, referenced_types, body, path"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "prepare FTS5 definition insertion");
+    check(database, "bind FTS5 definition owner",
+          sqlite3_bind_int64(statement.get(), 1, definition_id));
+    const std::vector<std::string> names{record.qualified_name,
+                                         record.unqualified_name};
+    const auto name_text = join_lines(names);
+    const auto direct_call_text = join_lines(record.direct_calls);
+    const auto referenced_field_text = join_lines(record.referenced_fields);
+    const auto referenced_type_text = join_lines(record.referenced_types);
+    int position = 2;
+    bind_text(database, statement.get(), position++, name_text,
+              "bind FTS5 names");
+    bind_text(database, statement.get(), position++, record.documentation,
+              "bind FTS5 documentation");
+    bind_text(database, statement.get(), position++, record.signature,
+              "bind FTS5 signature");
+    bind_text(database, statement.get(), position++, direct_call_text,
+              "bind FTS5 direct calls");
+    bind_text(database, statement.get(), position++, referenced_field_text,
+              "bind FTS5 referenced fields");
+    bind_text(database, statement.get(), position++, referenced_type_text,
+              "bind FTS5 referenced types");
+    bind_text(database, statement.get(), position++, record.body,
+              "bind FTS5 body");
+    bind_text(database, statement.get(), position, record.source_range.file,
+              "bind FTS5 path");
+    expect_done(database, statement.get(), "insert FTS5 definition");
 }
 
 void insert_list(sqlite3 *database, sqlite3_int64 definition_id,
@@ -575,6 +659,7 @@ public:
               sqlite3_exec(database_.get(), "PRAGMA foreign_keys = ON", nullptr,
                            nullptr, nullptr));
         verify_foreign_keys();
+        verify_fts5(database_.get());
 
         if (!database_has_schema(database_.get())) {
             create_schema_if_needed(database_.get());
@@ -670,6 +755,7 @@ void DefinitionStorage::insert(const DefinitionRecord &record) {
                 record.referenced_fields);
     insert_list(database, definition_id, "referenced_types", "name",
                 record.referenced_types);
+    insert_fts(database, definition_id, record);
     savepoint.release();
 }
 
@@ -680,6 +766,8 @@ void DefinitionStorage::replace_index(
 
     auto transaction = begin_transaction();
     auto *database = implementation_->database();
+    execute(database, "DELETE FROM definition_fts",
+            "remove stale FTS5 definitions");
     execute(database, "DELETE FROM definitions", "remove stale definitions");
     execute(database, "DELETE FROM metadata WHERE key <> 'schema_version'",
             "remove stale index identity");
