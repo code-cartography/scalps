@@ -53,6 +53,7 @@ add_library(scalps_core STATIC
     src/indexing.cxx
     src/merge.cxx
     src/storage.cxx
+    src/text_analysis.cxx
 )
 target_compile_features(scalps_core PUBLIC cxx_std_17)
 target_include_directories(scalps_core PUBLIC

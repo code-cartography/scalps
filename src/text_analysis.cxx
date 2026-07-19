@@ -1,0 +1,207 @@
+#include "scalps/text_analysis.hxx"
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace scalps {
+namespace {
+
+bool is_ascii_lower(char character) {
+    return character >= 'a' && character <= 'z';
+}
+
+bool is_ascii_upper(char character) {
+    return character >= 'A' && character <= 'Z';
+}
+
+bool is_ascii_letter(char character) {
+    return is_ascii_lower(character) || is_ascii_upper(character);
+}
+
+bool is_ascii_digit(char character) {
+    return character >= '0' && character <= '9';
+}
+
+bool is_identifier_character(char character) {
+    return is_ascii_letter(character) || is_ascii_digit(character) ||
+           character == '_';
+}
+
+char ascii_lower(char character) {
+    if (is_ascii_upper(character)) {
+        return static_cast<char>(character - 'A' + 'a');
+    }
+    return character;
+}
+
+std::string normalize(std::string token) {
+    // This intentionally small table is shared by indexed identifiers and
+    // queries. Additions should be justified by concrete search cases.
+    if (token == "wrapping") {
+        return "wrap";
+    }
+    return token;
+}
+
+void append_normalized(std::vector<std::string> &tokens,
+                       std::string_view token) {
+    if (token.empty()) {
+        return;
+    }
+
+    std::string lowered;
+    lowered.reserve(token.size());
+    for (const char character : token) {
+        lowered.push_back(ascii_lower(character));
+    }
+    tokens.push_back(normalize(std::move(lowered)));
+}
+
+bool starts_new_identifier_token(std::string_view piece, std::size_t index) {
+    if (index == 0) {
+        return false;
+    }
+
+    const char previous = piece[index - 1];
+    const char current = piece[index];
+    const bool previous_is_digit = is_ascii_digit(previous);
+    const bool current_is_digit = is_ascii_digit(current);
+    if (previous_is_digit != current_is_digit) {
+        return true;
+    }
+
+    if (is_ascii_lower(previous) && is_ascii_upper(current)) {
+        return true;
+    }
+
+    return is_ascii_upper(previous) && is_ascii_upper(current) &&
+           index + 1 < piece.size() && is_ascii_lower(piece[index + 1]);
+}
+
+void append_identifier_piece(std::vector<std::string> &tokens,
+                             std::string_view piece) {
+    std::size_t token_begin = 0;
+    for (std::size_t index = 0; index <= piece.size(); ++index) {
+        const bool at_end = index == piece.size();
+        const bool at_underscore = !at_end && piece[index] == '_';
+        const bool at_boundary =
+            !at_end && !at_underscore &&
+            starts_new_identifier_token(piece, index);
+        if (!at_end && !at_underscore && !at_boundary) {
+            continue;
+        }
+
+        append_normalized(tokens, piece.substr(token_begin,
+                                               index - token_begin));
+        token_begin = index + (at_underscore ? 1 : 0);
+    }
+}
+
+constexpr std::string_view symbolic_operators[]{
+    "delete[]", "new[]", "<=>", "<<=", ">>=", "->*", "()", "[]", "->",
+    "++",       "--",    "<<",  ">>",  "<=",  ">=",  "==", "!=", "&&",
+    "||",       "+=",    "-=",  "*=",  "/=",  "%=",  "^=", "&=", "|=",
+    "\"\"",
+};
+
+// Single-character spellings are handled separately so the longest matching
+// multi-character spelling always wins.
+bool is_single_character_operator(char character) {
+    constexpr std::string_view operators = "+-*/%<>=!&|^~,";
+    return operators.find(character) != std::string_view::npos;
+}
+
+std::string_view symbolic_operator_at(std::string_view text,
+                                      std::size_t position) {
+    for (const auto spelling : symbolic_operators) {
+        if (text.substr(position, spelling.size()) == spelling) {
+            return spelling;
+        }
+    }
+    if (position < text.size() && is_single_character_operator(text[position])) {
+        return text.substr(position, 1);
+    }
+    return {};
+}
+
+bool last_token_is_operator(const std::vector<std::string> &tokens) {
+    return !tokens.empty() && tokens.back() == "operator";
+}
+
+void analyze_text(std::string_view text, std::vector<std::string> &tokens) {
+    std::size_t position = 0;
+    while (position < text.size()) {
+        // Check this before ordinary identifier text because the array forms
+        // of operator new and operator delete begin with letters.
+        if (last_token_is_operator(tokens)) {
+            const auto spelling = symbolic_operator_at(text, position);
+            if (!spelling.empty()) {
+                tokens.emplace_back(spelling);
+                position += spelling.size();
+                continue;
+            }
+        }
+
+        if (is_identifier_character(text[position])) {
+            const std::size_t begin = position;
+            while (position < text.size() &&
+                   is_identifier_character(text[position])) {
+                ++position;
+            }
+            append_identifier_piece(tokens, text.substr(begin, position - begin));
+            continue;
+        }
+
+        ++position;
+    }
+}
+
+OperationForm classify_operation(const std::vector<std::string> &tokens) {
+    if (tokens.empty()) {
+        return OperationForm::none;
+    }
+
+    const auto &first = tokens.front();
+    if (first == "set") {
+        return OperationForm::set;
+    }
+    if (first == "get") {
+        return OperationForm::get;
+    }
+    if (first == "is") {
+        return OperationForm::is;
+    }
+    if (first == "add") {
+        return OperationForm::add;
+    }
+    if (first == "delete") {
+        return OperationForm::delete_;
+    }
+    if (first == "show") {
+        return OperationForm::show;
+    }
+    if (first == "hide") {
+        return OperationForm::hide;
+    }
+    return OperationForm::none;
+}
+
+} // namespace
+
+std::vector<std::string> analyze_identifier(std::string_view identifier) {
+    std::vector<std::string> tokens;
+    analyze_text(identifier, tokens);
+    return tokens;
+}
+
+QueryAnalysis analyze_query(std::string_view query) {
+    QueryAnalysis analysis;
+    analysis.original_query = std::string(query);
+    analyze_text(query, analysis.normalized_tokens);
+    analysis.operation_form = classify_operation(analysis.normalized_tokens);
+    return analysis;
+}
+
+} // namespace scalps

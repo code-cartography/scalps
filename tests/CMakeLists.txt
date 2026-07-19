@@ -14,6 +14,16 @@ add_test(
     COMMAND scalps_definition_test
 )
 
+add_executable(scalps_text_analysis_test
+    text_analysis_test.cxx
+)
+target_link_libraries(scalps_text_analysis_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_text_analysis
+    COMMAND scalps_text_analysis_test
+)
+
 add_executable(scalps_extraction_test
     extraction_test.cxx
 )
