@@ -270,8 +270,7 @@ DefinitionClassification classify_definition(
     const LoadedCompilationDatabase &database,
     const CompilationCommand &command, const clang::ASTContext &context) {
     const auto &source_manager = context.getSourceManager();
-    if (declaration.isImplicit() ||
-        !declaration.isThisDeclarationADefinition()) {
+    if (!declaration.isThisDeclarationADefinition()) {
         return DefinitionClassification::implicit_declaration;
     }
     if (is_function_local(declaration)) {
@@ -283,6 +282,20 @@ DefinitionClassification classify_definition(
 
     const auto begin = declaration.getBeginLoc();
     const auto end = declaration.getEndLoc();
+    const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(&declaration);
+    if (method && method->getParent()->isLambda()) {
+        return method->isLambdaStaticInvoker()
+                   ? DefinitionClassification::compiler_generated_declaration
+                   : DefinitionClassification::implicit_declaration;
+    }
+    if (declaration.isImplicit()) {
+        if (begin.isInvalid() ||
+            source_manager.getFilename(source_manager.getSpellingLoc(begin))
+                .empty()) {
+            return DefinitionClassification::compiler_generated_declaration;
+        }
+        return DefinitionClassification::implicit_declaration;
+    }
     if (begin.isInvalid() || end.isInvalid()) {
         return DefinitionClassification::compiler_generated_declaration;
     }

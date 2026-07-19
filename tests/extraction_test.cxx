@@ -256,6 +256,15 @@ void test_written_definitions(const scalps::ExtractionResult &result,
            "documented macro exclusions are not skipped definitions");
     expect(result.ignored_template_instantiations > 0,
            "template instantiations are reported separately");
+    expect(result.ignored_compiler_generated_definitions > 0,
+           "compiler-generated definitions without a written file are "
+           "reported separately");
+    expect(std::none_of(result.appearances.begin(), result.appearances.end(),
+                        [](const auto &appearance) {
+                            return appearance.definition.qualified_name.find(
+                                       "__invoke") != std::string::npos;
+                        }),
+           "a compiler-generated lambda invoker is outside index scope");
     expect(result.excluded_macro_generated_definitions == 3 &&
                result.exclusions.size() == 3,
            "macro exclusions are deduplicated across translation units");
@@ -342,6 +351,40 @@ void test_parse_failure(const scalps::CompilationCommand &valid_command,
            "parse errors include a location and message");
 }
 
+void test_unrepresentable_project_definition(const fs::path &compiler,
+                                             const fs::path &project_root) {
+    const auto source = project_root / "tests/fixtures/unrepresentable.cxx";
+    scalps::LoadedCompilationDatabase database;
+    database.project_root = project_root;
+    database.total_command_count = 1;
+    database.commands.push_back(
+        {project_root,
+         source,
+         "tests/fixtures/unrepresentable.cxx",
+         {compiler.string(), "-std=c++17", "-c", source.string()},
+         {}});
+
+    const auto result = scalps::extract_definitions(database);
+    expect(result.successful_translation_units == 1 &&
+               result.failed_translation_units == 0,
+           "the unrepresentable fixture remains a valid translation unit");
+    expect(find_records(result, "fixture::unexpectedlyUnrepresentable").empty(),
+           "an unexpectedly unrepresentable project definition is not "
+           "partially indexed");
+    expect(result.skipped_definitions == 1 && result.exclusions.empty(),
+           "an unexpectedly unrepresentable project definition remains "
+           "fatal");
+    expect(std::any_of(
+               result.diagnostics.begin(), result.diagnostics.end(),
+               [](const auto &diagnostic) {
+                   return diagnostic.issue ==
+                              scalps::ExtractionIssue::unrepresentable_source &&
+                          diagnostic.file ==
+                              "tests/fixtures/unrepresentable.cxx";
+               }),
+           "the fatal skipped definition has a project-file diagnostic");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -363,4 +406,5 @@ int main(int argc, char **argv) {
            "repeated extraction returns a stable diagnostic count");
 
     test_parse_failure(database.commands.front(), compiler, project_root);
+    test_unrepresentable_project_definition(compiler, project_root);
 }

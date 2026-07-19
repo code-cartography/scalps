@@ -2,6 +2,8 @@
 
 namespace fixture {
 
+auto compilerGeneratedCallback = +[] { return 1; };
+
 Editor::Editor(int mode) : wrap_mode_(mode) {}
 
 Editor::~Editor() = default;
