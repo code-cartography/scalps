@@ -3,6 +3,7 @@
 #include "scalps/storage.hxx"
 
 #include <algorithm>
+#include <map>
 #include <string>
 #include <utility>
 
@@ -15,6 +16,51 @@ bool is_proper_token_prefix(const std::vector<std::string> &prefix,
            std::equal(prefix.begin(), prefix.end(), tokens.begin());
 }
 
+std::size_t multiset_matches(const std::vector<std::string> &query,
+                             const std::vector<std::string> &name) {
+    std::map<std::string, std::size_t> available;
+    for (const auto &token : name) {
+        ++available[token];
+    }
+
+    std::size_t matches = 0;
+    for (const auto &token : query) {
+        auto found = available.find(token);
+        if (found != available.end() && found->second > 0) {
+            ++matches;
+            --found->second;
+        }
+    }
+    return matches;
+}
+
+std::size_t ordered_matches(const std::vector<std::string> &query,
+                            const std::vector<std::string> &name) {
+    std::vector<std::size_t> previous(name.size() + 1);
+    std::vector<std::size_t> current(name.size() + 1);
+    for (const auto &query_token : query) {
+        for (std::size_t index = 0; index < name.size(); ++index) {
+            current[index + 1] =
+                query_token == name[index]
+                    ? previous[index] + 1
+                    : std::max(current[index], previous[index + 1]);
+        }
+        std::swap(previous, current);
+        std::fill(current.begin(), current.end(), 0);
+    }
+    return previous.back();
+}
+
+std::vector<std::string> qualifier_tokens(
+    const DefinitionRecord &definition) {
+    const auto separator = definition.qualified_name.rfind("::");
+    if (separator == std::string::npos) {
+        return {};
+    }
+    return analyze_identifier(
+        std::string_view(definition.qualified_name).substr(0, separator));
+}
+
 } // namespace
 
 double LexicalMatchValues::total() const {
@@ -24,7 +70,8 @@ double LexicalMatchValues::total() const {
 
 double StructuralNameScore::total() const {
     return exact_qualified_name + exact_unqualified_name + name_prefix +
-           identifier_coverage + unsupported_identifier_tokens +
+           identifier_coverage + qualifier_coverage +
+           ordered_identifier_coverage + unsupported_identifier_tokens +
            operation_agreement + operation_disagreement;
 }
 
@@ -55,26 +102,35 @@ StructuralNameScore score_structural_name(
     }
 
     const auto matches =
-        std::min({candidate.evidence.identifier_token_matches,
-                  query.normalized_tokens.size(),
-                  candidate.definition.identifier_tokens.size()});
+        multiset_matches(query.normalized_tokens, unqualified_tokens);
     if (!query.normalized_tokens.empty()) {
         score.identifier_coverage =
             configuration.identifier_coverage_weight *
             static_cast<double>(matches) /
             static_cast<double>(query.normalized_tokens.size());
+        score.qualifier_coverage =
+            configuration.qualifier_coverage_weight *
+            static_cast<double>(multiset_matches(
+                query.normalized_tokens,
+                qualifier_tokens(candidate.definition))) /
+            static_cast<double>(query.normalized_tokens.size());
+        score.ordered_identifier_coverage =
+            configuration.ordered_identifier_coverage_weight *
+            static_cast<double>(ordered_matches(query.normalized_tokens,
+                                                unqualified_tokens)) /
+            static_cast<double>(query.normalized_tokens.size());
     }
 
     const auto unsupported =
-        candidate.definition.identifier_tokens.size() > matches
-            ? candidate.definition.identifier_tokens.size() - matches
+        unqualified_tokens.size() > matches
+            ? unqualified_tokens.size() - matches
             : 0;
     score.unsupported_identifier_tokens =
         -configuration.unsupported_identifier_token_penalty *
         static_cast<double>(unsupported);
 
     const auto symbol_operation =
-        analyze_query(candidate.definition.unqualified_name).operation_form;
+        analyze_identifier_operation(candidate.definition.unqualified_name);
     if (query.operation_form != OperationForm::none &&
         symbol_operation != OperationForm::none) {
         if (query.operation_form == symbol_operation) {

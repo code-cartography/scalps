@@ -13,7 +13,7 @@ namespace scalps {
 
 class DefinitionStorage;
 
-inline constexpr int current_ranking_configuration_version = 2;
+inline constexpr int current_ranking_configuration_version = 3;
 inline constexpr std::size_t default_search_candidate_limit = 100;
 
 // Weights for structural and lexical evidence. Penalty weights are positive
@@ -24,9 +24,11 @@ struct ScoreConfiguration {
     double exact_unqualified_name_weight = 10.0;
     double name_prefix_weight = 4.0;
     double identifier_coverage_weight = 8.0;
+    double qualifier_coverage_weight = 1.0;
+    double ordered_identifier_coverage_weight = 2.0;
     double unsupported_identifier_token_penalty = 1.0;
-    double operation_agreement_weight = 3.0;
-    double operation_disagreement_penalty = 3.0;
+    double operation_agreement_weight = 4.0;
+    double operation_disagreement_penalty = 8.0;
     // Lexical tiers favor names, documentation, and signatures. Resolved
     // relationships are supporting evidence; bodies and paths are incidental.
     double lexical_names_weight = 6.0;
@@ -77,6 +79,8 @@ struct StructuralNameScore {
     double exact_unqualified_name = 0.0;
     double name_prefix = 0.0;
     double identifier_coverage = 0.0;
+    double qualifier_coverage = 0.0;
+    double ordered_identifier_coverage = 0.0;
     double unsupported_identifier_tokens = 0.0;
     double operation_agreement = 0.0;
     double operation_disagreement = 0.0;

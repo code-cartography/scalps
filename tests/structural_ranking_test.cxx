@@ -96,22 +96,33 @@ void test_coverage_and_unsupported_tokens() {
         query, make_candidate(query, "fixture::Editor::SetWrapMode"));
     expect_near(full.identifier_coverage, 8.0,
                 "full query coverage receives the complete weight");
-    expect_near(full.unsupported_identifier_tokens, -2.0,
-                "unsupported namespace and class tokens are penalized");
+    expect_near(full.qualifier_coverage, 0.0,
+                "unmatched namespace and class tokens are neutral");
+    expect_near(full.ordered_identifier_coverage, 2.0,
+                "in-order unqualified-name tokens receive the complete weight");
+    expect_near(full.unsupported_identifier_tokens, 0.0,
+                "namespace and class tokens are not extra name tokens");
 
     const auto partial = scalps::score_structural_name(
         query, make_candidate(query, "fixture::Editor::SetWrapping"));
     expect_near(partial.identifier_coverage, 16.0 / 3.0,
                 "partial query coverage is proportional");
-    expect_near(partial.unsupported_identifier_tokens, -2.0,
-                "matched normalized tokens are not penalized");
+    expect_near(partial.unsupported_identifier_tokens, 0.0,
+                "matched unqualified tokens are not penalized");
 
     const auto none = scalps::score_structural_name(
         query, make_candidate(query, "fixture::Editor::Clear"));
     expect_near(none.identifier_coverage, 0.0,
                 "a name without query tokens receives no coverage score");
-    expect_near(none.unsupported_identifier_tokens, -3.0,
-                "all unsupported identifier tokens remain visible");
+    expect_near(none.unsupported_identifier_tokens, -1.0,
+                "only unsupported unqualified-name tokens are penalized");
+
+    const auto qualifier_query = scalps::analyze_query("editor wrap mode");
+    const auto qualifier = scalps::score_structural_name(
+        qualifier_query,
+        make_candidate(qualifier_query, "fixture::Editor::SetWrapMode"));
+    expect_near(qualifier.qualifier_coverage, 1.0 / 3.0,
+                "a matching class name provides weaker separate evidence");
 
     const auto repeated_query = scalps::analyze_query("set set set");
     const auto repeated = scalps::score_structural_name(
@@ -130,7 +141,7 @@ void test_operation_forms() {
     const auto set_query = scalps::analyze_query("set wrap mode");
     const auto agreement = scalps::score_structural_name(
         set_query, make_candidate(set_query, "fixture::Setters::SetWrapMode"));
-    expect_near(agreement.operation_agreement, 3.0,
+    expect_near(agreement.operation_agreement, 4.0,
                 "matching operation forms are rewarded");
     expect_near(agreement.operation_disagreement, 0.0,
                 "agreement does not also record disagreement");
@@ -139,8 +150,16 @@ void test_operation_forms() {
         set_query, make_candidate(set_query, "fixture::Setters::GetWrapMode"));
     expect_near(disagreement.operation_agreement, 0.0,
                 "conflicting operation forms receive no agreement reward");
-    expect_near(disagreement.operation_disagreement, -3.0,
+    expect_near(disagreement.operation_disagreement, -8.0,
                 "conflicting operation forms receive a visible penalty");
+
+    const auto show_query = scalps::analyze_query("show list");
+    const auto embedded_operation = scalps::score_structural_name(
+        show_query,
+        make_candidate(show_query,
+                       "Scintilla::Internal::ScintillaBase::AutoCShow"));
+    expect_near(embedded_operation.operation_agreement, 4.0,
+                "an operation anywhere in the unqualified name agrees");
 
     const auto no_operation_query = scalps::analyze_query("wrap mode");
     const auto query_without_operation = scalps::score_structural_name(
@@ -177,6 +196,17 @@ void test_sibling_names() {
            "SetWrapMode outranks a conflicting get operation");
     expect(direct.total() > partial.total(),
            "full query coverage outranks a partial name match");
+
+    const auto ordered_query = scalps::analyze_query("set wrap mode");
+    const auto ordered = scalps::score_structural_name(
+        ordered_query,
+        make_candidate(ordered_query, "Editor::SetWrapMode"));
+    const auto reordered = scalps::score_structural_name(
+        ordered_query,
+        make_candidate(ordered_query, "Editor::ModeWrapSet"));
+    expect(ordered.ordered_identifier_coverage >
+               reordered.ordered_identifier_coverage,
+           "query tokens in symbol-name order receive more evidence");
 }
 
 void test_configuration_and_total() {
@@ -188,9 +218,11 @@ void test_configuration_and_total() {
     configuration.exact_unqualified_name_weight = 2.0;
     configuration.name_prefix_weight = 3.0;
     configuration.identifier_coverage_weight = 4.0;
-    configuration.unsupported_identifier_token_penalty = 5.0;
-    configuration.operation_agreement_weight = 6.0;
-    configuration.operation_disagreement_penalty = 7.0;
+    configuration.qualifier_coverage_weight = 5.0;
+    configuration.ordered_identifier_coverage_weight = 6.0;
+    configuration.unsupported_identifier_token_penalty = 7.0;
+    configuration.operation_agreement_weight = 8.0;
+    configuration.operation_disagreement_penalty = 9.0;
 
     const auto query = scalps::analyze_query("set wrap");
     auto candidate = make_candidate(query, "Scope::SetWrapMode");
@@ -203,11 +235,15 @@ void test_configuration_and_total() {
                 "prefix scoring uses the supplied configuration");
     expect_near(score.identifier_coverage, 4.0,
                 "coverage scoring uses the supplied configuration");
-    expect_near(score.unsupported_identifier_tokens, -10.0,
+    expect_near(score.qualifier_coverage, 0.0,
+                "qualifier scoring uses the supplied configuration");
+    expect_near(score.ordered_identifier_coverage, 6.0,
+                "ordered scoring uses the supplied configuration");
+    expect_near(score.unsupported_identifier_tokens, -7.0,
                 "penalty scoring uses the supplied configuration");
-    expect_near(score.operation_agreement, 6.0,
+    expect_near(score.operation_agreement, 8.0,
                 "operation scoring uses the supplied configuration");
-    expect_near(score.total(), 4.0,
+    expect_near(score.total(), 15.0,
                 "the total includes every positive and negative component");
 }
 

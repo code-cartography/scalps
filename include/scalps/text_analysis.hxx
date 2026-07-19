@@ -38,4 +38,9 @@ std::vector<std::string> analyze_identifier(std::string_view identifier);
 // recognized C++ overloaded-operator spelling is retained.
 QueryAnalysis analyze_query(std::string_view query);
 
+// Return the first operation token anywhere in an identifier. This lets a
+// compound symbol such as AutoCShow express the same operation as query
+// "show" without changing how ordinary query phrases are classified.
+OperationForm analyze_identifier_operation(std::string_view identifier);
+
 } // namespace scalps

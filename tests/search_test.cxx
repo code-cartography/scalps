@@ -71,6 +71,10 @@ void expect_score_equal(const scalps::DefinitionScore &left,
             left.structural.name_prefix == right.structural.name_prefix &&
             left.structural.identifier_coverage ==
                 right.structural.identifier_coverage &&
+            left.structural.qualifier_coverage ==
+                right.structural.qualifier_coverage &&
+            left.structural.ordered_identifier_coverage ==
+                right.structural.ordered_identifier_coverage &&
             left.structural.unsupported_identifier_tokens ==
                 right.structural.unsupported_identifier_tokens &&
             left.structural.operation_agreement ==
@@ -92,9 +96,10 @@ void test_final_ranking_and_display_limit(const std::filesystem::path &path) {
     remove_database(path);
     auto extra_tokens = make_record(
         "usr-a",
-        "WrapModeWithManyUnsupportedExtraIdentifierTokensBeyondTheQuery",
+        "WrapModeWithManyUnsupportedExtraIdentifierTokensBeyondTheQueryMoreNoise",
         {"fixture", "editor", "wrap", "mode", "with", "many", "unsupported",
-         "extra", "identifier", "tokens", "beyond", "the", "query"},
+         "extra", "identifier", "tokens", "beyond", "the", "query", "more",
+         "noise"},
         10);
     auto documentation = make_record(
         "usr-b", "WrapOpaque", {"fixture", "editor", "wrap", "opaque"}, 20);

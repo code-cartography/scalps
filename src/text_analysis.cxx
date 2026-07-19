@@ -182,34 +182,35 @@ void analyze_text(std::string_view text, std::vector<std::string> &tokens) {
     }
 }
 
-OperationForm classify_operation(const std::vector<std::string> &tokens) {
-    if (tokens.empty()) {
-        return OperationForm::none;
-    }
-
-    const auto &first = tokens.front();
-    if (first == "set") {
+OperationForm classify_operation_token(std::string_view token) {
+    if (token == "set") {
         return OperationForm::set;
     }
-    if (first == "get") {
+    if (token == "get") {
         return OperationForm::get;
     }
-    if (first == "is") {
+    if (token == "is") {
         return OperationForm::is;
     }
-    if (first == "add") {
+    if (token == "add") {
         return OperationForm::add;
     }
-    if (first == "delete") {
+    if (token == "delete") {
         return OperationForm::delete_;
     }
-    if (first == "show") {
+    if (token == "show") {
         return OperationForm::show;
     }
-    if (first == "hide") {
+    if (token == "hide") {
         return OperationForm::hide;
     }
     return OperationForm::none;
+}
+
+OperationForm classify_leading_operation(
+    const std::vector<std::string> &tokens) {
+    return tokens.empty() ? OperationForm::none
+                          : classify_operation_token(tokens.front());
 }
 
 } // namespace
@@ -224,8 +225,20 @@ QueryAnalysis analyze_query(std::string_view query) {
     QueryAnalysis analysis;
     analysis.original_query = std::string(query);
     analyze_text(query, analysis.normalized_tokens);
-    analysis.operation_form = classify_operation(analysis.normalized_tokens);
+    analysis.operation_form =
+        classify_leading_operation(analysis.normalized_tokens);
     return analysis;
+}
+
+OperationForm analyze_identifier_operation(std::string_view identifier) {
+    const auto tokens = analyze_identifier(identifier);
+    for (const auto &token : tokens) {
+        const auto operation = classify_operation_token(token);
+        if (operation != OperationForm::none) {
+            return operation;
+        }
+    }
+    return OperationForm::none;
 }
 
 } // namespace scalps

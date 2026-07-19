@@ -140,13 +140,13 @@ void test_complete_definition_score() {
     candidate.evidence.lexical.body = 2.0;
 
     const auto score = scalps::score_definition(query, candidate);
-    expect_near(score.structural.total(), 10.0,
+    expect_near(score.structural.total(), 14.0,
                 "the complete score preserves structural contributions");
     expect_near(score.lexical.documentation, 2.0,
                 "the complete score preserves documentation contribution");
     expect_near(score.lexical.body, 1.0,
                 "the complete score preserves body contribution");
-    expect_near(score.total(), 13.0,
+    expect_near(score.total(), 17.0,
                 "the complete total combines structural and lexical scores");
 }
 
@@ -155,8 +155,8 @@ void test_ranking_configuration_version() {
     expect(configuration.version ==
                scalps::current_ranking_configuration_version,
            "the score configuration carries the current version");
-    expect(configuration.version == 2,
-           "weighted lexical fields change the ranking configuration");
+    expect(configuration.version == 3,
+           "structural ranking changes the ranking configuration");
 }
 
 } // namespace
