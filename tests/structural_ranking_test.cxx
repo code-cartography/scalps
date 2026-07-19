@@ -94,7 +94,7 @@ void test_coverage_and_unsupported_tokens() {
     const auto query = scalps::analyze_query("set wrap mode");
     const auto full = scalps::score_structural_name(
         query, make_candidate(query, "fixture::Editor::SetWrapMode"));
-    expect_near(full.identifier_coverage, 8.0,
+    expect_near(full.identifier_coverage, 20.0,
                 "full query coverage receives the complete weight");
     expect_near(full.qualifier_coverage, 0.0,
                 "unmatched namespace and class tokens are neutral");
@@ -105,7 +105,7 @@ void test_coverage_and_unsupported_tokens() {
 
     const auto partial = scalps::score_structural_name(
         query, make_candidate(query, "fixture::Editor::SetWrapping"));
-    expect_near(partial.identifier_coverage, 16.0 / 3.0,
+    expect_near(partial.identifier_coverage, 40.0 / 3.0,
                 "partial query coverage is proportional");
     expect_near(partial.unsupported_identifier_tokens, 0.0,
                 "matched unqualified tokens are not penalized");
@@ -114,7 +114,7 @@ void test_coverage_and_unsupported_tokens() {
         query, make_candidate(query, "fixture::Editor::Clear"));
     expect_near(none.identifier_coverage, 0.0,
                 "a name without query tokens receives no coverage score");
-    expect_near(none.unsupported_identifier_tokens, -1.0,
+    expect_near(none.unsupported_identifier_tokens, -2.0,
                 "only unsupported unqualified-name tokens are penalized");
 
     const auto qualifier_query = scalps::analyze_query("editor wrap mode");
@@ -127,7 +127,7 @@ void test_coverage_and_unsupported_tokens() {
     const auto repeated_query = scalps::analyze_query("set set set");
     const auto repeated = scalps::score_structural_name(
         repeated_query, make_candidate(repeated_query, "Editor::SetSetMode"));
-    expect_near(repeated.identifier_coverage, 16.0 / 3.0,
+    expect_near(repeated.identifier_coverage, 40.0 / 3.0,
                 "coverage preserves multiset token matching");
 
     const auto empty_query = scalps::analyze_query("!!!");
@@ -141,7 +141,7 @@ void test_operation_forms() {
     const auto set_query = scalps::analyze_query("set wrap mode");
     const auto agreement = scalps::score_structural_name(
         set_query, make_candidate(set_query, "fixture::Setters::SetWrapMode"));
-    expect_near(agreement.operation_agreement, 4.0,
+    expect_near(agreement.operation_agreement, 9.0,
                 "matching operation forms are rewarded");
     expect_near(agreement.operation_disagreement, 0.0,
                 "agreement does not also record disagreement");
@@ -150,7 +150,7 @@ void test_operation_forms() {
         set_query, make_candidate(set_query, "fixture::Setters::GetWrapMode"));
     expect_near(disagreement.operation_agreement, 0.0,
                 "conflicting operation forms receive no agreement reward");
-    expect_near(disagreement.operation_disagreement, -8.0,
+    expect_near(disagreement.operation_disagreement, -12.0,
                 "conflicting operation forms receive a visible penalty");
 
     const auto show_query = scalps::analyze_query("show list");
@@ -158,7 +158,7 @@ void test_operation_forms() {
         show_query,
         make_candidate(show_query,
                        "Scintilla::Internal::ScintillaBase::AutoCShow"));
-    expect_near(embedded_operation.operation_agreement, 4.0,
+    expect_near(embedded_operation.operation_agreement, 9.0,
                 "an operation anywhere in the unqualified name agrees");
 
     const auto no_operation_query = scalps::analyze_query("wrap mode");
@@ -188,7 +188,7 @@ void test_sibling_names() {
     expect_near(direct.operation_agreement, extra.operation_agreement,
                 "set siblings receive the same operation reward");
     expect_near(extra.unsupported_identifier_tokens,
-                direct.unsupported_identifier_tokens - 1.0,
+                direct.unsupported_identifier_tokens - 2.0,
                 "the extra indent token is the visible sibling penalty");
     expect(direct.total() > extra.total(),
            "SetWrapMode outranks SetWrapIndentMode");
@@ -199,11 +199,9 @@ void test_sibling_names() {
 
     const auto ordered_query = scalps::analyze_query("set wrap mode");
     const auto ordered = scalps::score_structural_name(
-        ordered_query,
-        make_candidate(ordered_query, "Editor::SetWrapMode"));
+        ordered_query, make_candidate(ordered_query, "Editor::SetWrapMode"));
     const auto reordered = scalps::score_structural_name(
-        ordered_query,
-        make_candidate(ordered_query, "Editor::ModeWrapSet"));
+        ordered_query, make_candidate(ordered_query, "Editor::ModeWrapSet"));
     expect(ordered.ordered_identifier_coverage >
                reordered.ordered_identifier_coverage,
            "query tokens in symbol-name order receive more evidence");

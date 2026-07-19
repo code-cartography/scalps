@@ -23,12 +23,12 @@ struct ScoreConfiguration {
     double exact_qualified_name_weight = 12.0;
     double exact_unqualified_name_weight = 10.0;
     double name_prefix_weight = 4.0;
-    double identifier_coverage_weight = 8.0;
+    double identifier_coverage_weight = 20.0;
     double qualifier_coverage_weight = 1.0;
     double ordered_identifier_coverage_weight = 2.0;
-    double unsupported_identifier_token_penalty = 1.0;
-    double operation_agreement_weight = 4.0;
-    double operation_disagreement_penalty = 8.0;
+    double unsupported_identifier_token_penalty = 2.0;
+    double operation_agreement_weight = 9.0;
+    double operation_disagreement_penalty = 12.0;
     // Lexical tiers favor names, documentation, and signatures. Resolved
     // relationships are supporting evidence; bodies and paths are incidental.
     double lexical_names_weight = 6.0;

@@ -53,8 +53,7 @@ std::size_t ordered_matches(const std::vector<std::string> &query,
     return previous.back();
 }
 
-std::vector<std::string> qualifier_tokens(
-    const DefinitionRecord &definition) {
+std::vector<std::string> qualifier_tokens(const DefinitionRecord &definition) {
     const auto separator = definition.qualified_name.rfind("::");
     if (separator == std::string::npos) {
         return {};
@@ -104,11 +103,11 @@ double distinct_query_coverage(const QueryAnalysis &query,
         return 0.0;
     }
 
-    const auto matches = std::count_if(
-        query_tokens.begin(), query_tokens.end(),
-        [&field_tokens](const auto &token) {
-            return field_tokens.find(token) != field_tokens.end();
-        });
+    const auto matches =
+        std::count_if(query_tokens.begin(), query_tokens.end(),
+                      [&field_tokens](const auto &token) {
+                          return field_tokens.find(token) != field_tokens.end();
+                      });
     return static_cast<double>(matches) /
            static_cast<double>(query_tokens.size());
 }
@@ -175,21 +174,20 @@ StructuralNameScore score_structural_name(
             static_cast<double>(query.normalized_tokens.size());
         score.qualifier_coverage =
             configuration.qualifier_coverage_weight *
-            static_cast<double>(multiset_matches(
-                query.normalized_tokens,
-                qualifier_tokens(candidate.definition))) /
+            static_cast<double>(
+                multiset_matches(query.normalized_tokens,
+                                 qualifier_tokens(candidate.definition))) /
             static_cast<double>(query.normalized_tokens.size());
         score.ordered_identifier_coverage =
             configuration.ordered_identifier_coverage_weight *
-            static_cast<double>(ordered_matches(query.normalized_tokens,
-                                                unqualified_tokens)) /
+            static_cast<double>(
+                ordered_matches(query.normalized_tokens, unqualified_tokens)) /
             static_cast<double>(query.normalized_tokens.size());
     }
 
-    const auto unsupported =
-        unqualified_tokens.size() > matches
-            ? unqualified_tokens.size() - matches
-            : 0;
+    const auto unsupported = unqualified_tokens.size() > matches
+                                 ? unqualified_tokens.size() - matches
+                                 : 0;
     score.unsupported_identifier_tokens =
         -configuration.unsupported_identifier_token_penalty *
         static_cast<double>(unsupported);
@@ -215,25 +213,26 @@ LexicalFieldScore score_lexical_fields(
     const auto &match = candidate.evidence.lexical;
     const auto &definition = candidate.definition;
     LexicalFieldScore score;
-    score.names = match.names * configuration.lexical_names_weight *
-                  field_coverage(query, std::vector<std::string>{
-                                            definition.qualified_name,
-                                            definition.unqualified_name});
-    score.documentation =
-        match.documentation * configuration.lexical_documentation_weight *
-        field_coverage(query, definition.documentation);
+    score.names =
+        match.names * configuration.lexical_names_weight *
+        field_coverage(query,
+                       std::vector<std::string>{definition.qualified_name,
+                                                definition.unqualified_name});
+    score.documentation = match.documentation *
+                          configuration.lexical_documentation_weight *
+                          field_coverage(query, definition.documentation);
     score.signature = match.signature * configuration.lexical_signature_weight *
                       field_coverage(query, definition.signature);
-    score.direct_calls =
-        match.direct_calls * configuration.lexical_direct_calls_weight *
-        field_coverage(query, definition.direct_calls);
-    score.referenced_fields = match.referenced_fields *
-                              configuration.lexical_referenced_fields_weight *
-                              field_coverage(query,
-                                             definition.referenced_fields);
-    score.referenced_types =
-        match.referenced_types * configuration.lexical_referenced_types_weight *
-        field_coverage(query, definition.referenced_types);
+    score.direct_calls = match.direct_calls *
+                         configuration.lexical_direct_calls_weight *
+                         field_coverage(query, definition.direct_calls);
+    score.referenced_fields =
+        match.referenced_fields *
+        configuration.lexical_referenced_fields_weight *
+        field_coverage(query, definition.referenced_fields);
+    score.referenced_types = match.referenced_types *
+                             configuration.lexical_referenced_types_weight *
+                             field_coverage(query, definition.referenced_types);
     score.body = match.body * configuration.lexical_body_weight *
                  field_coverage(query, definition.body);
     score.path = match.path * configuration.lexical_path_weight *

@@ -14,7 +14,7 @@
 namespace scalps {
 
 inline constexpr int storage_schema_version = 3;
-inline constexpr int current_extractor_version = 3;
+inline constexpr int current_extractor_version = 4;
 
 // Identifies the inputs and code that produced one complete index. An absent
 // source_revision means the project revision could not be determined.

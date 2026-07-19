@@ -18,8 +18,7 @@ void expect_near(double actual, double expected, std::string_view message) {
     expect(std::abs(actual - expected) < 0.000001, message);
 }
 
-void set_all_fields(scalps::SearchCandidate &candidate,
-                    std::string_view text) {
+void set_all_fields(scalps::SearchCandidate &candidate, std::string_view text) {
     candidate.definition.qualified_name = std::string(text);
     candidate.definition.unqualified_name = std::string(text);
     candidate.definition.documentation = std::string(text);
@@ -162,10 +161,12 @@ void test_distinct_query_coverage_scales_each_field() {
     const auto score =
         scalps::score_lexical_fields(query, candidate, configuration);
 
-    expect_near(score.documentation, 1.0,
-                "one of three distinct query tokens scales a field to one third");
-    expect_near(score.signature, 2.0,
-                "two of three distinct query tokens scale a field to two thirds");
+    expect_near(
+        score.documentation, 1.0,
+        "one of three distinct query tokens scales a field to one third");
+    expect_near(
+        score.signature, 2.0,
+        "two of three distinct query tokens scale a field to two thirds");
 }
 
 void test_complete_definition_score() {
@@ -181,13 +182,13 @@ void test_complete_definition_score() {
     candidate.evidence.lexical.body = 2.0;
 
     const auto score = scalps::score_definition(query, candidate);
-    expect_near(score.structural.total(), 14.0,
+    expect_near(score.structural.total(), 31.0,
                 "the complete score preserves structural contributions");
     expect_near(score.lexical.documentation, 2.0,
                 "the complete score preserves documentation contribution");
     expect_near(score.lexical.body, 1.0,
                 "the complete score preserves body contribution");
-    expect_near(score.total(), 17.0,
+    expect_near(score.total(), 34.0,
                 "the complete total combines structural and lexical scores");
 }
 

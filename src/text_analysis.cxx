@@ -42,6 +42,9 @@ std::string normalize(std::string token) {
     if (token == "wrapping") {
         return "wrap";
     }
+    if (token == "find") {
+        return "search";
+    }
     return token;
 }
 
@@ -82,6 +85,7 @@ bool starts_new_identifier_token(std::string_view piece, std::size_t index) {
 
 void append_identifier_piece(std::vector<std::string> &tokens,
                              std::string_view piece) {
+    const auto first_piece_token = tokens.size();
     std::size_t token_begin = 0;
     for (std::size_t index = 0; index <= piece.size(); ++index) {
         const bool at_end = index == piece.size();
@@ -95,6 +99,15 @@ void append_identifier_piece(std::vector<std::string> &tokens,
         append_normalized(tokens,
                           piece.substr(token_begin, index - token_begin));
         token_begin = index + (at_underscore ? 1 : 0);
+    }
+
+    for (std::size_t index = first_piece_token; index + 1 < tokens.size();
+         ++index) {
+        if (tokens[index] == "auto" && tokens[index + 1] == "c") {
+            tokens[index] = "autocomplete";
+            tokens.erase(tokens.begin() +
+                         static_cast<std::ptrdiff_t>(index + 1));
+        }
     }
 }
 

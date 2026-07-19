@@ -50,6 +50,9 @@ void test_cpp_name_splitting() {
                   "letter and digit boundaries are split");
     expect_tokens("__Set__Wrap__", {"set", "wrap"},
                   "empty underscore pieces are discarded");
+    expect_tokens("ScintillaBase::AutoCShow",
+                  {"scintilla", "base", "autocomplete", "show"},
+                  "the AutoC abbreviation matches autocomplete queries");
 }
 
 void test_cpp_special_names() {
@@ -93,6 +96,13 @@ void test_normalization_and_repetition() {
     expect_tokens("WrapWrappingWrap", {"wrap", "wrap", "wrap"},
                   "the explicit normalization table is applied per token");
     expect_tokens("runner", {"runner"}, "unlisted words are not stemmed");
+    expect_tokens("FindSearch", {"search", "search"},
+                  "find and search use one narrow normalized form");
+
+    expect(
+        scalps::analyze_query("show an autocomplete list").normalized_tokens ==
+            std::vector<std::string>({"show", "an", "autocomplete", "list"}),
+        "the full autocomplete word remains searchable");
 
     const auto repeated = scalps::analyze_query("set set mode");
     expect(repeated.normalized_tokens ==
