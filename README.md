@@ -12,13 +12,14 @@ scalps runs locally and does not require a model or remote service. It is experi
 
 ## Requirements
 
+- openSUSE Leap 16.0.
 - A C++ project with a usable `compile_commands.json` compilation database.
 - CMake 3.20 or newer.
-- A C++17 compiler.
-- LLVM and Clang 19.1 development files, including Clang's builtin headers.
+- GCC 15 with C++17 support.
+- LLVM and Clang 19.1.x development files, including Clang's builtin headers.
 - SQLite 3.35 or newer with FTS5 support and development files.
 
-The CMake diagnostics name the openSUSE packages used during development. Other distributions may use different package names.
+These are the currently supported versions, not a portability claim. See the [supported-environment policy](docs/support.md) for the compatibility and upgrade policy.
 
 ## Build
 
@@ -27,21 +28,31 @@ cmake -S . -B build
 cmake --build build
 ```
 
-There is not yet an install target, so the examples below run `./build/scalps` directly. Installation and packaging are staged in the [roadmap](docs/roadmap.md).
-
 Run the test suite with:
 
 ```sh
 ctest --test-dir build --output-on-failure
 ```
 
-## Quick start
+## Install
 
-Run these commands from the C++ project you want to search, using the path to the scalps executable:
+The supported installation choices are a user-local CMake install and an openSUSE RPM. A direct system-wide CMake install is not supported because it would not be owned by Zypper.
+
+Install for the current user with:
 
 ```sh
-/path/to/scalps/build/scalps index
-/path/to/scalps/build/scalps search "set line wrap mode"
+cmake --install build --prefix "$HOME/.local"
+```
+
+This installs `scalps` in `$HOME/.local/bin`. See [Installation](docs/installation.md) for prerequisites, `PATH` setup, removal, and building an RPM that Zypper can install and remove.
+
+## Quick start
+
+Run these commands from the C++ project you want to search:
+
+```sh
+scalps index
+scalps search "set line wrap mode"
 ```
 
 By default, indexing reads `build/compile_commands.json`, treats the current directory as the project root, and writes `.scalps/index.sqlite`. Search reads that index and displays at most 10 definitions.
@@ -49,8 +60,8 @@ By default, indexing reads `build/compile_commands.json`, treats the current dir
 To index a different checkout or use explicit paths:
 
 ```sh
-./build/scalps index --compile-commands ../scalpel-editor/build --project-root ../scalpel-editor --index /tmp/scalpel-editor.sqlite
-./build/scalps search --index /tmp/scalpel-editor.sqlite --limit 5 "set line wrap mode"
+scalps index --compile-commands ../scalpel-editor/build --project-root ../scalpel-editor --index /tmp/scalpel-editor.sqlite
+scalps search --index /tmp/scalpel-editor.sqlite --limit 5 "set line wrap mode"
 ```
 
 `--compile-commands` accepts either a `compile_commands.json` file or the directory containing it.
@@ -119,12 +130,23 @@ Use `scalps --help` for the complete command syntax and exit-status summary.
 - There is no editor integration, interactive interface, remote service, or learned retrieval.
 - Index storage is versioned. After extractor, schema, or ranking changes, an older index may be rejected and must be rebuilt.
 
-Incremental indexing, machine-readable output, installation support, licensing, and other project gaps are staged in the [roadmap](docs/roadmap.md).
+Incremental indexing, machine-readable output, and other project gaps are staged in the [roadmap](docs/roadmap.md).
 
 ## Documentation
 
 - [Indexing and index lifecycle](docs/indexing.md)
 - [Ranking](docs/ranking.md)
 - [Evaluation](docs/evaluation.md)
+- [Installation](docs/installation.md)
+- [Supported environment](docs/support.md)
+- [Release policy](docs/releases.md)
 - [Contributing](CONTRIBUTING.md)
 - [Roadmap staging](docs/roadmap.md)
+
+## Support
+
+Report ordinary bugs, indexing failures, and ranking problems in the planned [GitHub issue tracker](https://github.com/SuperCollaboration/scalps/issues). The [contribution guide](CONTRIBUTING.md) lists the information needed for a useful report. Report suspected vulnerabilities privately according to the [security policy](SECURITY.md).
+
+## License
+
+scalps is licensed under the [Blue Oak Model License 1.0.0](LICENSE).

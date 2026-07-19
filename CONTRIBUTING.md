@@ -4,7 +4,7 @@ scalps is an experimental C++ definition search tool. Contributions should prese
 
 ## Build prerequisites
 
-Development requires CMake 3.20 or newer, a C++17 compiler, LLVM and Clang 19.1 development files with builtin headers, and SQLite 3.35 or newer with FTS5 support. The main [README](README.md) contains the basic build commands.
+Development is supported on openSUSE Leap 16 with GCC 15, CMake 3.20 or newer, LLVM and Clang 19.1.x development files with builtin headers, and SQLite 3.35 or newer with FTS5 support. The [supported-environment policy](docs/support.md) defines the complete version and upgrade policy, and the main [README](README.md) contains the basic build commands.
 
 ## Configure, build, and test
 
@@ -49,6 +49,8 @@ Do not infer Clang or SQLite behavior from an assumed interface; inspect the rel
 An incomplete extraction or failed database operation must not replace a prior usable index. Tests for indexing changes should cover success, failure, rollback, stable identity, repeated header appearances, and conflicting records as appropriate.
 
 ## Reporting a useful search problem
+
+Open ordinary bug, indexing, and ranking reports in the planned [GitHub issue tracker](https://github.com/SuperCollaboration/scalps/issues). Follow the [security policy](SECURITY.md) instead when a report could describe a vulnerability.
 
 Include the following information when describing a ranking or indexing problem:
 

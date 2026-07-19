@@ -7,6 +7,9 @@ endif()
 if(NOT DEFINED SCALPS_INDEX_PREPARE)
     message(FATAL_ERROR "SCALPS_INDEX_PREPARE is required")
 endif()
+if(NOT DEFINED PROJECT_VERSION)
+    message(FATAL_ERROR "PROJECT_VERSION is required")
+endif()
 
 file(REMOVE_RECURSE "${TEST_DIRECTORY}")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}")
@@ -102,6 +105,11 @@ if(NOT output MATCHES "Search exit statuses:" OR
     message(FATAL_ERROR "--help does not describe search statuses:\n${output}")
 endif()
 require_equal("${error}" "" "--help stderr")
+
+run_scalps(result output error --version)
+require_equal("${result}" "0" "--version exit status")
+require_equal("${output}" "scalps ${PROJECT_VERSION}\n" "--version output")
+require_equal("${error}" "" "--version stderr")
 
 run_scalps(result output error index)
 require_equal("${result}" "0" "index exit status")

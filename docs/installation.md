@@ -1,0 +1,68 @@
+# Installation
+
+scalps supports a user-local installation and an openSUSE RPM installation. Direct system-wide installation with CMake is not supported because files installed that way are not owned by Zypper.
+
+## Build prerequisites
+
+Install the supported build environment on openSUSE Leap 16:
+
+```sh
+sudo zypper install cmake gcc-c++ llvm19-devel clang19-devel sqlite3-devel
+```
+
+Configure, build, and test scalps before installing it:
+
+```sh
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+## User-local installation
+
+Install into the standard user-local prefix:
+
+```sh
+cmake --install build --prefix "$HOME/.local"
+```
+
+This installs the executable at `$HOME/.local/bin/scalps` and the license at `$HOME/.local/share/doc/scalps/LICENSE`. Add `$HOME/.local/bin` to `PATH` if the desktop or shell configuration has not already done so.
+
+Repeat the install command to upgrade an existing user-local installation. Remove this installation with:
+
+```sh
+rm "$HOME/.local/bin/scalps"
+rm "$HOME/.local/share/doc/scalps/LICENSE"
+rmdir --ignore-fail-on-non-empty "$HOME/.local/share/doc/scalps"
+```
+
+These commands remove only files owned by the current scalps install. Do not remove `$HOME/.local` itself because other applications may use it.
+
+## openSUSE RPM
+
+The RPM spec is maintained at `packaging/opensuse/scalps.spec`. It builds from a versioned source archive and uses the openSUSE CMake build, install, and test macros.
+
+To build the current package from a committed checkout:
+
+```sh
+mkdir -p "$HOME/rpmbuild/SOURCES"
+git archive --format=tar.gz --prefix=scalps-0.1.0/ \
+    --output="$HOME/rpmbuild/SOURCES/scalps-0.1.0.tar.gz" HEAD
+rpmbuild -ba packaging/opensuse/scalps.spec
+```
+
+Install the resulting local package through Zypper:
+
+```sh
+sudo zypper install "$HOME"/rpmbuild/RPMS/*/scalps-0.1.0-*.rpm
+```
+
+Zypper records the package's files and shared-library dependencies. Remove it, including `/usr/bin/scalps`, with:
+
+```sh
+sudo zypper remove scalps
+```
+
+The RPM links to the openSUSE LLVM, Clang, SQLite, and C++ runtime packages. It does not bundle copies of those libraries or Clang's builtin headers. The current `libclang-cpp19` package supplies both `libclang-cpp.so.19.1` and the builtin headers below `/usr/lib64/clang/19`.
+
+There is no published openSUSE Build Service repository yet. Publishing and repository enrollment belong to the first public release.

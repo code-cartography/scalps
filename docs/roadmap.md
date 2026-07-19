@@ -2,33 +2,14 @@
 
 This document stages possible work that is not part of the current command-line contract. Ordering reflects dependencies and likely user value, but an item becomes committed work only when its requirements and acceptance checks are agreed.
 
-## Stage 1: Distribution and project policy
+## Stage 1: Distribution and project policy — complete
 
-These gaps should be resolved before presenting scalps as an installable or broadly supported tool.
+Stage 1 was completed in July 2026 with these decisions and checks:
 
-### Choose and publish a license
-
-Select a license with the repository owner, add the authoritative `LICENSE` file, and link it from the README. Do not infer a license from repository visibility or dependency licenses.
-
-Acceptance: the repository contains an approved license, dependency and distribution choices are compatible with it, and user-facing documentation states the licensing terms without ambiguity.
-
-### Add installation support
-
-Add CMake install rules for the executable and any required runtime assets, choose standard installation destinations, and document local and packaged installation. Decide whether the initial supported path is a system install, a user-local prefix, distribution packages, or some combination.
-
-Acceptance: `cmake --install` into a temporary prefix produces a runnable `scalps`, installation is covered by an automated test, and uninstall or package ownership expectations are documented.
-
-### Define supported environments
-
-State the supported operating systems, compiler range, LLVM/Clang compatibility policy, SQLite requirements, and whether exact LLVM 19.1 coupling is temporary. Add CI or another reproducible check for each environment claimed as supported.
-
-Acceptance: the README links to a tested support policy, unsupported combinations fail with useful configuration diagnostics, and version upgrades have an explicit process.
-
-### Establish release and support conventions
-
-Choose versioning, release notes, issue location, security-reporting route, and the expected information for indexing or ranking reports. The current contribution guide provides a report checklist, but the repository still needs an official support destination and release process.
-
-Acceptance: users can identify the running version, find release changes, report ordinary bugs, and report security issues through documented channels.
+- The project uses the [Blue Oak Model License 1.0.0](../LICENSE).
+- Supported installation is either a user-local CMake prefix or an openSUSE RPM. The automated installation test indexes and searches a fixture with the temporary-prefix executable. Direct system-wide CMake installation is not supported; Zypper owns system files. See [Installation](installation.md).
+- The only supported environment is openSUSE Leap 16.0 on x86-64 with GCC 15, LLVM and Clang 19.1.x, and SQLite with FTS5. CMake rejects unsupported configurations, and the RPM build supplies the reproducible package check. See [Supported environment](support.md).
+- The project uses Semantic Versioning, reports its current version with `scalps --version`, and plans its first public GitHub release as 1.0.0 after Stages 2 and 3. Ordinary reports use GitHub Issues and security reports use GitHub private vulnerability reporting. See [Release policy](releases.md), [Contributing](../CONTRIBUTING.md), and [Security policy](../SECURITY.md).
 
 ## Stage 2: Machine-readable output
 

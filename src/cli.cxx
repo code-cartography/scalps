@@ -38,6 +38,7 @@ void print_help(std::ostream &output) {
               "[--project-root <path>] [--index <path>]\n"
               "  scalps search [--index <path>] [--limit <count>] <query>\n"
               "  scalps --help\n"
+              "  scalps --version\n"
               "\n"
               "Commands:\n"
               "  index   Index C++ definitions from a compilation database.\n"
@@ -570,6 +571,13 @@ int run(int argc, char **argv, const std::filesystem::path &working_directory,
             return report_error(error, "--help does not accept arguments");
         }
         print_help(output);
+        return complete_status;
+    }
+    if (arguments.front() == "--version") {
+        if (arguments.size() != 1) {
+            return report_error(error, "--version does not accept arguments");
+        }
+        output << "scalps " SCALPS_VERSION "\n";
         return complete_status;
     }
 

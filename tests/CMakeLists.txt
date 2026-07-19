@@ -150,6 +150,7 @@ add_test(
         -DSCALPS_EXECUTABLE=$<TARGET_FILE:scalps>
         -DSCALPS_INDEX_INSPECT=$<TARGET_FILE:scalps_cli_index_inspect>
         -DSCALPS_INDEX_PREPARE=$<TARGET_FILE:scalps_cli_index_prepare>
+        -DPROJECT_VERSION=${PROJECT_VERSION}
         -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/cli-test
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake
 )
@@ -160,4 +161,17 @@ add_test(
         -DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json
         -DFIXTURE_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/definitions.cxx
         -P ${CMAKE_CURRENT_SOURCE_DIR}/compilation_database_test.cmake
+)
+
+add_test(
+    NAME scalps_install
+    COMMAND ${CMAKE_COMMAND}
+        -DBUILD_DIRECTORY=${CMAKE_BINARY_DIR}
+        -DCONFIGURATION=$<CONFIG>
+        -DINSTALL_BINDIR=${CMAKE_INSTALL_BINDIR}
+        -DINSTALL_DOCDIR=${CMAKE_INSTALL_DOCDIR}
+        -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
+        -DPROJECT_VERSION=${PROJECT_VERSION}
+        -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/install-test
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/install_test.cmake
 )
