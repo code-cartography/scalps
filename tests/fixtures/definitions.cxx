@@ -76,7 +76,7 @@ FIXTURE_INT normalMacroBoundaries() FIXTURE_BODY;
 int normalMacroExpression(int value) { return ADD_ONE(value); }
 
 #define CATCH_STYLE_TEST_CASE(label)                                           \
-    static void catchStyleTest();                                              \
+    [[maybe_unused]] static void catchStyleTest();                             \
     static void catchStyleTest()
 CATCH_STYLE_TEST_CASE("generated test") { (void)0; }
 

@@ -16,6 +16,16 @@ ctest --test-dir build --output-on-failure
 
 The configured build exports `build/compile_commands.json`, which is also used by extraction fixtures. Run the complete test suite after changes that affect shared analysis, storage, indexing, or ranking because those parts deliberately use the same record and token rules.
 
+Before submitting a change, run the checked warning configuration from a fresh build directory:
+
+```sh
+cmake --preset warnings
+cmake --build --preset warnings
+ctest --preset warnings
+```
+
+This enables the project's warning set for every C++ target and treats warnings as errors. The preset keeps those settings out of a developer's ordinary build directory.
+
 Format changed C++ files with the repository's `.clang-format` configuration:
 
 ```sh

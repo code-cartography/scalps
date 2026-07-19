@@ -30,12 +30,6 @@ Choose versioning, release notes, issue location, security-reporting route, and 
 
 Acceptance: users can identify the running version, find release changes, report ordinary bugs, and report security issues through documented channels.
 
-### Restore a reproducible warning-clean build
-
-Define a checked warning configuration instead of relying on a local build directory, and fix or selectively annotate the intentionally macro-generated unused test function that currently prevents the existing warning-as-error build from completing.
-
-Acceptance: a fresh documented warning build compiles every target without suppressing relevant warnings globally and runs the full test suite.
-
 ## Stage 2: Machine-readable output
 
 Machine-readable output should build on the current stable result and score records before editor integration or other automation depends on an accidental text format.

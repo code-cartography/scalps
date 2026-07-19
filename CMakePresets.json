@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "configurePresets": [
+    {
+      "name": "warnings",
+      "displayName": "Strict warnings",
+      "description": "Build every target with the checked warning set and warnings as errors",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/warnings",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "SCALPS_STRICT_WARNINGS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "warnings",
+      "configurePreset": "warnings"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "warnings",
+      "configurePreset": "warnings",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

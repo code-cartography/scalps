@@ -6,6 +6,23 @@ project(scalps VERSION 0.1.0 LANGUAGES C CXX)
 include(CTest)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+option(SCALPS_STRICT_WARNINGS
+    "Enable the project's warning set and treat warnings as errors"
+    OFF
+)
+if(SCALPS_STRICT_WARNINGS)
+    if(MSVC)
+        add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/W4;/WX>")
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+        add_compile_options(
+            "$<$<COMPILE_LANGUAGE:CXX>:-Wall;-Wextra;-Wpedantic;-Werror>"
+        )
+    else()
+        message(FATAL_ERROR
+            "SCALPS_STRICT_WARNINGS does not define warning flags for ${CMAKE_CXX_COMPILER_ID}.")
+    endif()
+endif()
+
 find_package(LLVM 19.1 CONFIG QUIET)
 if(NOT LLVM_FOUND)
     message(FATAL_ERROR
