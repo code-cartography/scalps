@@ -124,8 +124,12 @@ void test_identity(const fs::path &directory) {
     write_file(directory / ".git/refs/heads/main", revision);
 
     const auto identity = scalps::make_index_identity(database, directory);
-    expect(identity.extractor_version == 2,
-           "identity records the identifier-token extractor version");
+    expect(identity.extractor_version == 3,
+           "identity records the current definition extractor version");
+    expect(identity.schema_version == 3 &&
+               identity.ranking_configuration_version ==
+                   scalps::current_ranking_configuration_version,
+           "the extractor bump leaves schema and ranking versions unchanged");
     expect(identity.compilation_database_hash ==
                "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9c"
                "b410ff61f20015ad",

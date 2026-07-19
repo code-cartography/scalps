@@ -21,7 +21,7 @@ int main(int argc, char **argv) {
     scalps::IndexIdentity identity;
     identity.compilation_database_hash = "sha256:cli-test";
     if (mode == "extractor") {
-        ++identity.extractor_version;
+        --identity.extractor_version;
     } else if (mode == "ranking") {
         ++identity.ranking_configuration_version;
     } else {

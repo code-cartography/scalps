@@ -181,12 +181,12 @@ void test_index_identity_validation(const std::filesystem::path &directory) {
     remove_database(extractor_path);
     scalps::DefinitionStorage extractor(extractor_path);
     auto extractor_identity = identity();
-    ++extractor_identity.extractor_version;
+    --extractor_identity.extractor_version;
     extractor.replace_index({}, extractor_identity);
     expect_search_error(
         [&] { (void)scalps::search_definitions(extractor, "wrap", 10); },
         "extractor version is incompatible",
-        "an incompatible extractor version is rejected");
+        "an older extractor version is rejected");
 
     const auto ranking_path = directory / "ranking.sqlite";
     remove_database(ranking_path);
