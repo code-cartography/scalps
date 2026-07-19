@@ -113,6 +113,31 @@ void test_identifier_multiset_and_identifier_only(
            "identifier lookup can retrieve a definition that FTS does not");
 }
 
+void test_merged_candidates_receive_complete_evidence(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    auto first =
+        make_record("usr-a", "SetWrapMode", {"set", "wrap", "mode"}, 10);
+    auto second =
+        make_record("usr-b", "SetWrapMode", {"set", "wrap", "mode"}, 20);
+    auto later =
+        make_record("usr-c", "SetWrapMode", {"set", "wrap", "mode"}, 30);
+    later.documentation = "set wrap mode set wrap mode";
+    scalps::DefinitionStorage storage(path);
+    storage.replace_index({first, second, later}, identity());
+
+    const auto results =
+        storage.candidates(scalps::analyze_query("SetWrapMode"), 2);
+    const auto &candidate = find_candidate(results, "usr-c");
+    expect(candidate.evidence.exact_unqualified_name,
+           "an overload discovered outside the exact-name limit keeps its "
+           "exact-name evidence");
+    expect(candidate.evidence.identifier_token_matches == 3,
+           "an overload discovered by FTS receives complete token evidence");
+    expect(candidate.evidence.lexical.documentation > 0.0,
+           "an overload discovered by FTS keeps its lexical evidence");
+}
+
 void test_field_match_values(const std::filesystem::path &path) {
     remove_database(path);
     auto record = make_record("usr-fields", "namebeacon", {"unrelated"}, 10);
@@ -223,6 +248,7 @@ int main(int argc, char **argv) {
     std::filesystem::create_directories(path.parent_path());
     test_exact_names_and_deduplication(path);
     test_identifier_multiset_and_identifier_only(path);
+    test_merged_candidates_receive_complete_evidence(path);
     test_field_match_values(path);
     test_query_punctuation_is_not_fts_syntax(path);
     test_pool_boundary_and_stable_order(path);

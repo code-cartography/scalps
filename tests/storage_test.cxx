@@ -571,7 +571,9 @@ void test_unsupported_and_malformed_versions(
     {
         scalps::DefinitionStorage storage(path);
     }
-    overwrite_schema_version(path, "1");
+    const auto previous_version =
+        std::to_string(scalps::storage_schema_version - 1);
+    overwrite_schema_version(path, previous_version);
     bool unsupported = false;
     try {
         scalps::DefinitionStorage storage(path);
@@ -622,6 +624,14 @@ void test_incomplete_schema_is_rejected(const std::filesystem::path &path) {
                 "CREATE VIRTUAL TABLE definition_fts USING fts5(names)",
                 "test can replace the FTS5 table with missing fields");
     expect_open_failed(path, "an FTS5 table with missing fields is rejected");
+
+    remove_database(path);
+    {
+        scalps::DefinitionStorage storage(path);
+    }
+    execute_sql(path, "DROP INDEX identifier_tokens_by_token",
+                "test can remove the identifier token index");
+    expect_open_failed(path, "a missing identifier token index is rejected");
 }
 
 void test_concurrent_schema_creation(const std::filesystem::path &path) {

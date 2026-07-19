@@ -243,6 +243,8 @@ CREATE TABLE identifier_tokens (
     token TEXT NOT NULL,
     PRIMARY KEY (definition_id, ordinal)
 );
+CREATE INDEX identifier_tokens_by_token
+    ON identifier_tokens(token, definition_id);
 CREATE TABLE direct_calls (
     definition_id INTEGER NOT NULL REFERENCES definitions(id) ON DELETE CASCADE,
     ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
@@ -525,6 +527,10 @@ void validate_schema(sqlite3 *database) {
             "LIMIT 0",
             "validate storage schema");
     prepare(database,
+            "SELECT definition_id FROM identifier_tokens "
+            "INDEXED BY identifier_tokens_by_token WHERE token = ? LIMIT 0",
+            "validate identifier token index");
+    prepare(database,
             "SELECT rowid, names, documentation, signature, direct_calls, "
             "referenced_fields, referenced_types, body, path "
             "FROM definition_fts WHERE definition_fts MATCH ? LIMIT 0",
@@ -765,7 +771,7 @@ std::string_view trim_ascii_space(std::string_view text) {
 
 using CandidateMap = std::map<sqlite3_int64, CandidateEvidence>;
 
-void retrieve_exact_names(sqlite3 *database, std::string_view original_query,
+void discover_exact_names(sqlite3 *database, std::string_view original_query,
                           std::size_t limit, CandidateMap &matches) {
     const auto name = trim_ascii_space(original_query);
     if (name.empty() || limit == 0) {
@@ -774,12 +780,13 @@ void retrieve_exact_names(sqlite3 *database, std::string_view original_query,
     auto statement =
         prepare(database,
                 "WITH query(value) AS (VALUES (?)) "
-                "SELECT d.id, d.qualified_name = query.value COLLATE NOCASE, "
-                "d.unqualified_name = query.value COLLATE NOCASE "
+                "SELECT d.id "
                 "FROM definitions AS d, query "
                 "WHERE d.qualified_name = query.value COLLATE NOCASE "
                 "OR d.unqualified_name = query.value COLLATE NOCASE "
-                "ORDER BY 2 DESC, 3 DESC, d.usr, d.source_file, "
+                "ORDER BY d.qualified_name = query.value COLLATE NOCASE DESC, "
+                "d.unqualified_name = query.value COLLATE NOCASE DESC, "
+                "d.usr, d.source_file, "
                 "d.begin_byte_offset LIMIT ?",
                 "prepare exact-name candidate retrieval");
     bind_text(database, statement.get(), 1, name, "bind exact-name query");
@@ -793,7 +800,41 @@ void retrieve_exact_names(sqlite3 *database, std::string_view original_query,
         if (code != SQLITE_ROW) {
             throw_error(database, "retrieve exact-name candidates", code);
         }
-        auto &evidence = matches[sqlite3_column_int64(statement.get(), 0)];
+        matches.try_emplace(sqlite3_column_int64(statement.get(), 0));
+    }
+}
+
+void enrich_exact_names(sqlite3 *database, std::string_view original_query,
+                        const std::vector<sqlite3_int64> &candidate_ids,
+                        CandidateMap &matches) {
+    const auto name = trim_ascii_space(original_query);
+    if (name.empty() || candidate_ids.empty()) {
+        return;
+    }
+    const auto sql =
+        "WITH query(value) AS (VALUES (?)) "
+        "SELECT d.id, d.qualified_name = query.value COLLATE NOCASE, "
+        "d.unqualified_name = query.value COLLATE NOCASE "
+        "FROM definitions AS d, query WHERE d.id IN (" +
+        placeholders(candidate_ids.size()) + ')';
+    auto statement =
+        prepare(database, sql, "prepare exact-name evidence enrichment");
+    bind_text(database, statement.get(), 1, name,
+              "bind exact-name evidence query");
+    for (std::size_t index = 0; index < candidate_ids.size(); ++index) {
+        check(database, "bind exact-name evidence owner",
+              sqlite3_bind_int64(statement.get(), static_cast<int>(index + 2),
+                                 candidate_ids[index]));
+    }
+    for (;;) {
+        const auto code = sqlite3_step(statement.get());
+        if (code == SQLITE_DONE) {
+            return;
+        }
+        if (code != SQLITE_ROW) {
+            throw_error(database, "enrich exact-name evidence", code);
+        }
+        auto &evidence = matches.at(sqlite3_column_int64(statement.get(), 0));
         evidence.exact_qualified_name = sqlite3_column_int(statement.get(), 1);
         evidence.exact_unqualified_name =
             sqlite3_column_int(statement.get(), 2);
@@ -802,8 +843,11 @@ void retrieve_exact_names(sqlite3 *database, std::string_view original_query,
 
 void retrieve_identifier_tokens(sqlite3 *database,
                                 const std::vector<std::string> &tokens,
-                                std::size_t limit, CandidateMap &matches) {
-    if (tokens.empty() || limit == 0) {
+                                const std::vector<sqlite3_int64> *candidate_ids,
+                                std::optional<std::size_t> limit,
+                                CandidateMap &matches) {
+    if (tokens.empty() || (limit && *limit == 0) ||
+        (candidate_ids != nullptr && candidate_ids->empty())) {
         return;
     }
     std::string rows;
@@ -813,41 +857,68 @@ void retrieve_identifier_tokens(sqlite3 *database,
         }
         rows += "(?)";
     }
-    const auto sql = "WITH query_tokens(token) AS (VALUES " + rows +
-                     "), query_counts AS ("
-                     "SELECT token, count(*) AS token_count FROM query_tokens "
-                     "GROUP BY token), definition_counts AS ("
-                     "SELECT definition_id, token, count(*) AS token_count "
-                     "FROM identifier_tokens GROUP BY definition_id, token) "
-                     "SELECT dc.definition_id, "
-                     "sum(min(dc.token_count, qc.token_count)) AS matches "
-                     "FROM definition_counts AS dc "
-                     "JOIN query_counts AS qc ON qc.token = dc.token "
-                     "JOIN definitions AS d ON d.id = dc.definition_id "
-                     "GROUP BY dc.definition_id "
-                     "ORDER BY matches DESC, d.usr, d.source_file, "
-                     "d.begin_byte_offset LIMIT ?";
+    auto sql = "WITH query_tokens(token) AS (VALUES " + rows +
+               "), query_counts AS ("
+               "SELECT token, count(*) AS token_count FROM query_tokens "
+               "GROUP BY token), definition_counts AS ("
+               "SELECT it.definition_id, it.token, count(*) AS token_count "
+               "FROM identifier_tokens AS it "
+               "JOIN query_counts AS matched_query "
+               "ON matched_query.token = it.token";
+    if (candidate_ids != nullptr) {
+        sql += " WHERE it.definition_id IN (" +
+               placeholders(candidate_ids->size()) + ')';
+    }
+    sql += " GROUP BY it.definition_id, it.token) "
+           "SELECT dc.definition_id, "
+           "sum(min(dc.token_count, qc.token_count)) AS matches "
+           "FROM definition_counts AS dc "
+           "JOIN query_counts AS qc ON qc.token = dc.token "
+           "JOIN definitions AS d ON d.id = dc.definition_id "
+           "GROUP BY dc.definition_id";
+    if (limit) {
+        sql += " ORDER BY matches DESC, d.usr, d.source_file, "
+               "d.begin_byte_offset LIMIT ?";
+    }
 
-    auto statement =
-        prepare(database, sql, "prepare identifier candidate retrieval");
+    auto statement = prepare(database, sql,
+                             candidate_ids == nullptr
+                                 ? "prepare identifier candidate retrieval"
+                                 : "prepare identifier evidence enrichment");
     int position = 1;
     for (const auto &token : tokens) {
         bind_text(database, statement.get(), position++, token,
                   "bind identifier query token");
     }
-    bind_integer(database, statement.get(), position, limit,
-                 "bind identifier candidate limit");
+    if (candidate_ids != nullptr) {
+        for (const auto id : *candidate_ids) {
+            check(database, "bind identifier evidence owner",
+                  sqlite3_bind_int64(statement.get(), position++, id));
+        }
+    }
+    if (limit) {
+        bind_integer(database, statement.get(), position, *limit,
+                     "bind identifier candidate limit");
+    }
     for (;;) {
         const auto code = sqlite3_step(statement.get());
         if (code == SQLITE_DONE) {
             return;
         }
         if (code != SQLITE_ROW) {
-            throw_error(database, "retrieve identifier candidates", code);
+            throw_error(database,
+                        candidate_ids == nullptr
+                            ? "retrieve identifier candidates"
+                            : "enrich identifier evidence",
+                        code);
         }
-        matches[sqlite3_column_int64(statement.get(), 0)]
-            .identifier_token_matches =
-            column_size(statement.get(), 1, "read identifier token matches");
+        const auto definition_id = sqlite3_column_int64(statement.get(), 0);
+        if (candidate_ids == nullptr) {
+            matches.try_emplace(definition_id);
+        } else {
+            matches.at(definition_id).identifier_token_matches = column_size(
+                statement.get(), 1, "read identifier token matches");
+        }
     }
 }
 
@@ -897,42 +968,67 @@ double column_number(sqlite3_stmt *statement, int column,
 }
 
 void retrieve_fts(sqlite3 *database, const std::vector<std::string> &tokens,
-                  std::size_t limit, CandidateMap &matches) {
+                  const std::vector<sqlite3_int64> *candidate_ids,
+                  std::optional<std::size_t> limit, CandidateMap &matches) {
     const auto expression = build_fts_expression(tokens);
-    if (expression.empty() || limit == 0) {
+    if (expression.empty() || (limit && *limit == 0) ||
+        (candidate_ids != nullptr && candidate_ids->empty())) {
         return;
     }
+    auto sql = std::string("SELECT f.rowid, "
+                           "-bm25(definition_fts, 1,0,0,0,0,0,0,0), "
+                           "-bm25(definition_fts, 0,1,0,0,0,0,0,0), "
+                           "-bm25(definition_fts, 0,0,1,0,0,0,0,0), "
+                           "-bm25(definition_fts, 0,0,0,1,0,0,0,0), "
+                           "-bm25(definition_fts, 0,0,0,0,1,0,0,0), "
+                           "-bm25(definition_fts, 0,0,0,0,0,1,0,0), "
+                           "-bm25(definition_fts, 0,0,0,0,0,0,1,0), "
+                           "-bm25(definition_fts, 0,0,0,0,0,0,0,1) "
+                           "FROM definition_fts AS f "
+                           "JOIN definitions AS d ON d.id = f.rowid "
+                           "WHERE definition_fts MATCH ?");
+    if (candidate_ids != nullptr) {
+        sql += " AND f.rowid IN (" + placeholders(candidate_ids->size()) + ')';
+    }
+    if (limit) {
+        sql += " ORDER BY bm25(definition_fts), d.usr, d.source_file, "
+               "d.begin_byte_offset LIMIT ?";
+    }
     auto statement =
-        prepare(database,
-                "SELECT f.rowid, "
-                "-bm25(definition_fts, 1,0,0,0,0,0,0,0), "
-                "-bm25(definition_fts, 0,1,0,0,0,0,0,0), "
-                "-bm25(definition_fts, 0,0,1,0,0,0,0,0), "
-                "-bm25(definition_fts, 0,0,0,1,0,0,0,0), "
-                "-bm25(definition_fts, 0,0,0,0,1,0,0,0), "
-                "-bm25(definition_fts, 0,0,0,0,0,1,0,0), "
-                "-bm25(definition_fts, 0,0,0,0,0,0,1,0), "
-                "-bm25(definition_fts, 0,0,0,0,0,0,0,1) "
-                "FROM definition_fts AS f "
-                "JOIN definitions AS d ON d.id = f.rowid "
-                "WHERE definition_fts MATCH ? "
-                "ORDER BY bm25(definition_fts), d.usr, d.source_file, "
-                "d.begin_byte_offset LIMIT ?",
-                "prepare FTS candidate retrieval");
+        prepare(database, sql,
+                candidate_ids == nullptr ? "prepare FTS candidate retrieval"
+                                         : "prepare FTS evidence enrichment");
     bind_text(database, statement.get(), 1, expression,
-              "bind FTS candidate expression");
-    bind_integer(database, statement.get(), 2, limit,
-                 "bind FTS candidate limit");
+              candidate_ids == nullptr ? "bind FTS candidate expression"
+                                       : "bind FTS evidence expression");
+    int position = 2;
+    if (candidate_ids != nullptr) {
+        for (const auto id : *candidate_ids) {
+            check(database, "bind FTS evidence owner",
+                  sqlite3_bind_int64(statement.get(), position++, id));
+        }
+    }
+    if (limit) {
+        bind_integer(database, statement.get(), position, *limit,
+                     "bind FTS candidate limit");
+    }
     for (;;) {
         const auto code = sqlite3_step(statement.get());
         if (code == SQLITE_DONE) {
             return;
         }
         if (code != SQLITE_ROW) {
-            throw_error(database, "retrieve FTS candidates", code);
+            throw_error(database,
+                        candidate_ids == nullptr ? "retrieve FTS candidates"
+                                                 : "enrich FTS evidence",
+                        code);
         }
-        auto &lexical =
-            matches[sqlite3_column_int64(statement.get(), 0)].lexical;
+        const auto definition_id = sqlite3_column_int64(statement.get(), 0);
+        if (candidate_ids == nullptr) {
+            matches.try_emplace(definition_id);
+            continue;
+        }
+        auto &lexical = matches.at(definition_id).lexical;
         lexical.names = column_number(statement.get(), 1, "read name match");
         lexical.documentation =
             column_number(statement.get(), 2, "read documentation match");
@@ -1117,20 +1213,27 @@ DefinitionStorage::candidates(const QueryAnalysis &query,
 
     auto *database = implementation_->database();
     CandidateMap matches;
-    retrieve_exact_names(database, query.original_query, max_candidates,
+    discover_exact_names(database, query.original_query, max_candidates,
                          matches);
-    retrieve_identifier_tokens(database, query.normalized_tokens,
+    retrieve_identifier_tokens(database, query.normalized_tokens, nullptr,
                                max_candidates, matches);
-    retrieve_fts(database, query.normalized_tokens, max_candidates, matches);
+    retrieve_fts(database, query.normalized_tokens, nullptr, max_candidates,
+                 matches);
 
-    std::vector<std::pair<sqlite3_int64, CandidateEvidence>> ordered(
-        matches.begin(), matches.end());
     std::vector<sqlite3_int64> merged_ids;
-    merged_ids.reserve(ordered.size());
-    for (const auto &[id, unused] : ordered) {
+    merged_ids.reserve(matches.size());
+    for (const auto &[id, unused] : matches) {
         (void)unused;
         merged_ids.push_back(id);
     }
+    enrich_exact_names(database, query.original_query, merged_ids, matches);
+    retrieve_identifier_tokens(database, query.normalized_tokens, &merged_ids,
+                               std::nullopt, matches);
+    retrieve_fts(database, query.normalized_tokens, &merged_ids, std::nullopt,
+                 matches);
+
+    std::vector<std::pair<sqlite3_int64, CandidateEvidence>> ordered(
+        matches.begin(), matches.end());
     auto loaded = load_definitions(database, &merged_ids);
 
     std::map<sqlite3_int64, DefinitionIdentity> identities;
