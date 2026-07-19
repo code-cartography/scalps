@@ -690,6 +690,29 @@ void test_concurrent_schema_creation(const std::filesystem::path &path) {
     }
 }
 
+void test_read_only_open_requires_existing_index(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    bool failed = false;
+    try {
+        scalps::DefinitionStorage storage(path,
+                                          scalps::StorageOpenMode::read_only);
+    } catch (const scalps::StorageError &) {
+        failed = true;
+    }
+    expect(failed, "read-only open rejects a missing index");
+    expect(!std::filesystem::exists(path),
+           "read-only open does not create a missing index");
+
+    {
+        scalps::DefinitionStorage storage(path);
+        storage.replace_index({make_record()}, make_identity());
+    }
+    scalps::DefinitionStorage storage(path, scalps::StorageOpenMode::read_only);
+    expect(storage.definitions().size() == 1,
+           "read-only open can inspect an existing complete index");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -717,5 +740,6 @@ int main(int argc, char **argv) {
     test_incomplete_and_malformed_identity_is_rejected(path);
     test_incomplete_schema_is_rejected(path);
     test_concurrent_schema_creation(path);
+    test_read_only_open_requires_existing_index(path);
     remove_database(path);
 }

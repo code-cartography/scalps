@@ -4,6 +4,9 @@ endif()
 if(NOT DEFINED SCALPS_INDEX_INSPECT)
     message(FATAL_ERROR "SCALPS_INDEX_INSPECT is required")
 endif()
+if(NOT DEFINED SCALPS_INDEX_PREPARE)
+    message(FATAL_ERROR "SCALPS_INDEX_PREPARE is required")
+endif()
 
 file(REMOVE_RECURSE "${TEST_DIRECTORY}")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}")
@@ -17,7 +20,34 @@ file(WRITE "${TEST_DIRECTORY}/.git/refs/heads/main" "${revision}\n")
 file(WRITE "${TEST_DIRECTORY}/shared.hxx"
     "namespace fixture { inline int shared() { return 1; } }\n")
 file(WRITE "${TEST_DIRECTORY}/source.cxx"
-    "#include \"shared.hxx\"\nnamespace fixture { int source() { return shared(); } }\n")
+    [=[#include "shared.hxx"
+#include <string_view>
+namespace fixture {
+int source() { return shared(); }
+class Editor {
+public:
+    void SetWrapMode(int mode);
+    void SetWrapIndentMode(int mode);
+    void SetWrapVisualFlags(int flags);
+    int SearchInTarget(std::string_view text);
+    int SearchFromAnchor(std::string_view text);
+private:
+    int state_ = 0;
+};
+void Editor::SetWrapMode(int mode) { state_ = mode; }
+void Editor::SetWrapIndentMode(int mode) { state_ = mode + 1; }
+void Editor::SetWrapVisualFlags(int flags) { state_ = flags; }
+int Editor::SearchInTarget(std::string_view text) { return text.empty(); }
+int Editor::SearchFromAnchor(std::string_view text) { return text.size(); }
+class ScintillaBase {
+public:
+    void AutoCShow(int lengthEntered, const char *itemList);
+    void AutoCCancel();
+};
+void ScintillaBase::AutoCShow(int, const char *) {}
+void ScintillaBase::AutoCCancel() {}
+}
+]=])
 file(WRITE "${TEST_DIRECTORY}/source_second.cxx"
     "#include \"shared.hxx\"\nnamespace fixture { int sourceSecond() { return shared(); } }\n")
 file(WRITE "${TEST_DIRECTORY}/malformed.cxx"
@@ -65,13 +95,15 @@ require_equal("${error}" "" "--help stderr")
 run_scalps(result output error index)
 require_equal("${result}" "0" "index exit status")
 require_equal("${output}"
-    "Indexing summary:\n  compilation commands: 2 accepted of 2\n  translation units: 2 successful, 0 failed of 2\n  extracted appearances: 4\n  repeated appearances: 1\n  skipped definitions: 0\n  conflicting definitions: 0\n  merged definitions: 3\nIndex written: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
+    "Indexing summary:\n  compilation commands: 2 accepted of 2\n  translation units: 2 successful, 0 failed of 2\n  extracted appearances: 11\n  repeated appearances: 1\n  skipped definitions: 0\n  conflicting definitions: 0\n  merged definitions: 10\nIndex written: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
     "index defaults")
 require_equal("${error}" "" "index stderr")
 execute_process(
     COMMAND "${SCALPS_INDEX_INSPECT}"
         "${TEST_DIRECTORY}/.scalps/index.sqlite"
-        "${revision}" 3 fixture::shared fixture::source fixture::sourceSecond
+        "${revision}" 10 fixture::shared fixture::source fixture::sourceSecond
+        fixture::Editor::SetWrapMode fixture::Editor::SearchInTarget
+        fixture::ScintillaBase::AutoCShow
     RESULT_VARIABLE inspect_result
     ERROR_VARIABLE inspect_error
 )
@@ -89,7 +121,7 @@ run_scalps(result output error index
     --index state/search.sqlite)
 require_equal("${result}" "1" "incomplete command exit status")
 require_equal("${output}"
-    "Indexing summary:\n  compilation commands: 1 accepted of 2\n  translation units: 1 successful, 0 failed of 1\n  extracted appearances: 2\n  repeated appearances: 0\n  skipped definitions: 0\n  conflicting definitions: 0\n  merged definitions: 2\n"
+    "Indexing summary:\n  compilation commands: 1 accepted of 2\n  translation units: 1 successful, 0 failed of 1\n  extracted appearances: 9\n  repeated appearances: 0\n  skipped definitions: 0\n  conflicting definitions: 0\n  merged definitions: 9\n"
     "incomplete command summary")
 if(NOT error MATCHES
     "scalps: error: compilation command 2 \\(missing.cxx\\): translation-unit file does not exist or is not a regular file")
@@ -115,7 +147,9 @@ endif()
 execute_process(
     COMMAND "${SCALPS_INDEX_INSPECT}"
         "${TEST_DIRECTORY}/.scalps/index.sqlite"
-        "${revision}" 3 fixture::shared fixture::source fixture::sourceSecond
+        "${revision}" 10 fixture::shared fixture::source fixture::sourceSecond
+        fixture::Editor::SetWrapMode fixture::Editor::SearchInTarget
+        fixture::ScintillaBase::AutoCShow
     RESULT_VARIABLE inspect_result
     ERROR_VARIABLE inspect_error
 )
@@ -137,12 +171,110 @@ if(NOT error MATCHES "compilation database path does not exist")
     message(FATAL_ERROR "missing compilation database error:\n${error}")
 endif()
 
-run_scalps(result output error search set line wrap mode)
+run_scalps(result output error search --limit 1 set line wrap mode)
 require_equal("${result}" "0" "search exit status")
-require_equal("${output}"
-    "search command ready\nindex: .scalps/index.sqlite\nquery: set line wrap mode\n"
-    "search defaults")
 require_equal("${error}" "" "search stderr")
+if(NOT output MATCHES
+    "^1\\. fixture::Editor::SetWrapMode  method  source\\.cxx:[0-9]+:[0-9]+-[0-9]+:[0-9]+")
+    message(FATAL_ERROR "wrap-mode search output:\n${output}")
+endif()
+if(NOT output MATCHES
+    "score [-0-9.]+:.*identifier coverage.*operation agreement")
+    message(FATAL_ERROR "wrap-mode score explanation:\n${output}")
+endif()
+set(first_search_output "${output}")
+run_scalps(result output error search --limit 1 set line wrap mode)
+require_equal("${result}" "0" "repeated search exit status")
+require_equal("${output}" "${first_search_output}" "repeated search output")
+require_equal("${error}" "" "repeated search stderr")
+
+run_scalps(result output error search --limit 3 find text in target)
+require_equal("${result}" "0" "target-search exit status")
+require_equal("${error}" "" "target-search stderr")
+if(NOT output MATCHES "^[123]\\. fixture::Editor::SearchInTarget ")
+    message(FATAL_ERROR "SearchInTarget is not near the top:\n${output}")
+endif()
+
+run_scalps(result output error search --limit 3 show an autocomplete list)
+require_equal("${result}" "0" "autocomplete-search exit status")
+require_equal("${error}" "" "autocomplete-search stderr")
+if(NOT output MATCHES "^[123]\\. fixture::ScintillaBase::AutoCShow ")
+    message(FATAL_ERROR "AutoCShow is not near the top:\n${output}")
+endif()
+
+run_scalps(result output error search --limit 2 "SetWrapMode()")
+require_equal("${result}" "0" "punctuation query exit status")
+if(NOT output MATCHES "^1\\. fixture::Editor::SetWrapMode ")
+    message(FATAL_ERROR "punctuation query output:\n${output}")
+endif()
+require_equal("${error}" "" "punctuation query stderr")
+
+run_scalps(result output error search --limit 0 anything)
+require_equal("${result}" "0" "zero-limit exit status")
+require_equal("${output}" "No results.\n" "zero-limit output")
+require_equal("${error}" "" "zero-limit stderr")
+
+run_scalps(result output error search quasarxyz)
+require_equal("${result}" "0" "no-result exit status")
+require_equal("${output}" "No results.\n" "no-result output")
+require_equal("${error}" "" "no-result stderr")
+
+foreach(invalid_limit IN ITEMS -1 word 1.5)
+    run_scalps(result output error search --limit "${invalid_limit}" wrap)
+    require_equal("${result}" "2" "invalid limit exit status")
+    require_equal("${output}" "" "invalid limit stdout")
+    if(NOT error MATCHES "invalid search limit")
+        message(FATAL_ERROR "invalid limit error:\n${error}")
+    endif()
+endforeach()
+
+run_scalps(result output error search --limit)
+require_equal("${result}" "2" "missing limit exit status")
+if(NOT error MATCHES "--limit requires a count")
+    message(FATAL_ERROR "missing limit error:\n${error}")
+endif()
+
+run_scalps(result output error search --index absent.sqlite wrap)
+require_equal("${result}" "2" "missing index exit status")
+require_equal("${output}" "" "missing index stdout")
+if(NOT error MATCHES "index does not exist")
+    message(FATAL_ERROR "missing index error:\n${error}")
+endif()
+if(EXISTS "${TEST_DIRECTORY}/absent.sqlite")
+    message(FATAL_ERROR "search created a missing index")
+endif()
+
+foreach(index_mode IN ITEMS incomplete extractor ranking)
+    set(test_index "${TEST_DIRECTORY}/${index_mode}.sqlite")
+    execute_process(
+        COMMAND "${SCALPS_INDEX_PREPARE}" "${test_index}" "${index_mode}"
+        RESULT_VARIABLE prepare_result
+        ERROR_VARIABLE prepare_error
+    )
+    require_equal("${prepare_result}" "0" "prepare ${index_mode} index")
+    require_equal("${prepare_error}" "" "prepare ${index_mode} stderr")
+    run_scalps(result output error search --index "${test_index}" wrap)
+    require_equal("${result}" "2" "${index_mode} index exit status")
+    require_equal("${output}" "" "${index_mode} index stdout")
+    if(index_mode STREQUAL "incomplete")
+        set(expected_error "identity metadata is missing")
+    elseif(index_mode STREQUAL "ranking")
+        set(expected_error "ranking configuration version is incompatible")
+    else()
+        set(expected_error "${index_mode} version is incompatible")
+    endif()
+    if(NOT error MATCHES "${expected_error}")
+        message(FATAL_ERROR "${index_mode} index error:\n${error}")
+    endif()
+endforeach()
+
+file(WRITE "${TEST_DIRECTORY}/invalid.sqlite" "not a SQLite database\n")
+run_scalps(result output error search --index invalid.sqlite wrap)
+require_equal("${result}" "2" "invalid index exit status")
+require_equal("${output}" "" "invalid index stdout")
+if(error STREQUAL "")
+    message(FATAL_ERROR "invalid index has no diagnostic")
+endif()
 
 run_scalps(result output error search)
 require_equal("${result}" "2" "missing query exit status")

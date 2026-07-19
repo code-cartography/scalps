@@ -52,11 +52,21 @@ private:
 
 class StorageTransaction;
 
-// Owns one SQLite connection to a scalps index. Opening an empty database
-// creates the current schema; opening a non-empty database validates it.
+enum class StorageOpenMode {
+    // Create a current schema when the path is empty or does not exist.
+    create_or_open,
+    // Require an existing current schema and prevent writes to the index.
+    read_only,
+};
+
+// Owns one SQLite connection to a scalps index. The default mode creates the
+// current schema for an empty database. Read-only mode requires an existing
+// index. Both modes validate every non-empty schema.
 class DefinitionStorage {
 public:
-    explicit DefinitionStorage(const std::filesystem::path &path);
+    explicit DefinitionStorage(
+        const std::filesystem::path &path,
+        StorageOpenMode mode = StorageOpenMode::create_or_open);
     ~DefinitionStorage();
 
     DefinitionStorage(const DefinitionStorage &) = delete;

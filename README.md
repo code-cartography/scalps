@@ -43,6 +43,9 @@ scalps index \
 scalps search "set line wrap mode"
 ```
 
+Search returns at most 10 definitions by default. Use `--limit <count>` to
+change the displayed result count.
+
 `--compile-commands` accepts either `compile_commands.json` or the directory
 that contains it. The project root defaults to the directory where `scalps` is
 run. Set `--project-root` when indexing a different checkout. Translation-unit
@@ -72,11 +75,12 @@ Indexing summary:
 Index written: /work/project/.scalps/index.sqlite
 ```
 
-A result includes the qualified name, kind, file, definition range, score, and score contributions:
+A result includes the qualified name, kind, file, definition range, score, and
+score contributions:
 
 ```text
-1. Editor::SetWrapMode  scintilla/src/EditorWrapping.cxx:48
-   score 31.4: name 20.0, documentation 7.1, signature 3.0, body 1.3
+1. Editor::SetWrapMode  method  scintilla/src/EditorWrapping.cxx:48:1-55:2
+   score 31.40: identifier coverage 8.00, operation agreement 3.00, signature 20.00
 ```
 
 The initial interface is the command-line output. Machine-readable output can be added when a working search pipeline gives it a concrete shape.
@@ -285,7 +289,7 @@ Verification: unit tests cover tokenization and each score component, repeated s
    proving that insertion order and repeated searches cannot change result
    order or score explanations.
 
-8. `cli: return explainable search results`
+8. `cli: return explainable search results` ✅ Done
 
    Replace the search placeholder with index opening, query execution, and
    concise human output containing rank, qualified name, kind, exact source

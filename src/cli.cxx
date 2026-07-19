@@ -3,13 +3,17 @@
 #include "scalps/extraction.hxx"
 #include "scalps/indexing.hxx"
 #include "scalps/merge.hxx"
+#include "scalps/search.hxx"
 #include "scalps/storage.hxx"
 
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
 
+#include <charconv>
 #include <filesystem>
+#include <locale>
 #include <ostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -22,6 +26,7 @@ namespace {
 constexpr std::string_view default_compile_commands =
     "build/compile_commands.json";
 constexpr std::string_view default_index = ".scalps/index.sqlite";
+constexpr std::size_t default_display_limit = 10;
 constexpr int complete_status = 0;
 constexpr int incomplete_status = 1;
 constexpr int failure_status = 2;
@@ -30,7 +35,7 @@ void print_help(std::ostream &output) {
     output << "Usage:\n"
               "  scalps index [--compile-commands <path>] "
               "[--project-root <path>] [--index <path>]\n"
-              "  scalps search [--index <path>] <query>\n"
+              "  scalps search [--index <path>] [--limit <count>] <query>\n"
               "  scalps --help\n"
               "\n"
               "Commands:\n"
@@ -42,6 +47,7 @@ void print_help(std::ostream &output) {
            << default_compile_commands << "\n"
            << "  project root: working directory\n"
            << "  index: " << default_index << "\n"
+           << "  search result limit: " << default_display_limit << "\n"
            << "\n"
            << "Index exit statuses:\n"
            << "  0  A complete index was written.\n"
@@ -183,6 +189,24 @@ void check_index_destination(const std::filesystem::path &index) {
                              index.string());
 }
 
+void check_search_index(const std::filesystem::path &index) {
+    std::error_code error;
+    const auto status = std::filesystem::status(index, error);
+    if (error == std::errc::no_such_file_or_directory ||
+        error == std::errc::not_a_directory ||
+        (!error && !std::filesystem::exists(status))) {
+        throw std::runtime_error("index does not exist: " + index.string());
+    }
+    if (error) {
+        throw std::runtime_error("cannot inspect index '" + index.string() +
+                                 "': " + error.message());
+    }
+    if (!std::filesystem::is_regular_file(status)) {
+        throw std::runtime_error("index path is not a regular file: " +
+                                 index.string());
+    }
+}
+
 void create_index_directory(const std::filesystem::path &index) {
     std::error_code error;
     std::filesystem::create_directories(index.parent_path(), error);
@@ -267,6 +291,82 @@ bool read_option_value(const std::vector<std::string_view> &arguments,
     return true;
 }
 
+bool parse_size(std::string_view text, std::size_t &value) {
+    if (text.empty()) {
+        return false;
+    }
+    const auto result =
+        std::from_chars(text.data(), text.data() + text.size(), value);
+    return result.ec == std::errc{} && result.ptr == text.data() + text.size();
+}
+
+std::string definition_kind_name(DefinitionKind kind) {
+    switch (kind) {
+    case DefinitionKind::function:
+        return "function";
+    case DefinitionKind::method:
+        return "method";
+    case DefinitionKind::constructor:
+        return "constructor";
+    case DefinitionKind::destructor:
+        return "destructor";
+    case DefinitionKind::conversion_function:
+        return "conversion function";
+    }
+    throw std::runtime_error("search result has an unknown definition kind");
+}
+
+std::string format_score(double score) {
+    std::ostringstream formatted;
+    formatted.imbue(std::locale::classic());
+    formatted.setf(std::ios::fixed, std::ios::floatfield);
+    formatted.precision(2);
+    formatted << score;
+    return formatted.str();
+}
+
+void print_search_result(std::ostream &output, std::size_t rank,
+                         const SearchResult &result) {
+    const auto &definition = result.definition;
+    const auto &range = definition.source_range;
+    output << rank << ". " << definition.qualified_name << "  "
+           << definition_kind_name(definition.kind) << "  " << range.file << ':'
+           << range.begin.line << ':' << range.begin.column << '-'
+           << range.end.line << ':' << range.end.column << "\n"
+           << "   score " << format_score(result.score.total());
+
+    std::vector<std::pair<std::string_view, double>> contributions{
+        {"exact qualified name", result.score.structural.exact_qualified_name},
+        {"exact unqualified name",
+         result.score.structural.exact_unqualified_name},
+        {"name prefix", result.score.structural.name_prefix},
+        {"identifier coverage", result.score.structural.identifier_coverage},
+        {"unsupported identifier tokens",
+         result.score.structural.unsupported_identifier_tokens},
+        {"operation agreement", result.score.structural.operation_agreement},
+        {"operation disagreement",
+         result.score.structural.operation_disagreement},
+        {"names", result.score.lexical.names},
+        {"documentation", result.score.lexical.documentation},
+        {"signature", result.score.lexical.signature},
+        {"direct calls", result.score.lexical.direct_calls},
+        {"referenced fields", result.score.lexical.referenced_fields},
+        {"referenced types", result.score.lexical.referenced_types},
+        {"body", result.score.lexical.body},
+        {"path", result.score.lexical.path},
+    };
+    bool first = true;
+    for (const auto &[name, contribution] : contributions) {
+        if (contribution == 0.0) {
+            continue;
+        }
+        output << (first ? ": " : ", ") << name << ' '
+               << format_score(contribution);
+        first = false;
+    }
+    output << '\n';
+}
+
 int run_index(const std::vector<std::string_view> &arguments,
               const std::filesystem::path &working_directory,
               std::ostream &output, std::ostream &error) {
@@ -348,8 +448,10 @@ int run_index(const std::vector<std::string_view> &arguments,
 }
 
 int run_search(const std::vector<std::string_view> &arguments,
+               const std::filesystem::path &working_directory,
                std::ostream &output, std::ostream &error) {
     std::filesystem::path index{std::string(default_index)};
+    std::size_t display_limit = default_display_limit;
     std::vector<std::string_view> query_parts;
 
     for (std::size_t position = 0; position < arguments.size(); ++position) {
@@ -364,6 +466,17 @@ int run_search(const std::vector<std::string_view> &arguments,
             }
             continue;
         }
+        if (argument == "--limit") {
+            if (position + 1 >= arguments.size()) {
+                return report_error(error, "--limit requires a count");
+            }
+            const auto value = arguments[++position];
+            if (!parse_size(value, display_limit)) {
+                return report_error(error, "invalid search limit '" +
+                                               std::string(value) + "'");
+            }
+            continue;
+        }
         if (argument.size() >= 2 && argument.substr(0, 2) == "--") {
             return report_error(error, "unknown search option '" +
                                            std::string(argument) + "'");
@@ -375,14 +488,30 @@ int run_search(const std::vector<std::string_view> &arguments,
         return report_error(error, "search requires a query");
     }
 
-    output << "search command ready\n"
-           << "index: " << index.string() << "\n"
-           << "query:";
+    std::string query;
     for (const auto part : query_parts) {
-        output << ' ' << part;
+        if (!query.empty()) {
+            query += ' ';
+        }
+        query += part;
     }
-    output << '\n';
-    return complete_status;
+
+    try {
+        const auto index_path = resolve_index_path(index, working_directory);
+        check_search_index(index_path);
+        DefinitionStorage storage(index_path, StorageOpenMode::read_only);
+        const auto results = search_definitions(storage, query, display_limit);
+        if (results.empty()) {
+            output << "No results.\n";
+            return complete_status;
+        }
+        for (std::size_t position = 0; position < results.size(); ++position) {
+            print_search_result(output, position + 1, results[position]);
+        }
+        return complete_status;
+    } catch (const std::exception &search_error) {
+        return report_failure(error, search_error.what());
+    }
 }
 
 } // namespace
@@ -413,7 +542,7 @@ int run(int argc, char **argv, const std::filesystem::path &working_directory,
         return run_index(command_arguments, working_directory, output, error);
     }
     if (command == "search") {
-        return run_search(command_arguments, output, error);
+        return run_search(command_arguments, working_directory, output, error);
     }
 
     return report_error(error,

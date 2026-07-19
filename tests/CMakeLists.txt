@@ -128,11 +128,17 @@ add_executable(scalps_cli_index_inspect
 )
 target_link_libraries(scalps_cli_index_inspect PRIVATE scalps_core)
 
+add_executable(scalps_cli_index_prepare
+    cli_index_prepare.cxx
+)
+target_link_libraries(scalps_cli_index_prepare PRIVATE scalps_core)
+
 add_test(
     NAME scalps_cli
     COMMAND ${CMAKE_COMMAND}
         -DSCALPS_EXECUTABLE=$<TARGET_FILE:scalps>
         -DSCALPS_INDEX_INSPECT=$<TARGET_FILE:scalps_cli_index_inspect>
+        -DSCALPS_INDEX_PREPARE=$<TARGET_FILE:scalps_cli_index_prepare>
         -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/cli-test
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake
 )

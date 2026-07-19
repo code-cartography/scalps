@@ -1052,13 +1052,15 @@ StorageError::StorageError(int code, const std::string &message)
 
 class DefinitionStorage::Implementation {
 public:
-    explicit Implementation(const std::filesystem::path &path)
+    Implementation(const std::filesystem::path &path, StorageOpenMode mode)
         : database_(nullptr, sqlite3_close_v2) {
         sqlite3 *database = nullptr;
         const auto path_text = path.string();
-        const auto code = sqlite3_open_v2(
-            path_text.c_str(), &database,
-            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
+        const auto flags = mode == StorageOpenMode::read_only
+                               ? SQLITE_OPEN_READONLY
+                               : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
+        const auto code =
+            sqlite3_open_v2(path_text.c_str(), &database, flags, nullptr);
         database_.reset(database);
         if (code != SQLITE_OK) {
             throw_error(database_.get(), "open index '" + path_text + "'",
@@ -1074,7 +1076,8 @@ public:
         verify_foreign_keys();
         verify_fts5(database_.get());
 
-        if (!database_has_schema(database_.get())) {
+        if (!database_has_schema(database_.get()) &&
+            mode == StorageOpenMode::create_or_open) {
             create_schema_if_needed(database_.get());
         }
         const auto version = read_schema_version(database_.get());
@@ -1111,8 +1114,9 @@ private:
     DatabasePointer database_;
 };
 
-DefinitionStorage::DefinitionStorage(const std::filesystem::path &path)
-    : implementation_(std::make_shared<Implementation>(path)) {}
+DefinitionStorage::DefinitionStorage(const std::filesystem::path &path,
+                                     StorageOpenMode mode)
+    : implementation_(std::make_shared<Implementation>(path, mode)) {}
 
 DefinitionStorage::~DefinitionStorage() = default;
 DefinitionStorage::DefinitionStorage(DefinitionStorage &&) noexcept = default;
