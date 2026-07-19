@@ -18,10 +18,13 @@
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/ADT/StringRef.h>
 
+#include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -335,24 +338,6 @@ DefinitionClassification classify_definition(
     return DefinitionClassification::written_project_definition;
 }
 
-bool should_extract(DefinitionClassification classification) {
-    switch (classification) {
-    case DefinitionClassification::written_project_definition:
-        return true;
-    case DefinitionClassification::external_definition:
-    case DefinitionClassification::implicit_declaration:
-    case DefinitionClassification::function_local_definition:
-    case DefinitionClassification::template_instantiation:
-    case DefinitionClassification::compiler_generated_declaration:
-    case DefinitionClassification::macro_generated_definition:
-        return false;
-    case DefinitionClassification::
-        unexpectedly_unrepresentable_project_definition:
-        return true;
-    }
-    return false;
-}
-
 struct ExtractedRange {
     SourceRange source_range;
     clang::FileID file_id;
@@ -367,23 +352,97 @@ public:
                        const CompilationCommand &command,
                        std::vector<DefinitionRecord> &definitions,
                        std::vector<ExtractionDiagnostic> &diagnostics,
+                       std::vector<ExtractionExclusion> &exclusions,
+                       std::size_t &ignored_compiler_generated_definitions,
+                       std::size_t &ignored_template_instantiations,
                        std::size_t &skipped_definitions)
         : database_(database), command_(command), definitions_(definitions),
-          diagnostics_(diagnostics), skipped_definitions_(skipped_definitions) {
-    }
+          diagnostics_(diagnostics), exclusions_(exclusions),
+          ignored_compiler_generated_definitions_(
+              ignored_compiler_generated_definitions),
+          ignored_template_instantiations_(ignored_template_instantiations),
+          skipped_definitions_(skipped_definitions) {}
 
     void run(const MatchFinder::MatchResult &result) override {
         const auto *declaration =
             result.Nodes.getNodeAs<clang::FunctionDecl>("definition");
-        if (!declaration ||
-            !should_extract(classify_definition(*declaration, database_,
-                                                command_, *result.Context))) {
+        if (!declaration) {
+            return;
+        }
+        const auto classification = classify_definition(
+            *declaration, database_, command_, *result.Context);
+        switch (classification) {
+        case DefinitionClassification::compiler_generated_declaration:
+            ++ignored_compiler_generated_definitions_;
+            return;
+        case DefinitionClassification::template_instantiation:
+            ++ignored_template_instantiations_;
+            return;
+        case DefinitionClassification::macro_generated_definition:
+            exclusions_.push_back(
+                make_macro_exclusion(*declaration, *result.Context));
+            return;
+        case DefinitionClassification::written_project_definition:
+        case DefinitionClassification::
+            unexpectedly_unrepresentable_project_definition:
+            break;
+        case DefinitionClassification::external_definition:
+        case DefinitionClassification::implicit_declaration:
+        case DefinitionClassification::function_local_definition:
             return;
         }
         extract(*declaration, *result.Context);
     }
 
 private:
+    ExtractionExclusion make_macro_exclusion(
+        const clang::FunctionDecl &declaration,
+        const clang::ASTContext &context) const {
+        const auto &source_manager = context.getSourceManager();
+        const auto expansion =
+            source_manager.getExpansionRange(declaration.getBeginLoc());
+        const auto location = expansion.getBegin();
+
+        ExtractionExclusion exclusion;
+        exclusion.qualified_name = declaration.getQualifiedNameAsString();
+        llvm::SmallVector<char, 128> usr;
+        if (!clang::index::generateUSRForDecl(&declaration, usr)) {
+            exclusion.declaration_identity.assign(usr.begin(), usr.end());
+        } else {
+            exclusion.declaration_identity = exclusion.qualified_name;
+        }
+
+        const auto filename = source_manager.getFilename(location);
+        if (!filename.empty()) {
+            fs::path path(filename.str());
+            if (path.is_relative()) {
+                path = command_.directory / path;
+            }
+            if (const auto relative =
+                    project_relative_path(path, database_.project_root)) {
+                exclusion.file = *relative;
+            } else {
+                exclusion.file = filename.str();
+            }
+        }
+        bool invalid = false;
+        exclusion.line =
+            source_manager.getExpansionLineNumber(location, &invalid);
+        if (invalid) {
+            exclusion.line = 0;
+        }
+        invalid = false;
+        exclusion.column =
+            source_manager.getExpansionColumnNumber(location, &invalid);
+        if (invalid) {
+            exclusion.column = 0;
+        }
+        if (location.isValid()) {
+            exclusion.byte_offset = source_manager.getFileOffset(location);
+        }
+        return exclusion;
+    }
+
     void report(ExtractionIssue issue, const clang::SourceLocation location,
                 const clang::SourceManager &source_manager,
                 std::string message) {
@@ -652,6 +711,9 @@ private:
     const CompilationCommand &command_;
     std::vector<DefinitionRecord> &definitions_;
     std::vector<ExtractionDiagnostic> &diagnostics_;
+    std::vector<ExtractionExclusion> &exclusions_;
+    std::size_t &ignored_compiler_generated_definitions_;
+    std::size_t &ignored_template_instantiations_;
     std::size_t &skipped_definitions_;
 };
 
@@ -665,11 +727,16 @@ ExtractionResult extract_definitions(
     for (const auto &command : compilation_database.commands) {
         std::vector<DefinitionRecord> translation_unit_definitions;
         std::vector<ExtractionDiagnostic> translation_unit_diagnostics;
+        std::vector<ExtractionExclusion> translation_unit_exclusions;
+        std::size_t ignored_compiler_generated_definitions = 0;
+        std::size_t ignored_template_instantiations = 0;
         std::size_t skipped_definitions = 0;
 
         DefinitionCallback callback(
             compilation_database, command, translation_unit_definitions,
-            translation_unit_diagnostics, skipped_definitions);
+            translation_unit_diagnostics, translation_unit_exclusions,
+            ignored_compiler_generated_definitions,
+            ignored_template_instantiations, skipped_definitions);
         MatchFinder finder;
         finder.addMatcher(clang::ast_matchers::functionDecl(
                               clang::ast_matchers::isDefinition())
@@ -700,6 +767,10 @@ ExtractionResult extract_definitions(
             }
         } else {
             ++result.successful_translation_units;
+            result.ignored_compiler_generated_definitions +=
+                ignored_compiler_generated_definitions;
+            result.ignored_template_instantiations +=
+                ignored_template_instantiations;
             result.skipped_definitions += skipped_definitions;
             for (auto &definition : translation_unit_definitions) {
                 result.appearances.push_back(
@@ -709,12 +780,31 @@ ExtractionResult extract_definitions(
                 result.diagnostics.end(),
                 std::make_move_iterator(translation_unit_diagnostics.begin()),
                 std::make_move_iterator(translation_unit_diagnostics.end()));
+            result.exclusions.insert(
+                result.exclusions.end(),
+                std::make_move_iterator(translation_unit_exclusions.begin()),
+                std::make_move_iterator(translation_unit_exclusions.end()));
         }
         result.diagnostics.insert(
             result.diagnostics.end(),
             std::make_move_iterator(parse_diagnostics.begin()),
             std::make_move_iterator(parse_diagnostics.end()));
     }
+    std::set<std::tuple<ExtractionExclusionReason, std::string, std::size_t,
+                        std::string>>
+        seen_exclusions;
+    result.exclusions.erase(
+        std::remove_if(result.exclusions.begin(), result.exclusions.end(),
+                       [&seen_exclusions](const auto &exclusion) {
+                           return !seen_exclusions
+                                       .emplace(exclusion.reason,
+                                                exclusion.file,
+                                                exclusion.byte_offset,
+                                                exclusion.declaration_identity)
+                                       .second;
+                       }),
+        result.exclusions.end());
+    result.excluded_macro_generated_definitions = result.exclusions.size();
     return result;
 }
 

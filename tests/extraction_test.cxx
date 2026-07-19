@@ -242,6 +242,9 @@ void test_written_definitions(const scalps::ExtractionResult &result,
            "entirely macro-generated definitions are excluded");
     expect(find_records(result, "fixture::catchStyleTest").empty(),
            "a macro-generated test function with a written body is excluded");
+    expect(find_records(result, "fixture::headerGeneratedByMacro").empty(),
+           "a macro-generated header function is excluded in every "
+           "translation unit");
     expect(find_one(result, "fixture::normalMacroBoundaries").body ==
                "FIXTURE_BODY",
            "representable macro endpoints retain the written invocation");
@@ -251,6 +254,21 @@ void test_written_definitions(const scalps::ExtractionResult &result,
            "a normal function containing a macro expression is extracted");
     expect(result.skipped_definitions == 0,
            "documented macro exclusions are not skipped definitions");
+    expect(result.ignored_template_instantiations > 0,
+           "template instantiations are reported separately");
+    expect(result.excluded_macro_generated_definitions == 3 &&
+               result.exclusions.size() == 3,
+           "macro exclusions are deduplicated across translation units");
+    expect(std::all_of(
+               result.exclusions.begin(), result.exclusions.end(),
+               [](const auto &exclusion) {
+                   return exclusion.reason ==
+                              scalps::ExtractionExclusionReason::
+                                  macro_generated_definition &&
+                          (exclusion.file == "tests/fixtures/definitions.cxx" ||
+                           exclusion.file == "tests/fixtures/definitions.hxx");
+               }),
+           "macro exclusions identify their expansion file and reason");
 }
 
 void test_merged_definitions(const scalps::ExtractionResult &extraction) {

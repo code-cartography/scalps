@@ -24,6 +24,21 @@ struct ExtractionDiagnostic {
     std::string message;
 };
 
+enum class ExtractionExclusionReason {
+    macro_generated_definition,
+};
+
+struct ExtractionExclusion {
+    ExtractionExclusionReason reason =
+        ExtractionExclusionReason::macro_generated_definition;
+    std::string file;
+    std::size_t line = 0;
+    std::size_t column = 0;
+    std::size_t byte_offset = 0;
+    std::string qualified_name;
+    std::string declaration_identity;
+};
+
 // One definition as observed while processing a translation unit. The origin
 // stays outside DefinitionRecord because it explains extraction and merge
 // diagnostics but is not definition evidence stored in the index.
@@ -45,8 +60,14 @@ struct ExtractionResult {
     std::size_t attempted_translation_units = 0;
     std::size_t successful_translation_units = 0;
     std::size_t failed_translation_units = 0;
+    std::size_t ignored_compiler_generated_definitions = 0;
+    std::size_t ignored_template_instantiations = 0;
+    std::size_t excluded_macro_generated_definitions = 0;
+    // Only eligible project definitions that unexpectedly failed extraction
+    // contribute to this fatal count.
     std::size_t skipped_definitions = 0;
     std::vector<ExtractedDefinition> appearances;
+    std::vector<ExtractionExclusion> exclusions;
     std::vector<ExtractionDiagnostic> diagnostics;
 };
 

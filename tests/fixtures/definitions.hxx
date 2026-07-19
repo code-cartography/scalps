@@ -45,4 +45,8 @@ void declarationOnly();
 int overloaded(int value);
 int overloaded(int value, int adjustment);
 
+#define DEFINE_HEADER_MACRO_FUNCTION(name)                                     \
+    inline int name() { return 0; }
+DEFINE_HEADER_MACRO_FUNCTION(headerGeneratedByMacro)
+
 } // namespace fixture
