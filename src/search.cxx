@@ -128,12 +128,6 @@ std::vector<SearchResult> search_definitions(const DefinitionStorage &storage,
     if (!identity) {
         throw SearchError("index is incomplete: identity metadata is missing");
     }
-    if (identity->schema_version != storage_schema_version) {
-        throw SearchError("index schema version is incompatible: found " +
-                          std::to_string(identity->schema_version) +
-                          ", expected " +
-                          std::to_string(storage_schema_version));
-    }
     if (identity->extractor_version != current_extractor_version) {
         throw SearchError("index extractor version is incompatible: found " +
                           std::to_string(identity->extractor_version) +
