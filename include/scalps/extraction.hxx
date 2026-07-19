@@ -60,6 +60,7 @@ struct ExtractionResult {
     std::size_t attempted_translation_units = 0;
     std::size_t successful_translation_units = 0;
     std::size_t failed_translation_units = 0;
+    // These counts include only declarations attributed to project files.
     std::size_t ignored_compiler_generated_definitions = 0;
     std::size_t ignored_template_instantiations = 0;
     std::size_t excluded_macro_generated_definitions = 0;

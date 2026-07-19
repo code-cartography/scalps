@@ -220,12 +220,13 @@ DefinitionKind definition_kind(const clang::FunctionDecl &declaration) {
 enum class DefinitionClassification {
     written_project_definition,
     external_definition,
+    not_a_definition,
     implicit_declaration,
     function_local_definition,
     template_instantiation,
     compiler_generated_declaration,
+    unlocated_compiler_generated_declaration,
     macro_generated_definition,
-    unexpectedly_unrepresentable_project_definition,
 };
 
 bool is_function_local(const clang::FunctionDecl &declaration) {
@@ -271,33 +272,17 @@ DefinitionClassification classify_definition(
     const CompilationCommand &command, const clang::ASTContext &context) {
     const auto &source_manager = context.getSourceManager();
     if (!declaration.isThisDeclarationADefinition()) {
-        return DefinitionClassification::implicit_declaration;
+        return DefinitionClassification::not_a_definition;
     }
     if (is_function_local(declaration)) {
         return DefinitionClassification::function_local_definition;
     }
-    if (is_template_instantiation(declaration)) {
-        return DefinitionClassification::template_instantiation;
-    }
 
     const auto begin = declaration.getBeginLoc();
     const auto end = declaration.getEndLoc();
-    const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(&declaration);
-    if (method && method->getParent()->isLambda()) {
-        return method->isLambdaStaticInvoker()
-                   ? DefinitionClassification::compiler_generated_declaration
-                   : DefinitionClassification::implicit_declaration;
-    }
-    if (declaration.isImplicit()) {
-        if (begin.isInvalid() ||
-            source_manager.getFilename(source_manager.getSpellingLoc(begin))
-                .empty()) {
-            return DefinitionClassification::compiler_generated_declaration;
-        }
-        return DefinitionClassification::implicit_declaration;
-    }
     if (begin.isInvalid() || end.isInvalid()) {
-        return DefinitionClassification::compiler_generated_declaration;
+        return DefinitionClassification::
+            unlocated_compiler_generated_declaration;
     }
 
     // A function whose declaration identity comes from a macro expansion has
@@ -332,10 +317,11 @@ DefinitionClassification classify_definition(
     const auto written_begin =
         generated_by_macro
             ? source_manager.getExpansionRange(name_location).getBegin()
-            : source_manager.getSpellingLoc(begin);
+            : source_manager.getFileLoc(begin);
     const auto filename = source_manager.getFilename(written_begin);
     if (filename.empty()) {
-        return DefinitionClassification::compiler_generated_declaration;
+        return DefinitionClassification::
+            unlocated_compiler_generated_declaration;
     }
 
     fs::path path(filename.str());
@@ -344,6 +330,18 @@ DefinitionClassification classify_definition(
     }
     if (!project_relative_path(path, database.project_root)) {
         return DefinitionClassification::external_definition;
+    }
+    if (is_template_instantiation(declaration)) {
+        return DefinitionClassification::template_instantiation;
+    }
+    const auto *method = llvm::dyn_cast<clang::CXXMethodDecl>(&declaration);
+    if (method && method->getParent()->isLambda()) {
+        return method->isLambdaStaticInvoker()
+                   ? DefinitionClassification::compiler_generated_declaration
+                   : DefinitionClassification::implicit_declaration;
+    }
+    if (declaration.isImplicit()) {
+        return DefinitionClassification::implicit_declaration;
     }
     if (generated_by_macro) {
         return DefinitionClassification::macro_generated_definition;
@@ -388,6 +386,8 @@ public:
         case DefinitionClassification::compiler_generated_declaration:
             ++ignored_compiler_generated_definitions_;
             return;
+        case DefinitionClassification::unlocated_compiler_generated_declaration:
+            return;
         case DefinitionClassification::template_instantiation:
             ++ignored_template_instantiations_;
             return;
@@ -396,10 +396,9 @@ public:
                 make_macro_exclusion(*declaration, *result.Context));
             return;
         case DefinitionClassification::written_project_definition:
-        case DefinitionClassification::
-            unexpectedly_unrepresentable_project_definition:
             break;
         case DefinitionClassification::external_definition:
+        case DefinitionClassification::not_a_definition:
         case DefinitionClassification::implicit_declaration:
         case DefinitionClassification::function_local_definition:
             return;
@@ -543,6 +542,9 @@ private:
         const auto project_file =
             project_relative_path(path, database_.project_root);
         if (!project_file) {
+            report(ExtractionIssue::unrepresentable_source,
+                   declaration.getLocation(), source_manager,
+                   "definition range resolved outside the project root");
             return std::nullopt;
         }
         const auto begin_file = source_manager.getFileID(begin);

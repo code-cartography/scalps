@@ -104,7 +104,7 @@ require_equal("${error}" "" "--help stderr")
 run_scalps(result output error index)
 require_equal("${result}" "0" "index exit status")
 require_equal("${output}"
-    "Indexing summary:\n  compilation commands: 2 accepted of 2\n  translation units: 2 successful, 0 failed of 2\n  extracted appearances: 11\n  repeated appearances: 1\n  excluded macro-generated definitions: 1\n  skipped project definitions: 0\n  conflicting definitions: 0\n  merged definitions: 10\nIndex written: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
+    "Indexing summary:\n  compilation commands: 2 accepted of 2\n  translation units: 2 successful, 0 failed of 2\n  extracted appearances: 11\n  repeated appearances: 1\n  ignored compiler-generated project definitions: 0\n  ignored project template instantiations: 0\n  excluded macro-generated definitions: 1\n  skipped project definitions: 0\n  conflicting definitions: 0\n  merged definitions: 10\nIndex written: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
     "index defaults")
 if(NOT error MATCHES
     "scalps: warning: shared.hxx:[0-9]+:[0-9]+: excluded macro-generated definition 'fixture::generatedByMacro'")
@@ -137,7 +137,7 @@ run_scalps(result output error index
     --index state/search.sqlite)
 require_equal("${result}" "1" "incomplete command exit status")
 require_equal("${output}"
-    "Indexing summary:\n  compilation commands: 1 accepted of 2\n  translation units: 1 successful, 0 failed of 1\n  extracted appearances: 9\n  repeated appearances: 0\n  excluded macro-generated definitions: 1\n  skipped project definitions: 0\n  conflicting definitions: 0\n  merged definitions: 9\n"
+    "Indexing summary:\n  compilation commands: 1 accepted of 2\n  translation units: 1 successful, 0 failed of 1\n  extracted appearances: 9\n  repeated appearances: 0\n  ignored compiler-generated project definitions: 0\n  ignored project template instantiations: 0\n  excluded macro-generated definitions: 1\n  skipped project definitions: 0\n  conflicting definitions: 0\n  merged definitions: 9\n"
     "incomplete command summary")
 if(NOT error MATCHES
     "scalps: error: compilation command 2 \\(missing.cxx\\): translation-unit file does not exist or is not a regular file")

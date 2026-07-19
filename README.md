@@ -69,6 +69,8 @@ Indexing summary:
   translation units: 2 successful, 0 failed of 2
   extracted appearances: 24
   repeated appearances: 3
+  ignored compiler-generated project definitions: 0
+  ignored project template instantiations: 0
   excluded macro-generated definitions: 0
   skipped project definitions: 0
   conflicting definitions: 0

@@ -115,9 +115,13 @@ void report_extraction_exclusions(
                 error << ':' << exclusion.column;
             }
         }
-        error << ": excluded macro-generated definition '"
-              << exclusion.qualified_name
-              << "': no contiguous written C++ definition range\n";
+        switch (exclusion.reason) {
+        case ExtractionExclusionReason::macro_generated_definition:
+            error << ": excluded macro-generated definition '"
+                  << exclusion.qualified_name
+                  << "': no contiguous written C++ definition range\n";
+            break;
+        }
     }
 }
 
@@ -149,6 +153,10 @@ void print_index_summary(std::ostream &output,
            << " failed of " << extraction.attempted_translation_units << "\n"
            << "  extracted appearances: " << merge.input_appearances << "\n"
            << "  repeated appearances: " << merge.repeated_appearances << "\n"
+           << "  ignored compiler-generated project definitions: "
+           << extraction.ignored_compiler_generated_definitions << "\n"
+           << "  ignored project template instantiations: "
+           << extraction.ignored_template_instantiations << "\n"
            << "  excluded macro-generated definitions: "
            << extraction.excluded_macro_generated_definitions << "\n"
            << "  skipped project definitions: "

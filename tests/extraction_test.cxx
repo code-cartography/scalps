@@ -30,6 +30,13 @@ std::string read_file(const fs::path &path) {
             std::istreambuf_iterator<char>()};
 }
 
+void write_file(const fs::path &path, std::string_view contents) {
+    std::ofstream output(path, std::ios::binary);
+    expect(output.good(), "temporary fixture can be opened");
+    output << contents;
+    expect(output.good(), "temporary fixture can be written");
+}
+
 std::vector<const scalps::DefinitionRecord *> find_records(
     const scalps::ExtractionResult &result, std::string_view name) {
     std::vector<const scalps::DefinitionRecord *> records;
@@ -385,6 +392,39 @@ void test_unrepresentable_project_definition(const fs::path &compiler,
            "the fatal skipped definition has a project-file diagnostic");
 }
 
+void test_external_macro_prefix(const fs::path &compiler,
+                                const fs::path &project_root) {
+    const auto external_directory =
+        fs::temp_directory_path() / "scalps-external-macro-prefix";
+    fs::create_directories(external_directory);
+    write_file(external_directory / "external_macro_prefix.hxx",
+               "#define EXTERNAL_RETURN_TYPE int\n");
+
+    const auto source =
+        project_root / "tests/fixtures/external_macro_prefix.cxx";
+    scalps::LoadedCompilationDatabase database;
+    database.project_root = project_root;
+    database.total_command_count = 1;
+    database.commands.push_back(
+        {project_root,
+         source,
+         "tests/fixtures/external_macro_prefix.cxx",
+         {compiler.string(), "-std=c++17", "-I" + external_directory.string(),
+          "-c", source.string()},
+         {}});
+
+    const auto result = scalps::extract_definitions(database);
+    const auto &record = find_one(result, "fixture::externallyMacroPrefixed");
+    expect(record.source_range.file ==
+                   "tests/fixtures/external_macro_prefix.cxx" &&
+               source_text(record, project_root)
+                       .rfind("EXTERNAL_RETURN_TYPE", 0) == 0,
+           "a function prefixed by an external macro is indexed from its "
+           "project expansion");
+    expect(result.skipped_definitions == 0,
+           "the external macro prefix does not create a fatal skip");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -407,4 +447,5 @@ int main(int argc, char **argv) {
 
     test_parse_failure(database.commands.front(), compiler, project_root);
     test_unrepresentable_project_definition(compiler, project_root);
+    test_external_macro_prefix(compiler, project_root);
 }
