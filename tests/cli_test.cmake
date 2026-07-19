@@ -18,7 +18,12 @@ set(revision "0123456789abcdef0123456789abcdef01234567")
 file(WRITE "${TEST_DIRECTORY}/.git/HEAD" "ref: refs/heads/main\n")
 file(WRITE "${TEST_DIRECTORY}/.git/refs/heads/main" "${revision}\n")
 file(WRITE "${TEST_DIRECTORY}/shared.hxx"
-    "namespace fixture { inline int shared() { return 1; } }\n")
+    [=[namespace fixture {
+inline int shared() { return 1; }
+#define CLI_GENERATED_FUNCTION(name) inline int name() { return 0; }
+CLI_GENERATED_FUNCTION(generatedByMacro)
+}
+]=])
 file(WRITE "${TEST_DIRECTORY}/source.cxx"
     [=[#include "shared.hxx"
 #include <string_view>
@@ -99,9 +104,16 @@ require_equal("${error}" "" "--help stderr")
 run_scalps(result output error index)
 require_equal("${result}" "0" "index exit status")
 require_equal("${output}"
-    "Indexing summary:\n  compilation commands: 2 accepted of 2\n  translation units: 2 successful, 0 failed of 2\n  extracted appearances: 11\n  repeated appearances: 1\n  skipped definitions: 0\n  conflicting definitions: 0\n  merged definitions: 10\nIndex written: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
+    "Indexing summary:\n  compilation commands: 2 accepted of 2\n  translation units: 2 successful, 0 failed of 2\n  extracted appearances: 11\n  repeated appearances: 1\n  excluded macro-generated definitions: 1\n  skipped project definitions: 0\n  conflicting definitions: 0\n  merged definitions: 10\nIndex written: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
     "index defaults")
-require_equal("${error}" "" "index stderr")
+if(NOT error MATCHES
+    "scalps: warning: shared.hxx:[0-9]+:[0-9]+: excluded macro-generated definition 'fixture::generatedByMacro'")
+    message(FATAL_ERROR "macro exclusion warning:\n${error}")
+endif()
+string(REGEX MATCHALL "excluded macro-generated definition" macro_warnings
+    "${error}")
+list(LENGTH macro_warnings macro_warning_count)
+require_equal("${macro_warning_count}" "1" "deduplicated macro warning count")
 execute_process(
     COMMAND "${SCALPS_INDEX_INSPECT}"
         "${TEST_DIRECTORY}/.scalps/index.sqlite"
@@ -125,7 +137,7 @@ run_scalps(result output error index
     --index state/search.sqlite)
 require_equal("${result}" "1" "incomplete command exit status")
 require_equal("${output}"
-    "Indexing summary:\n  compilation commands: 1 accepted of 2\n  translation units: 1 successful, 0 failed of 1\n  extracted appearances: 9\n  repeated appearances: 0\n  skipped definitions: 0\n  conflicting definitions: 0\n  merged definitions: 9\n"
+    "Indexing summary:\n  compilation commands: 1 accepted of 2\n  translation units: 1 successful, 0 failed of 1\n  extracted appearances: 9\n  repeated appearances: 0\n  excluded macro-generated definitions: 1\n  skipped project definitions: 0\n  conflicting definitions: 0\n  merged definitions: 9\n"
     "incomplete command summary")
 if(NOT error MATCHES
     "scalps: error: compilation command 2 \\(missing.cxx\\): translation-unit file does not exist or is not a regular file")

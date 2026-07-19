@@ -52,6 +52,10 @@ void test_completeness() {
     expect(!scalps::indexing_is_complete(database, extraction, merge),
            "a parse failure makes the index incomplete");
     extraction.failed_translation_units = 0;
+    extraction.excluded_macro_generated_definitions = 1;
+    extraction.exclusions.push_back({});
+    expect(scalps::indexing_is_complete(database, extraction, merge),
+           "an intentional macro exclusion keeps the index complete");
     extraction.skipped_definitions = 1;
     expect(!scalps::indexing_is_complete(database, extraction, merge),
            "a skipped definition makes the index incomplete");

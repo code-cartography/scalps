@@ -105,6 +105,22 @@ void report_extraction_diagnostics(
     }
 }
 
+void report_extraction_exclusions(
+    std::ostream &error, const std::vector<ExtractionExclusion> &exclusions) {
+    for (const auto &exclusion : exclusions) {
+        error << "scalps: warning: " << exclusion.file;
+        if (exclusion.line != 0) {
+            error << ':' << exclusion.line;
+            if (exclusion.column != 0) {
+                error << ':' << exclusion.column;
+            }
+        }
+        error << ": excluded macro-generated definition '"
+              << exclusion.qualified_name
+              << "': no contiguous written C++ definition range\n";
+    }
+}
+
 void report_merge_diagnostics(std::ostream &error,
                               const std::vector<MergeDiagnostic> &diagnostics) {
     for (const auto &diagnostic : diagnostics) {
@@ -133,8 +149,10 @@ void print_index_summary(std::ostream &output,
            << " failed of " << extraction.attempted_translation_units << "\n"
            << "  extracted appearances: " << merge.input_appearances << "\n"
            << "  repeated appearances: " << merge.repeated_appearances << "\n"
-           << "  skipped definitions: " << extraction.skipped_definitions
-           << "\n"
+           << "  excluded macro-generated definitions: "
+           << extraction.excluded_macro_generated_definitions << "\n"
+           << "  skipped project definitions: "
+           << extraction.skipped_definitions << "\n"
            << "  conflicting definitions: " << merge.conflicting_definitions
            << "\n"
            << "  merged definitions: " << merge.definitions.size() << "\n";
@@ -427,6 +445,7 @@ int run_index(const std::vector<std::string_view> &arguments,
     try {
         auto extraction = extract_definitions(database);
         report_extraction_diagnostics(error, extraction.diagnostics);
+        report_extraction_exclusions(error, extraction.exclusions);
         auto merge = merge_definitions(extraction.appearances);
         report_merge_diagnostics(error, merge.diagnostics);
         print_index_summary(output, database, extraction, merge);
