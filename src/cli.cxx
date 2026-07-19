@@ -357,11 +357,17 @@ void print_search_result(std::ostream &output, std::size_t rank,
                          const SearchResult &result) {
     const auto &definition = result.definition;
     const auto &range = definition.source_range;
+    const auto last_line =
+        range.end.column == 1 && range.end.line > range.begin.line
+            ? range.end.line - 1
+            : range.end.line;
     output << rank << ". " << definition.qualified_name << "  "
            << display_definition_kind(definition.kind) << "  " << range.file
-           << ':' << range.begin.line << ':' << range.begin.column << '-'
-           << range.end.line << ':' << range.end.column << "\n"
-           << "   score " << format_score(result.score.total());
+           << ':' << range.begin.line;
+    if (last_line != range.begin.line) {
+        output << '-' << last_line;
+    }
+    output << "\n   score " << format_score(result.score.total());
 
     std::vector<std::pair<std::string_view, double>> contributions{
         {"exact qualified name", result.score.structural.exact_qualified_name},

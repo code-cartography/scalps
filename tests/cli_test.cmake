@@ -39,7 +39,9 @@ public:
 private:
     int state_ = 0;
 };
-void Editor::SetWrapMode(int mode) { state_ = mode; }
+void Editor::SetWrapMode(int mode) {
+    state_ = mode;
+}
 void Editor::SetWrapIndentMode(int mode) { state_ = mode + 1; }
 void Editor::SetWrapVisualFlags(int flags) { state_ = flags; }
 int Editor::SearchInTarget(std::string_view text) { return text.empty(); }
@@ -191,8 +193,11 @@ run_scalps(result output error search --limit 1 set line wrap mode)
 require_equal("${result}" "0" "search exit status")
 require_equal("${error}" "" "search stderr")
 if(NOT output MATCHES
-    "^1\\. fixture::Editor::SetWrapMode  method  source\\.cxx:[0-9]+:[0-9]+-[0-9]+:[0-9]+")
+    "^1\\. fixture::Editor::SetWrapMode  method  source\\.cxx:[0-9]+-[0-9]+")
     message(FATAL_ERROR "wrap-mode search output:\n${output}")
+endif()
+if(output MATCHES "source\\.cxx:[0-9]+:[0-9]+")
+    message(FATAL_ERROR "search output includes source columns:\n${output}")
 endif()
 if(NOT output MATCHES
     "score [-0-9.]+:.*identifier coverage.*operation agreement")
@@ -209,6 +214,10 @@ require_equal("${result}" "0" "target-search exit status")
 require_equal("${error}" "" "target-search stderr")
 if(NOT output MATCHES "^[123]\\. fixture::Editor::SearchInTarget ")
     message(FATAL_ERROR "SearchInTarget is not near the top:\n${output}")
+endif()
+if(NOT output MATCHES
+    "fixture::Editor::SearchInTarget  method  source\\.cxx:[0-9]+\n   score")
+    message(FATAL_ERROR "single-line result includes a line range:\n${output}")
 endif()
 
 run_scalps(result output error search --limit 3 show an autocomplete list)

@@ -33,7 +33,11 @@ The current extractor indexes written C++ function and method definitions, inclu
 - Written body when one exists.
 - Names of directly called functions and referenced fields or types when Clang resolves them.
 
-Source lines and columns are one-based for display. Stored byte offsets are zero-based and delimit a half-open range, so callers can use them directly to slice the indexed file contents from the indexed revision.
+Source lines and columns are stored as one-based positions. Stored byte offsets
+are zero-based and delimit a half-open range, so callers can use them directly
+to slice the indexed file contents from the indexed revision. Human-readable
+search results show only the inclusive first and last lines; columns and byte
+offsets remain available in the index for tools that need an exact range.
 
 ## Repeated definitions and conflicts
 

@@ -58,11 +58,16 @@ To index a different checkout or use explicit paths:
 ## Reading a result
 
 ```text
-1. Scintilla::Internal::Editor::SetWrapMode  method  scintilla/src/EditorWrapping.cxx:48:1-55:2
+1. Scintilla::Internal::Editor::SetWrapMode  method  scintilla/src/EditorWrapping.cxx:48-55
    score 31.56: identifier coverage 15.00, ordered identifier coverage 1.50, operation agreement 9.00, signature 3.64, referenced types 2.42
 ```
 
-The first line contains the rank, qualified name, definition kind, project-relative file, and exact written source range. The second line contains the total score and every nonzero contribution, making it possible to see whether a result won through its name, operation, signature, documentation, relationships, body, or path.
+The first line contains the rank, qualified name, definition kind,
+project-relative file, and inclusive first and last source lines. A definition
+written on one line displays only that line. The second line contains the total
+score and every nonzero contribution, making it possible to see whether a
+result won through its name, operation, signature, documentation,
+relationships, body, or path.
 
 ## Writing useful queries
 
