@@ -249,15 +249,17 @@ bool is_template_instantiation(const clang::FunctionDecl &declaration) {
         return false;
     };
 
-    if (is_excluded_kind(declaration.getTemplateSpecializationKind())) {
+    const auto function_kind = declaration.getTemplateSpecializationKind();
+    if (function_kind == clang::TSK_ExplicitSpecialization) {
+        return false;
+    }
+    if (is_excluded_kind(function_kind)) {
         return true;
     }
     if (const auto *member = declaration.getMemberSpecializationInfo()) {
         return is_excluded_kind(member->getTemplateSpecializationKind());
     }
-    return declaration.getInstantiatedFromMemberFunction() != nullptr &&
-           declaration.getTemplateSpecializationKind() !=
-               clang::TSK_ExplicitSpecialization;
+    return declaration.getInstantiatedFromMemberFunction() != nullptr;
 }
 
 DefinitionClassification classify_definition(

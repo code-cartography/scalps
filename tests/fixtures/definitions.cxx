@@ -25,6 +25,21 @@ int Editor::operator()(int adjustment) const { return wrap_mode_ + adjustment; }
 
 template <> int specialized<int>(int value) { return value + 1; }
 
+template <> int TemplateWorker<int>::calculate(int value) const {
+    return value + 2;
+}
+
+template class TemplateWorker<short>;
+
+void instantiateTemplateMembers() {
+    TemplateWorker<long> project_worker;
+    (void)project_worker.calculate(1);
+    TemplateWorker<int> specialized_worker;
+    (void)specialized_worker.calculate(1);
+    std::vector<int> standard_values{1};
+    (void)standard_values.size();
+}
+
 void resetEditor(Editor &editor) {
     struct LocalWorker {
         int calculate() const { return 1; }

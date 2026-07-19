@@ -1,12 +1,20 @@
 #pragma once
 
 #include <string_view>
+#include <vector>
 
 namespace fixture {
 
 template <typename T> T identity(T value) { return value; }
 
 template <typename T> T specialized(T value);
+
+template <typename T> class TemplateWorker {
+public:
+    T calculate(T value) const { return value + T{1}; }
+};
+
+template <> int TemplateWorker<int>::calculate(int value) const;
 
 class Editor {
 public:
@@ -32,6 +40,7 @@ private:
 };
 
 void resetEditor(Editor &editor);
+void instantiateTemplateMembers();
 void declarationOnly();
 int overloaded(int value);
 int overloaded(int value, int adjustment);

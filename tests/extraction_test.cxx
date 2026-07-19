@@ -209,6 +209,22 @@ void test_written_definitions(const scalps::ExtractionResult &result,
                source_text(specialized, project_root).rfind("template <>", 0) ==
                    0,
            "explicit specialization ranges include the template clause");
+    const auto template_members =
+        find_records(result, "fixture::TemplateWorker::calculate");
+    expect(template_members.size() == 2,
+           "a class-template member pattern is indexed once per translation "
+           "unit without instantiated copies");
+    expect(find_records(result, "fixture::TemplateWorker<long>::calculate")
+               .empty(),
+           "an instantiated member copied from a class-template pattern is "
+           "excluded");
+    expect(find_records(result, "fixture::TemplateWorker<short>::calculate")
+               .empty(),
+           "an explicitly instantiated class-template member is excluded");
+    const auto &specialized_member =
+        find_one(result, "fixture::TemplateWorker<int>::calculate");
+    expect(specialized_member.signature.rfind("template <>", 0) == 0,
+           "an explicit class-template member specialization remains indexed");
     expect(find_records(result, "fixture::Editor::wrapMode").size() == 2,
            "an inline method remains unmerged across translation units");
     expect(find_records(result, "fixture::Editor::adjust").size() == 2,
