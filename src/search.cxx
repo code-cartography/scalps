@@ -32,8 +32,7 @@ StructuralNameScore score_structural_name(
     if (candidate.evidence.exact_qualified_name) {
         score.exact_qualified_name =
             configuration.exact_qualified_name_weight;
-    }
-    if (candidate.evidence.exact_unqualified_name) {
+    } else if (candidate.evidence.exact_unqualified_name) {
         score.exact_unqualified_name =
             configuration.exact_unqualified_name_weight;
     }

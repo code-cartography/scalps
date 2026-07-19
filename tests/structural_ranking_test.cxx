@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -20,8 +21,8 @@ void expect_near(double actual, double expected, std::string_view message) {
     expect(std::abs(actual - expected) < 0.000001, message);
 }
 
-scalps::SearchCandidate make_candidate(std::string qualified_name,
-                                       std::size_t token_matches) {
+scalps::SearchCandidate make_candidate(const scalps::QueryAnalysis &query,
+                                       std::string qualified_name) {
     scalps::SearchCandidate candidate;
     candidate.definition.qualified_name = std::move(qualified_name);
     const auto separator = candidate.definition.qualified_name.rfind("::");
@@ -31,14 +32,24 @@ scalps::SearchCandidate make_candidate(std::string qualified_name,
             : candidate.definition.qualified_name.substr(separator + 2);
     candidate.definition.identifier_tokens =
         scalps::analyze_identifier(candidate.definition.qualified_name);
-    candidate.evidence.identifier_token_matches = token_matches;
+    std::map<std::string, std::size_t> available;
+    for (const auto &token : candidate.definition.identifier_tokens) {
+        ++available[token];
+    }
+    for (const auto &token : query.normalized_tokens) {
+        auto match = available.find(token);
+        if (match != available.end() && match->second > 0) {
+            ++candidate.evidence.identifier_token_matches;
+            --match->second;
+        }
+    }
     return candidate;
 }
 
 void test_exact_names_and_prefixes() {
     const auto query = scalps::analyze_query("set wrap mode");
 
-    auto qualified = make_candidate("Editor::SetWrapMode", 3);
+    auto qualified = make_candidate(query, "Editor::SetWrapMode");
     qualified.evidence.exact_qualified_name = true;
     const auto qualified_score =
         scalps::score_structural_name(query, qualified);
@@ -47,24 +58,34 @@ void test_exact_names_and_prefixes() {
     expect_near(qualified_score.exact_unqualified_name, 0.0,
                 "qualified evidence does not imply unqualified evidence");
 
-    auto unqualified = make_candidate("Editor::SetWrapMode", 3);
+    auto unqualified = make_candidate(query, "Editor::SetWrapMode");
     unqualified.evidence.exact_unqualified_name = true;
     const auto unqualified_score =
         scalps::score_structural_name(query, unqualified);
     expect_near(unqualified_score.exact_unqualified_name, 10.0,
                 "an exact unqualified name receives its configured weight");
 
+    auto unscoped = make_candidate(query, "SetWrapMode");
+    unscoped.evidence.exact_qualified_name = true;
+    unscoped.evidence.exact_unqualified_name = true;
+    const auto unscoped_score = scalps::score_structural_name(query, unscoped);
+    expect_near(unscoped_score.exact_qualified_name, 12.0,
+                "an unscoped exact name receives the qualified tier");
+    expect_near(unscoped_score.exact_unqualified_name, 0.0,
+                "overlapping exact flags do not receive both bonuses");
+
+    const auto prefix_query = scalps::analyze_query("set wrap");
     const auto prefix_score = scalps::score_structural_name(
-        scalps::analyze_query("set wrap"),
-        make_candidate("Editor::SetWrapMode", 2));
+        prefix_query, make_candidate(prefix_query, "Editor::SetWrapMode"));
     expect_near(prefix_score.name_prefix, 4.0,
                 "a proper unqualified-name token prefix is rewarded");
     expect_near(unqualified_score.name_prefix, 0.0,
                 "a complete name is not also treated as a prefix");
 
+    const auto qualified_prefix_query = scalps::analyze_query("editor set");
     const auto qualified_prefix = scalps::score_structural_name(
-        scalps::analyze_query("editor set"),
-        make_candidate("Editor::SetWrapMode", 2));
+        qualified_prefix_query,
+        make_candidate(qualified_prefix_query, "Editor::SetWrapMode"));
     expect_near(qualified_prefix.name_prefix, 0.0,
                 "class qualifiers do not create an unqualified-name prefix");
 }
@@ -72,64 +93,67 @@ void test_exact_names_and_prefixes() {
 void test_coverage_and_unsupported_tokens() {
     const auto query = scalps::analyze_query("set wrap mode");
     const auto full = scalps::score_structural_name(
-        query, make_candidate("fixture::Editor::SetWrapMode", 3));
+        query, make_candidate(query, "fixture::Editor::SetWrapMode"));
     expect_near(full.identifier_coverage, 8.0,
                 "full query coverage receives the complete weight");
     expect_near(full.unsupported_identifier_tokens, -2.0,
                 "unsupported namespace and class tokens are penalized");
 
     const auto partial = scalps::score_structural_name(
-        query, make_candidate("fixture::Editor::SetWrapping", 2));
+        query, make_candidate(query, "fixture::Editor::SetWrapping"));
     expect_near(partial.identifier_coverage, 16.0 / 3.0,
                 "partial query coverage is proportional");
     expect_near(partial.unsupported_identifier_tokens, -2.0,
                 "matched normalized tokens are not penalized");
 
     const auto none = scalps::score_structural_name(
-        query, make_candidate("fixture::Editor::Clear", 0));
+        query, make_candidate(query, "fixture::Editor::Clear"));
     expect_near(none.identifier_coverage, 0.0,
                 "a name without query tokens receives no coverage score");
     expect_near(none.unsupported_identifier_tokens, -3.0,
                 "all unsupported identifier tokens remain visible");
 
+    const auto repeated_query = scalps::analyze_query("set set set");
     const auto repeated = scalps::score_structural_name(
-        scalps::analyze_query("set set set"),
-        make_candidate("Editor::SetSetMode", 2));
+        repeated_query,
+        make_candidate(repeated_query, "Editor::SetSetMode"));
     expect_near(repeated.identifier_coverage, 16.0 / 3.0,
                 "coverage preserves multiset token matching");
 
+    const auto empty_query = scalps::analyze_query("!!!");
     const auto empty = scalps::score_structural_name(
-        scalps::analyze_query("!!!"), make_candidate("Editor::Set", 0));
+        empty_query, make_candidate(empty_query, "Editor::Set"));
     expect_near(empty.identifier_coverage, 0.0,
                 "an empty normalized query does not divide by zero");
 }
 
 void test_operation_forms() {
+    const auto set_query = scalps::analyze_query("set wrap mode");
     const auto agreement = scalps::score_structural_name(
-        scalps::analyze_query("set wrap mode"),
-        make_candidate("fixture::Setters::SetWrapMode", 3));
+        set_query,
+        make_candidate(set_query, "fixture::Setters::SetWrapMode"));
     expect_near(agreement.operation_agreement, 3.0,
                 "matching operation forms are rewarded");
     expect_near(agreement.operation_disagreement, 0.0,
                 "agreement does not also record disagreement");
 
     const auto disagreement = scalps::score_structural_name(
-        scalps::analyze_query("set wrap mode"),
-        make_candidate("fixture::Setters::GetWrapMode", 2));
+        set_query,
+        make_candidate(set_query, "fixture::Setters::GetWrapMode"));
     expect_near(disagreement.operation_agreement, 0.0,
                 "conflicting operation forms receive no agreement reward");
     expect_near(disagreement.operation_disagreement, -3.0,
                 "conflicting operation forms receive a visible penalty");
 
+    const auto no_operation_query = scalps::analyze_query("wrap mode");
     const auto query_without_operation = scalps::score_structural_name(
-        scalps::analyze_query("wrap mode"),
-        make_candidate("Editor::SetWrapMode", 2));
+        no_operation_query,
+        make_candidate(no_operation_query, "Editor::SetWrapMode"));
     expect_near(query_without_operation.operation_agreement, 0.0,
                 "an unclassified query has no operation contribution");
 
     const auto symbol_without_operation = scalps::score_structural_name(
-        scalps::analyze_query("set wrap mode"),
-        make_candidate("Editor::ApplyWrapMode", 2));
+        set_query, make_candidate(set_query, "Editor::ApplyWrapMode"));
     expect_near(symbol_without_operation.operation_disagreement, 0.0,
                 "an unclassified symbol has no operation contribution");
 }
@@ -137,13 +161,14 @@ void test_operation_forms() {
 void test_sibling_names() {
     const auto query = scalps::analyze_query("set wrap mode");
     const auto direct = scalps::score_structural_name(
-        query, make_candidate("fixture::Editor::SetWrapMode", 3));
+        query, make_candidate(query, "fixture::Editor::SetWrapMode"));
     const auto extra = scalps::score_structural_name(
-        query, make_candidate("fixture::Editor::SetWrapIndentMode", 3));
+        query,
+        make_candidate(query, "fixture::Editor::SetWrapIndentMode"));
     const auto wrong_operation = scalps::score_structural_name(
-        query, make_candidate("fixture::Editor::GetWrapMode", 2));
+        query, make_candidate(query, "fixture::Editor::GetWrapMode"));
     const auto partial = scalps::score_structural_name(
-        query, make_candidate("fixture::Editor::SetWrapping", 2));
+        query, make_candidate(query, "fixture::Editor::SetWrapping"));
 
     expect_near(direct.operation_agreement, extra.operation_agreement,
                 "set siblings receive the same operation reward");
@@ -171,10 +196,11 @@ void test_configuration_and_total() {
     configuration.operation_agreement_weight = 6.0;
     configuration.operation_disagreement_penalty = 7.0;
 
-    auto candidate = make_candidate("Scope::SetWrapMode", 2);
+    const auto query = scalps::analyze_query("set wrap");
+    auto candidate = make_candidate(query, "Scope::SetWrapMode");
     candidate.evidence.exact_qualified_name = true;
     const auto score = scalps::score_structural_name(
-        scalps::analyze_query("set wrap"), candidate, configuration);
+        query, candidate, configuration);
     expect_near(score.exact_qualified_name, 1.0,
                 "exact scoring uses the supplied configuration");
     expect_near(score.name_prefix, 3.0,
