@@ -14,8 +14,7 @@ void expect(bool condition, std::string_view message) {
     }
 }
 
-void expect_tokens(std::string_view input,
-                   std::vector<std::string> expected,
+void expect_tokens(std::string_view input, std::vector<std::string> expected,
                    std::string_view message) {
     expect(scalps::analyze_identifier(input) == expected, message);
 }
@@ -54,8 +53,7 @@ void test_cpp_name_splitting() {
 }
 
 void test_cpp_special_names() {
-    expect_tokens("fixture::Editor::~Editor",
-                  {"fixture", "editor", "editor"},
+    expect_tokens("fixture::Editor::~Editor", {"fixture", "editor", "editor"},
                   "destructor punctuation delimits the class name");
     expect_tokens("fixture::Value::operator bool",
                   {"fixture", "value", "operator", "bool"},
@@ -94,8 +92,7 @@ void test_cpp_special_names() {
 void test_normalization_and_repetition() {
     expect_tokens("WrapWrappingWrap", {"wrap", "wrap", "wrap"},
                   "the explicit normalization table is applied per token");
-    expect_tokens("runner", {"runner"},
-                  "unlisted words are not stemmed");
+    expect_tokens("runner", {"runner"}, "unlisted words are not stemmed");
 
     const auto repeated = scalps::analyze_query("set set mode");
     expect(repeated.normalized_tokens ==
@@ -137,7 +134,8 @@ void test_query_and_identifier_share_rules() {
            "identifier-shaped queries use the shared splitting path");
     expect(identifier == scalps::analyze_identifier("set_wrap_mode"),
            "CamelCase and snake_case names produce compatible tokens");
-    expect(identifier == scalps::analyze_query("set wrap mode").normalized_tokens,
+    expect(identifier ==
+               scalps::analyze_query("set wrap mode").normalized_tokens,
            "identifier and plain query forms produce compatible tokens");
 }
 

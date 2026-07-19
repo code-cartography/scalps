@@ -30,8 +30,8 @@ std::string read_file(const fs::path &path) {
             std::istreambuf_iterator<char>()};
 }
 
-std::vector<const scalps::DefinitionRecord *>
-find_records(const scalps::ExtractionResult &result, std::string_view name) {
+std::vector<const scalps::DefinitionRecord *> find_records(
+    const scalps::ExtractionResult &result, std::string_view name) {
     std::vector<const scalps::DefinitionRecord *> records;
     for (const auto &appearance : result.appearances) {
         const auto &record = appearance.definition;
@@ -70,9 +70,8 @@ std::string source_text(const scalps::DefinitionRecord &record,
     return source.substr(begin, end - begin);
 }
 
-scalps::LoadedCompilationDatabase
-fixture_database(const fs::path &compile_commands,
-                 const fs::path &project_root) {
+scalps::LoadedCompilationDatabase fixture_database(
+    const fs::path &compile_commands, const fs::path &project_root) {
     auto loaded = scalps::load_compilation_database(compile_commands,
                                                     project_root, project_root);
     scalps::LoadedCompilationDatabase fixtures;
@@ -113,7 +112,7 @@ void test_written_definitions(const scalps::ExtractionResult &result,
            "Phase 1 leaves identifier tokens for Phase 2");
     expect(set_wrap.signature == "void Editor::setWrapMode(int mode)",
            "signature ends before the body");
-    expect(set_wrap.body == "{\n    wrap_mode_ = mode;\n}",
+    expect(set_wrap.body == "{ wrap_mode_ = mode; }",
            "body text includes its braces");
     expect(set_wrap.documentation == "Set the line wrapping mode.",
            "documentation attached to the definition is formatted");

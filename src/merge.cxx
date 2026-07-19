@@ -56,8 +56,8 @@ std::string conflict_message(const std::vector<std::string> &fields) {
 
 } // namespace
 
-MergeResult
-merge_definitions(const std::vector<ExtractedDefinition> &appearances) {
+MergeResult merge_definitions(
+    const std::vector<ExtractedDefinition> &appearances) {
     MergeResult result;
     result.input_appearances = appearances.size();
 

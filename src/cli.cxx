@@ -129,9 +129,9 @@ void print_index_summary(std::ostream &output,
            << "  merged definitions: " << merge.definitions.size() << "\n";
 }
 
-std::filesystem::path
-resolve_index_path(const std::filesystem::path &index,
-                   const std::filesystem::path &working_directory) {
+std::filesystem::path resolve_index_path(
+    const std::filesystem::path &index,
+    const std::filesystem::path &working_directory) {
     const auto resolved =
         (index.is_absolute() ? index : working_directory / index)
             .lexically_normal();
@@ -194,7 +194,7 @@ void create_index_directory(const std::filesystem::path &index) {
 }
 
 class TemporaryIndex {
-  public:
+public:
     explicit TemporaryIndex(const std::filesystem::path &destination) {
         llvm::SmallString<256> path;
         const auto model = destination.string() + ".tmp-%%%%%%%%";
@@ -230,7 +230,7 @@ class TemporaryIndex {
         path_.clear();
     }
 
-  private:
+private:
     std::filesystem::path path_;
 };
 

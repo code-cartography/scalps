@@ -7,9 +7,7 @@ Editor::Editor(int mode) : wrap_mode_(mode) {}
 Editor::~Editor() = default;
 
 /// Set the line wrapping mode.
-void Editor::setWrapMode(int mode) {
-    wrap_mode_ = mode;
-}
+void Editor::setWrapMode(int mode) { wrap_mode_ = mode; }
 
 void Editor::setWrapIndentMode(int mode) { wrap_mode_ = mode + 1; }
 
@@ -25,9 +23,7 @@ Editor::operator int() const { return wrap_mode_; }
 
 int Editor::operator()(int adjustment) const { return wrap_mode_ + adjustment; }
 
-template <> int specialized<int>(int value) {
-    return value + 1;
-}
+template <> int specialized<int>(int value) { return value + 1; }
 
 void resetEditor(Editor &editor) {
     struct LocalWorker {

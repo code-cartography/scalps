@@ -32,14 +32,14 @@ namespace fs = std::filesystem;
 using clang::ast_matchers::MatchFinder;
 
 class SingleCommandDatabase : public clang::tooling::CompilationDatabase {
-  public:
+public:
     explicit SingleCommandDatabase(const CompilationCommand &command)
         : file_(command.file.string()),
           command_(command.directory.string(), file_, command.arguments,
                    command.output) {}
 
-    std::vector<clang::tooling::CompileCommand>
-    getCompileCommands(llvm::StringRef file) const override {
+    std::vector<clang::tooling::CompileCommand> getCompileCommands(
+        llvm::StringRef file) const override {
         if (file == file_) {
             return {command_};
         }
@@ -48,18 +48,18 @@ class SingleCommandDatabase : public clang::tooling::CompilationDatabase {
 
     std::vector<std::string> getAllFiles() const override { return {file_}; }
 
-    std::vector<clang::tooling::CompileCommand>
-    getAllCompileCommands() const override {
+    std::vector<clang::tooling::CompileCommand> getAllCompileCommands()
+        const override {
         return {command_};
     }
 
-  private:
+private:
     std::string file_;
     clang::tooling::CompileCommand command_;
 };
 
 class TranslationUnitDiagnostics : public clang::DiagnosticConsumer {
-  public:
+public:
     TranslationUnitDiagnostics(const LoadedCompilationDatabase &database,
                                const CompilationCommand &command)
         : project_root_(database.project_root), directory_(command.directory),
@@ -121,7 +121,7 @@ class TranslationUnitDiagnostics : public clang::DiagnosticConsumer {
         return std::move(diagnostics_);
     }
 
-  private:
+private:
     fs::path project_root_;
     fs::path directory_;
     std::string translation_unit_;
@@ -143,7 +143,7 @@ std::string qualified_name(const clang::NamedDecl &declaration) {
 
 class RelationshipVisitor
     : public clang::RecursiveASTVisitor<RelationshipVisitor> {
-  public:
+public:
     explicit RelationshipVisitor(DefinitionRecord &record) : record_(record) {}
 
     bool TraverseLambdaExpr(clang::LambdaExpr *) { return true; }
@@ -194,7 +194,7 @@ class RelationshipVisitor
         return true;
     }
 
-  private:
+private:
     DefinitionRecord &record_;
 };
 
@@ -246,7 +246,7 @@ struct ExtractedRange {
 };
 
 class DefinitionCallback : public MatchFinder::MatchCallback {
-  public:
+public:
     DefinitionCallback(const LoadedCompilationDatabase &database,
                        const CompilationCommand &command,
                        std::vector<DefinitionRecord> &definitions,
@@ -265,7 +265,7 @@ class DefinitionCallback : public MatchFinder::MatchCallback {
         extract(*declaration, *result.Context);
     }
 
-  private:
+private:
     void report(ExtractionIssue issue, const clang::SourceLocation location,
                 const clang::SourceManager &source_manager,
                 std::string message) {
@@ -307,9 +307,8 @@ class DefinitionCallback : public MatchFinder::MatchCallback {
         ++skipped_definitions_;
     }
 
-    std::optional<ExtractedRange>
-    source_range(const clang::FunctionDecl &declaration,
-                 clang::ASTContext &context) {
+    std::optional<ExtractedRange> source_range(
+        const clang::FunctionDecl &declaration, clang::ASTContext &context) {
         const auto &source_manager = context.getSourceManager();
         auto raw_begin = declaration.getBeginLoc();
         if (const auto *function_template =
@@ -545,8 +544,8 @@ class DefinitionCallback : public MatchFinder::MatchCallback {
 
 } // namespace
 
-ExtractionResult
-extract_definitions(const LoadedCompilationDatabase &compilation_database) {
+ExtractionResult extract_definitions(
+    const LoadedCompilationDatabase &compilation_database) {
     ExtractionResult result;
     result.attempted_translation_units = compilation_database.commands.size();
 

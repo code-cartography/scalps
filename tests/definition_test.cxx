@@ -132,8 +132,7 @@ void test_record_equality_covers_all_evidence() {
 void test_relationship_order_is_stable() {
     auto record = make_record();
     record.direct_calls = {"fixture::z", "fixture::a", "fixture::z"};
-    record.referenced_fields = {"fixture::Editor::z_",
-                                "fixture::Editor::a_",
+    record.referenced_fields = {"fixture::Editor::z_", "fixture::Editor::a_",
                                 "fixture::Editor::a_"};
     record.referenced_types = {"long", "int", "int"};
 
@@ -143,11 +142,10 @@ void test_relationship_order_is_stable() {
                std::vector<std::string>({"fixture::a", "fixture::z"}),
            "direct calls are sorted and deduplicated");
     expect(record.referenced_fields ==
-               std::vector<std::string>({"fixture::Editor::a_",
-                                         "fixture::Editor::z_"}),
+               std::vector<std::string>(
+                   {"fixture::Editor::a_", "fixture::Editor::z_"}),
            "referenced fields are sorted and deduplicated");
-    expect(record.referenced_types ==
-               std::vector<std::string>({"int", "long"}),
+    expect(record.referenced_types == std::vector<std::string>({"int", "long"}),
            "referenced types are sorted and deduplicated");
 }
 

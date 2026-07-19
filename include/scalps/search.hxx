@@ -101,17 +101,15 @@ struct DefinitionScore {
 };
 
 StructuralNameScore score_structural_name(
-    const QueryAnalysis &query,
-    const SearchCandidate &candidate,
+    const QueryAnalysis &query, const SearchCandidate &candidate,
     const ScoreConfiguration &configuration = {});
 
 LexicalFieldScore score_lexical_fields(
     const SearchCandidate &candidate,
     const ScoreConfiguration &configuration = {});
 
-DefinitionScore score_definition(
-    const QueryAnalysis &query,
-    const SearchCandidate &candidate,
-    const ScoreConfiguration &configuration = {});
+DefinitionScore score_definition(const QueryAnalysis &query,
+                                 const SearchCandidate &candidate,
+                                 const ScoreConfiguration &configuration = {});
 
 } // namespace scalps

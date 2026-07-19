@@ -138,9 +138,9 @@ std::optional<std::string> project_relative_path(const fs::path &file,
     return relative.generic_string();
 }
 
-LoadedCompilationDatabase
-load_compilation_database(const fs::path &input, const fs::path &project_root,
-                          const fs::path &working_directory) {
+LoadedCompilationDatabase load_compilation_database(
+    const fs::path &input, const fs::path &project_root,
+    const fs::path &working_directory) {
     if (!working_directory.is_absolute()) {
         throw CompilationDatabaseError("working directory must be absolute: " +
                                        working_directory.string());

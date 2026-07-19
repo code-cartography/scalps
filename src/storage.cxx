@@ -670,9 +670,9 @@ struct LoadedDefinitions {
     std::unordered_map<sqlite3_int64, std::size_t> record_indices;
 };
 
-LoadedDefinitions
-load_definitions(sqlite3 *database,
-                 const std::vector<sqlite3_int64> *selected_ids = nullptr) {
+LoadedDefinitions load_definitions(
+    sqlite3 *database,
+    const std::vector<sqlite3_int64> *selected_ids = nullptr) {
     LoadedDefinitions loaded;
     if (selected_ids != nullptr && selected_ids->empty()) {
         return loaded;
@@ -1116,8 +1116,8 @@ DefinitionStorage::DefinitionStorage(const std::filesystem::path &path)
 
 DefinitionStorage::~DefinitionStorage() = default;
 DefinitionStorage::DefinitionStorage(DefinitionStorage &&) noexcept = default;
-DefinitionStorage &
-DefinitionStorage::operator=(DefinitionStorage &&) noexcept = default;
+DefinitionStorage &DefinitionStorage::operator=(DefinitionStorage &&) noexcept =
+    default;
 
 StorageTransaction DefinitionStorage::begin_transaction() {
     return StorageTransaction(implementation_);
@@ -1204,9 +1204,8 @@ std::vector<DefinitionRecord> DefinitionStorage::definitions() const {
     return load_definitions(implementation_->database()).records;
 }
 
-std::vector<SearchCandidate>
-DefinitionStorage::candidates(const QueryAnalysis &query,
-                              std::size_t max_candidates) const {
+std::vector<SearchCandidate> DefinitionStorage::candidates(
+    const QueryAnalysis &query, std::size_t max_candidates) const {
     if (max_candidates == 0) {
         return {};
     }
@@ -1319,8 +1318,8 @@ StorageTransaction::StorageTransaction(StorageTransaction &&other) noexcept
     : storage_(std::exchange(other.storage_, nullptr)),
       active_(std::exchange(other.active_, false)) {}
 
-StorageTransaction &
-StorageTransaction::operator=(StorageTransaction &&other) noexcept {
+StorageTransaction &StorageTransaction::operator=(
+    StorageTransaction &&other) noexcept {
     if (this != &other) {
         if (active_) {
             try {

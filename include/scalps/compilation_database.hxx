@@ -44,7 +44,7 @@ struct LoadedCompilationDatabase {
 };
 
 class CompilationDatabaseError : public std::runtime_error {
-  public:
+public:
     explicit CompilationDatabaseError(const std::string &message);
     CompilationDatabaseError(
         const std::string &message,
@@ -54,22 +54,22 @@ class CompilationDatabaseError : public std::runtime_error {
         return diagnostics_;
     }
 
-  private:
+private:
     std::vector<CompilationCommandDiagnostic> diagnostics_;
 };
 
 // input may name compile_commands.json or its containing directory. Relative
 // input and project-root paths are resolved against the absolute
 // working_directory supplied by the caller.
-LoadedCompilationDatabase
-load_compilation_database(const std::filesystem::path &input,
-                          const std::filesystem::path &project_root,
-                          const std::filesystem::path &working_directory);
+LoadedCompilationDatabase load_compilation_database(
+    const std::filesystem::path &input,
+    const std::filesystem::path &project_root,
+    const std::filesystem::path &working_directory);
 
 // Returns a normalized, forward-slash path for a file within project_root.
 // Existing symlinks are resolved before the containment check.
-std::optional<std::string>
-project_relative_path(const std::filesystem::path &file,
-                      const std::filesystem::path &project_root);
+std::optional<std::string> project_relative_path(
+    const std::filesystem::path &file,
+    const std::filesystem::path &project_root);
 
 } // namespace scalps

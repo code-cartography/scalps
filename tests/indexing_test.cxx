@@ -90,13 +90,13 @@ void test_identifier_tokens() {
                    {"fixture", "editor", "set", "wrap", "mode"}),
            "qualified CamelCase names retain qualifier order");
     expect(definitions[1].identifier_tokens ==
-               std::vector<std::string>({"fixture", "http", "server", "set",
-                                         "tls", "mode", "2"}),
-           "acronym, snake-case, and digit boundaries use shared analysis");
-    expect(definitions[2].identifier_tokens ==
                std::vector<std::string>(
-                   {"fixture", "editor", "operator", "()"}),
-           "operator names retain the overloaded operator token");
+                   {"fixture", "http", "server", "set", "tls", "mode", "2"}),
+           "acronym, snake-case, and digit boundaries use shared analysis");
+    expect(
+        definitions[2].identifier_tokens ==
+            std::vector<std::string>({"fixture", "editor", "operator", "()"}),
+        "operator names retain the overloaded operator token");
     expect(definitions[3].identifier_tokens ==
                std::vector<std::string>({"fixture", "repeat", "repeat"}),
            "identifier token repetitions are retained");

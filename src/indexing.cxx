@@ -208,8 +208,7 @@ bool indexing_is_complete(const LoadedCompilationDatabase &database,
            merge.conflicting_definitions == 0;
 }
 
-void populate_identifier_tokens(
-    std::vector<DefinitionRecord> &definitions) {
+void populate_identifier_tokens(std::vector<DefinitionRecord> &definitions) {
     for (auto &definition : definitions) {
         definition.identifier_tokens =
             analyze_identifier(definition.qualified_name);

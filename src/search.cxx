@@ -34,13 +34,11 @@ double DefinitionScore::total() const {
 }
 
 StructuralNameScore score_structural_name(
-    const QueryAnalysis &query,
-    const SearchCandidate &candidate,
+    const QueryAnalysis &query, const SearchCandidate &candidate,
     const ScoreConfiguration &configuration) {
     StructuralNameScore score;
     if (candidate.evidence.exact_qualified_name) {
-        score.exact_qualified_name =
-            configuration.exact_qualified_name_weight;
+        score.exact_qualified_name = configuration.exact_qualified_name_weight;
     } else if (candidate.evidence.exact_unqualified_name) {
         score.exact_unqualified_name =
             configuration.exact_unqualified_name_weight;
@@ -64,10 +62,8 @@ StructuralNameScore score_structural_name(
     }
 
     const auto unsupported =
-        candidate.definition.identifier_tokens.size() >
-                matches
-            ? candidate.definition.identifier_tokens.size() -
-                  matches
+        candidate.definition.identifier_tokens.size() > matches
+            ? candidate.definition.identifier_tokens.size() - matches
             : 0;
     score.unsupported_identifier_tokens =
         -configuration.unsupported_identifier_token_penalty *
@@ -89,20 +85,17 @@ StructuralNameScore score_structural_name(
 }
 
 LexicalFieldScore score_lexical_fields(
-    const SearchCandidate &candidate,
-    const ScoreConfiguration &configuration) {
+    const SearchCandidate &candidate, const ScoreConfiguration &configuration) {
     const auto &match = candidate.evidence.lexical;
     LexicalFieldScore score;
     score.names = match.names * configuration.lexical_names_weight;
     score.documentation =
         match.documentation * configuration.lexical_documentation_weight;
-    score.signature =
-        match.signature * configuration.lexical_signature_weight;
+    score.signature = match.signature * configuration.lexical_signature_weight;
     score.direct_calls =
         match.direct_calls * configuration.lexical_direct_calls_weight;
-    score.referenced_fields =
-        match.referenced_fields *
-        configuration.lexical_referenced_fields_weight;
+    score.referenced_fields = match.referenced_fields *
+                              configuration.lexical_referenced_fields_weight;
     score.referenced_types =
         match.referenced_types * configuration.lexical_referenced_types_weight;
     score.body = match.body * configuration.lexical_body_weight;
@@ -110,10 +103,9 @@ LexicalFieldScore score_lexical_fields(
     return score;
 }
 
-DefinitionScore score_definition(
-    const QueryAnalysis &query,
-    const SearchCandidate &candidate,
-    const ScoreConfiguration &configuration) {
+DefinitionScore score_definition(const QueryAnalysis &query,
+                                 const SearchCandidate &candidate,
+                                 const ScoreConfiguration &configuration) {
     return {
         score_structural_name(query, candidate, configuration),
         score_lexical_fields(candidate, configuration),

@@ -50,7 +50,7 @@ struct ExtractionResult {
     std::vector<ExtractionDiagnostic> diagnostics;
 };
 
-ExtractionResult
-extract_definitions(const LoadedCompilationDatabase &compilation_database);
+ExtractionResult extract_definitions(
+    const LoadedCompilationDatabase &compilation_database);
 
 } // namespace scalps

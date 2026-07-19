@@ -9,7 +9,7 @@ template <typename T> T identity(T value) { return value; }
 template <typename T> T specialized(T value);
 
 class Editor {
-  public:
+public:
     explicit Editor(int mode);
     Editor(const Editor &) = delete;
     ~Editor();
@@ -27,7 +27,7 @@ class Editor {
 
     template <typename T> T adjust(T value) const { return value + wrap_mode_; }
 
-  private:
+private:
     int wrap_mode_ = 0;
 };
 

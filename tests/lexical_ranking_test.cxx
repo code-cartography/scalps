@@ -30,10 +30,8 @@ void test_each_field_uses_its_weight() {
     configuration.lexical_path_weight = 8.0;
 
     scalps::SearchCandidate candidate;
-    candidate.evidence.lexical = {2.0, 2.0, 2.0, 2.0,
-                                  2.0, 2.0, 2.0, 2.0};
-    const auto score =
-        scalps::score_lexical_fields(candidate, configuration);
+    candidate.evidence.lexical = {2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0};
+    const auto score = scalps::score_lexical_fields(candidate, configuration);
 
     expect_near(score.names, 2.0, "name strength uses the name weight");
     expect_near(score.documentation, 4.0,
@@ -66,8 +64,8 @@ void test_absent_and_isolated_fields() {
         double expected;
     };
     const FieldCase fields[] = {
-        {&scalps::LexicalMatchValues::names,
-         &scalps::LexicalFieldScore::names, 6.0},
+        {&scalps::LexicalMatchValues::names, &scalps::LexicalFieldScore::names,
+         6.0},
         {&scalps::LexicalMatchValues::documentation,
          &scalps::LexicalFieldScore::documentation, 4.0},
         {&scalps::LexicalMatchValues::signature,
@@ -78,10 +76,10 @@ void test_absent_and_isolated_fields() {
          &scalps::LexicalFieldScore::referenced_fields, 2.0},
         {&scalps::LexicalMatchValues::referenced_types,
          &scalps::LexicalFieldScore::referenced_types, 2.0},
-        {&scalps::LexicalMatchValues::body,
-         &scalps::LexicalFieldScore::body, 0.5},
-        {&scalps::LexicalMatchValues::path,
-         &scalps::LexicalFieldScore::path, 0.25},
+        {&scalps::LexicalMatchValues::body, &scalps::LexicalFieldScore::body,
+         0.5},
+        {&scalps::LexicalMatchValues::path, &scalps::LexicalFieldScore::path,
+         0.25},
     };
     for (const auto &field : fields) {
         candidate.evidence.lexical = {};
@@ -136,8 +134,7 @@ void test_complete_definition_score() {
     scalps::SearchCandidate candidate;
     candidate.definition.qualified_name = "Editor::SetWrapMode";
     candidate.definition.unqualified_name = "SetWrapMode";
-    candidate.definition.identifier_tokens = {"editor", "set", "wrap",
-                                               "mode"};
+    candidate.definition.identifier_tokens = {"editor", "set", "wrap", "mode"};
     candidate.evidence.identifier_token_matches = 3;
     candidate.evidence.lexical.documentation = 0.5;
     candidate.evidence.lexical.body = 2.0;

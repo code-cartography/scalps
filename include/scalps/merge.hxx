@@ -42,7 +42,7 @@ struct MergeResult {
 // Merge repeated translation-unit appearances by stable definition identity.
 // A group with conflicting non-relationship evidence is diagnosed and omitted
 // instead of selecting one appearance.
-MergeResult
-merge_definitions(const std::vector<ExtractedDefinition> &appearances);
+MergeResult merge_definitions(
+    const std::vector<ExtractedDefinition> &appearances);
 
 } // namespace scalps

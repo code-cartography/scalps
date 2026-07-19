@@ -46,9 +46,9 @@ scalps::IndexIdentity identity() {
     return result;
 }
 
-const scalps::SearchCandidate &
-find_candidate(const std::vector<scalps::SearchCandidate> &candidates,
-               std::string_view usr) {
+const scalps::SearchCandidate &find_candidate(
+    const std::vector<scalps::SearchCandidate> &candidates,
+    std::string_view usr) {
     for (const auto &candidate : candidates) {
         if (candidate.definition.usr == usr) {
             return candidate;

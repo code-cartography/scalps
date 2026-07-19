@@ -86,24 +86,22 @@ void append_identifier_piece(std::vector<std::string> &tokens,
     for (std::size_t index = 0; index <= piece.size(); ++index) {
         const bool at_end = index == piece.size();
         const bool at_underscore = !at_end && piece[index] == '_';
-        const bool at_boundary =
-            !at_end && !at_underscore &&
-            starts_new_identifier_token(piece, index);
+        const bool at_boundary = !at_end && !at_underscore &&
+                                 starts_new_identifier_token(piece, index);
         if (!at_end && !at_underscore && !at_boundary) {
             continue;
         }
 
-        append_normalized(tokens, piece.substr(token_begin,
-                                               index - token_begin));
+        append_normalized(tokens,
+                          piece.substr(token_begin, index - token_begin));
         token_begin = index + (at_underscore ? 1 : 0);
     }
 }
 
 constexpr std::string_view symbolic_operators[]{
-    "delete[]", "new[]", "<=>", "<<=", ">>=", "->*", "()", "[]", "->",
-    "++",       "--",    "<<",  ">>",  "<=",  ">=",  "==", "!=", "&&",
-    "||",       "+=",    "-=",  "*=",  "/=",  "%=",  "^=", "&=", "|=",
-    "\"\"",
+    "delete[]", "new[]", "<=>", "<<=", ">>=", "->*", "()", "[]",   "->", "++",
+    "--",       "<<",    ">>",  "<=",  ">=",  "==",  "!=", "&&",   "||", "+=",
+    "-=",       "*=",    "/=",  "%=",  "^=",  "&=",  "|=", "\"\"",
 };
 
 bool is_single_character_operator(char character) {
@@ -111,8 +109,7 @@ bool is_single_character_operator(char character) {
     return operators.find(character) != std::string_view::npos;
 }
 
-bool operator_spelling_matches(std::string_view text,
-                               std::size_t position,
+bool operator_spelling_matches(std::string_view text, std::size_t position,
                                std::string_view spelling) {
     if (text.size() - position < spelling.size()) {
         return false;
@@ -176,7 +173,8 @@ void analyze_text(std::string_view text, std::vector<std::string> &tokens) {
                    is_identifier_character(text[position])) {
                 ++position;
             }
-            append_identifier_piece(tokens, text.substr(begin, position - begin));
+            append_identifier_piece(tokens,
+                                    text.substr(begin, position - begin));
             continue;
         }
 

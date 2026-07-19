@@ -115,8 +115,7 @@ void test_coverage_and_unsupported_tokens() {
 
     const auto repeated_query = scalps::analyze_query("set set set");
     const auto repeated = scalps::score_structural_name(
-        repeated_query,
-        make_candidate(repeated_query, "Editor::SetSetMode"));
+        repeated_query, make_candidate(repeated_query, "Editor::SetSetMode"));
     expect_near(repeated.identifier_coverage, 16.0 / 3.0,
                 "coverage preserves multiset token matching");
 
@@ -130,16 +129,14 @@ void test_coverage_and_unsupported_tokens() {
 void test_operation_forms() {
     const auto set_query = scalps::analyze_query("set wrap mode");
     const auto agreement = scalps::score_structural_name(
-        set_query,
-        make_candidate(set_query, "fixture::Setters::SetWrapMode"));
+        set_query, make_candidate(set_query, "fixture::Setters::SetWrapMode"));
     expect_near(agreement.operation_agreement, 3.0,
                 "matching operation forms are rewarded");
     expect_near(agreement.operation_disagreement, 0.0,
                 "agreement does not also record disagreement");
 
     const auto disagreement = scalps::score_structural_name(
-        set_query,
-        make_candidate(set_query, "fixture::Setters::GetWrapMode"));
+        set_query, make_candidate(set_query, "fixture::Setters::GetWrapMode"));
     expect_near(disagreement.operation_agreement, 0.0,
                 "conflicting operation forms receive no agreement reward");
     expect_near(disagreement.operation_disagreement, -3.0,
@@ -163,8 +160,7 @@ void test_sibling_names() {
     const auto direct = scalps::score_structural_name(
         query, make_candidate(query, "fixture::Editor::SetWrapMode"));
     const auto extra = scalps::score_structural_name(
-        query,
-        make_candidate(query, "fixture::Editor::SetWrapIndentMode"));
+        query, make_candidate(query, "fixture::Editor::SetWrapIndentMode"));
     const auto wrong_operation = scalps::score_structural_name(
         query, make_candidate(query, "fixture::Editor::GetWrapMode"));
     const auto partial = scalps::score_structural_name(
@@ -199,8 +195,8 @@ void test_configuration_and_total() {
     const auto query = scalps::analyze_query("set wrap");
     auto candidate = make_candidate(query, "Scope::SetWrapMode");
     candidate.evidence.exact_qualified_name = true;
-    const auto score = scalps::score_structural_name(
-        query, candidate, configuration);
+    const auto score =
+        scalps::score_structural_name(query, candidate, configuration);
     expect_near(score.exact_qualified_name, 1.0,
                 "exact scoring uses the supplied configuration");
     expect_near(score.name_prefix, 3.0,

@@ -100,30 +100,16 @@ struct DefinitionRecord {
 
     friend bool operator==(const DefinitionRecord &left,
                            const DefinitionRecord &right) {
-        return std::tie(left.usr,
-                        left.kind,
-                        left.qualified_name,
-                        left.unqualified_name,
-                        left.identifier_tokens,
-                        left.signature,
-                        left.documentation,
-                        left.source_range,
-                        left.body,
-                        left.direct_calls,
-                        left.referenced_fields,
+        return std::tie(left.usr, left.kind, left.qualified_name,
+                        left.unqualified_name, left.identifier_tokens,
+                        left.signature, left.documentation, left.source_range,
+                        left.body, left.direct_calls, left.referenced_fields,
                         left.referenced_types) ==
-               std::tie(right.usr,
-                        right.kind,
-                        right.qualified_name,
-                        right.unqualified_name,
-                        right.identifier_tokens,
-                        right.signature,
-                        right.documentation,
-                        right.source_range,
-                        right.body,
-                        right.direct_calls,
-                        right.referenced_fields,
-                        right.referenced_types);
+               std::tie(right.usr, right.kind, right.qualified_name,
+                        right.unqualified_name, right.identifier_tokens,
+                        right.signature, right.documentation,
+                        right.source_range, right.body, right.direct_calls,
+                        right.referenced_fields, right.referenced_types);
     }
 };
 
