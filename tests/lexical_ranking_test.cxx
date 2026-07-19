@@ -18,6 +18,19 @@ void expect_near(double actual, double expected, std::string_view message) {
     expect(std::abs(actual - expected) < 0.000001, message);
 }
 
+void set_all_fields(scalps::SearchCandidate &candidate,
+                    std::string_view text) {
+    candidate.definition.qualified_name = std::string(text);
+    candidate.definition.unqualified_name = std::string(text);
+    candidate.definition.documentation = std::string(text);
+    candidate.definition.signature = std::string(text);
+    candidate.definition.direct_calls = {std::string(text)};
+    candidate.definition.referenced_fields = {std::string(text)};
+    candidate.definition.referenced_types = {std::string(text)};
+    candidate.definition.body = std::string(text);
+    candidate.definition.source_range.file = std::string(text);
+}
+
 void test_each_field_uses_its_weight() {
     scalps::ScoreConfiguration configuration;
     configuration.lexical_names_weight = 1.0;
@@ -30,8 +43,10 @@ void test_each_field_uses_its_weight() {
     configuration.lexical_path_weight = 8.0;
 
     scalps::SearchCandidate candidate;
+    set_all_fields(candidate, "alpha beta");
     candidate.evidence.lexical = {2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0};
-    const auto score = scalps::score_lexical_fields(candidate, configuration);
+    const auto score = scalps::score_lexical_fields(
+        scalps::analyze_query("alpha beta"), candidate, configuration);
 
     expect_near(score.names, 2.0, "name strength uses the name weight");
     expect_near(score.documentation, 4.0,
@@ -52,7 +67,9 @@ void test_each_field_uses_its_weight() {
 
 void test_absent_and_isolated_fields() {
     scalps::SearchCandidate candidate;
-    const auto absent = scalps::score_lexical_fields(candidate);
+    set_all_fields(candidate, "alpha");
+    const auto query = scalps::analyze_query("alpha");
+    const auto absent = scalps::score_lexical_fields(query, candidate);
     expect_near(absent.total(), 0.0,
                 "absent lexical evidence has no contribution");
 
@@ -84,7 +101,7 @@ void test_absent_and_isolated_fields() {
     for (const auto &field : fields) {
         candidate.evidence.lexical = {};
         candidate.evidence.lexical.*field.match = 1.0;
-        const auto score = scalps::score_lexical_fields(candidate);
+        const auto score = scalps::score_lexical_fields(query, candidate);
         expect_near(score.*field.score, field.expected,
                     "an isolated field receives its default weight");
         expect_near(score.total(), field.expected,
@@ -94,28 +111,30 @@ void test_absent_and_isolated_fields() {
 
 void test_weight_priorities() {
     scalps::SearchCandidate candidate;
+    set_all_fields(candidate, "alpha");
+    const auto query = scalps::analyze_query("alpha");
     candidate.evidence.lexical.names = 1.0;
-    const auto name = scalps::score_lexical_fields(candidate);
+    const auto name = scalps::score_lexical_fields(query, candidate);
 
     candidate.evidence.lexical = {};
     candidate.evidence.lexical.documentation = 1.0;
-    const auto documentation = scalps::score_lexical_fields(candidate);
+    const auto documentation = scalps::score_lexical_fields(query, candidate);
 
     candidate.evidence.lexical = {};
     candidate.evidence.lexical.signature = 1.0;
-    const auto signature = scalps::score_lexical_fields(candidate);
+    const auto signature = scalps::score_lexical_fields(query, candidate);
 
     candidate.evidence.lexical = {};
     candidate.evidence.lexical.direct_calls = 1.0;
-    const auto relationship = scalps::score_lexical_fields(candidate);
+    const auto relationship = scalps::score_lexical_fields(query, candidate);
 
     candidate.evidence.lexical = {};
     candidate.evidence.lexical.body = 1.0;
-    const auto body = scalps::score_lexical_fields(candidate);
+    const auto body = scalps::score_lexical_fields(query, candidate);
 
     candidate.evidence.lexical = {};
     candidate.evidence.lexical.path = 1.0;
-    const auto path = scalps::score_lexical_fields(candidate);
+    const auto path = scalps::score_lexical_fields(query, candidate);
 
     expect(name.total() > documentation.total(),
            "lexical name evidence outweighs documentation");
@@ -129,6 +148,26 @@ void test_weight_priorities() {
            "body evidence outweighs path evidence");
 }
 
+void test_distinct_query_coverage_scales_each_field() {
+    const auto query = scalps::analyze_query("alpha beta beta gamma");
+    scalps::SearchCandidate candidate;
+    candidate.definition.documentation = "alpha";
+    candidate.definition.signature = "alpha beta";
+    candidate.evidence.lexical.documentation = 3.0;
+    candidate.evidence.lexical.signature = 3.0;
+
+    scalps::ScoreConfiguration configuration;
+    configuration.lexical_documentation_weight = 1.0;
+    configuration.lexical_signature_weight = 1.0;
+    const auto score =
+        scalps::score_lexical_fields(query, candidate, configuration);
+
+    expect_near(score.documentation, 1.0,
+                "one of three distinct query tokens scales a field to one third");
+    expect_near(score.signature, 2.0,
+                "two of three distinct query tokens scale a field to two thirds");
+}
+
 void test_complete_definition_score() {
     const auto query = scalps::analyze_query("set wrap mode");
     scalps::SearchCandidate candidate;
@@ -136,6 +175,8 @@ void test_complete_definition_score() {
     candidate.definition.unqualified_name = "SetWrapMode";
     candidate.definition.identifier_tokens = {"editor", "set", "wrap", "mode"};
     candidate.evidence.identifier_token_matches = 3;
+    candidate.definition.documentation = "set wrap mode";
+    candidate.definition.body = "set wrap mode";
     candidate.evidence.lexical.documentation = 0.5;
     candidate.evidence.lexical.body = 2.0;
 
@@ -165,6 +206,7 @@ int main() {
     test_each_field_uses_its_weight();
     test_absent_and_isolated_fields();
     test_weight_priorities();
+    test_distinct_query_coverage_scales_each_field();
     test_complete_definition_score();
     test_ranking_configuration_version();
 }
