@@ -223,6 +223,79 @@ Deliverable: structural and lexical search over definition records.
 
 Verification: unit tests cover tokenization and each score component, repeated searches are identical, and the motivating scalpel-editor searches return useful results.
 
+#### Phase 2 commit plan
+
+1. `search: define shared query and identifier analysis`
+
+   Add one text-analysis module used by indexing and search. Specify and test
+   lowercasing, plain-word tokenization, C++ qualifier and operator handling,
+   CamelCase, acronym, snake_case, and digit boundaries, the small normalization
+   table, and operation-form classification. Preserve the original query beside
+   its ordered normalized tokens so later diagnostics can show what was
+   searched without giving indexing and querying different splitting rules.
+
+2. `index: populate normalized identifier tokens`
+
+   Apply the shared identifier analysis to every merged definition before it is
+   stored, replacing the Phase 1 empty-token placeholder. Keep token order and
+   repetition rules explicit, bump the extractor version because the stored
+   records change, and extend indexing and storage round-trip tests with
+   qualified, CamelCase, snake_case, acronym, and operator names.
+
+3. `storage: add the field-aware FTS5 index`
+
+   Bump the schema version and add an FTS5 table whose columns keep names,
+   documentation, signatures, relationship names, bodies, and paths distinct.
+   Populate it during the same full-replacement transaction as the definition
+   and identifier-token tables, fail clearly when SQLite lacks FTS5, and test
+   replacement, rollback, stale-row removal, and schema-version rejection.
+
+4. `search: retrieve structural and lexical candidates`
+
+   Add storage queries whose candidate set is the deterministic union of exact
+   qualified or unqualified names, identifier-token coverage, and field-aware
+   FTS matches. Build FTS expressions from normalized tokens instead of treating
+   user input as FTS syntax, collect the per-field match values needed by the
+   ranker, deduplicate by definition identity, and cap an over-fetched pool only
+   after all candidate sources have contributed. Test every source, punctuation
+   in queries, duplicate candidates, and the pool boundary.
+
+5. `rank: score structural name evidence`
+
+   Introduce the versioned score configuration and an inspectable score record.
+   Score exact and prefix name matches, identifier coverage, unsupported extra
+   identifier tokens, and operation-form agreement. Keep positive and negative
+   contributions separate, and add focused tests for every component and for
+   sibling names such as `SetWrapMode` and `SetWrapIndentMode`.
+
+6. `rank: add weighted lexical field evidence`
+
+   Convert the FTS match values into separately reported contributions for
+   documentation, signatures, direct calls, referenced fields and types,
+   bodies, and paths. Give names and structural evidence decisive weights and
+   body and path evidence lower weights. Test each field in isolation, combined
+   scores, absent fields, and the ranking-configuration version change.
+
+7. `search: rank results reproducibly`
+
+   Join query analysis, candidate retrieval, and scoring behind the search
+   library interface. Sort by total score and then documented stable definition
+   keys, apply the display limit only after final ranking, and reject an empty
+   normalized query or an index with incompatible identity metadata. Add tests
+   proving that insertion order and repeated searches cannot change result
+   order or score explanations.
+
+8. `cli: return explainable search results`
+
+   Replace the search placeholder with index opening, query execution, and
+   concise human output containing rank, qualified name, kind, exact source
+   range, total score, and every nonzero score contribution. Report missing,
+   incomplete, or incompatible indexes as failures and cover argument handling,
+   no-result output, limits, and errors end to end. Extend the fixture with
+   closely related definitions and verify the three motivating searches,
+   including identical output across repeated runs; finally run the same
+   searches against a scalpel-editor index and inspect any score differences.
+
 ### Phase 3 - Try it on real work
 
 Use scalps during scalpel-editor development and inspect the searches that help or fail. Fix extraction and ranking problems that occur in ordinary use. Add tests for useful cases as they are found.
