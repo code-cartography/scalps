@@ -214,24 +214,111 @@ DefinitionKind definition_kind(const clang::FunctionDecl &declaration) {
     return DefinitionKind::function;
 }
 
-bool is_written_definition(const clang::FunctionDecl &declaration) {
-    if (declaration.isImplicit() ||
-        !declaration.isThisDeclarationADefinition()) {
-        return false;
-    }
+enum class DefinitionClassification {
+    written_project_definition,
+    external_definition,
+    implicit_declaration,
+    function_local_definition,
+    template_instantiation,
+    compiler_generated_declaration,
+    macro_generated_definition,
+    unexpectedly_unrepresentable_project_definition,
+};
+
+bool is_function_local(const clang::FunctionDecl &declaration) {
     for (auto *context = declaration.getLexicalDeclContext(); context;
          context = context->getParent()) {
         if (context->isFunctionOrMethod()) {
-            return false;
+            return true;
         }
     }
-    switch (declaration.getTemplateSpecializationKind()) {
-    case clang::TSK_ImplicitInstantiation:
-    case clang::TSK_ExplicitInstantiationDeclaration:
-    case clang::TSK_ExplicitInstantiationDefinition:
+    return false;
+}
+
+bool is_template_instantiation(const clang::FunctionDecl &declaration) {
+    const auto is_excluded_kind = [](clang::TemplateSpecializationKind kind) {
+        switch (kind) {
+        case clang::TSK_ImplicitInstantiation:
+        case clang::TSK_ExplicitInstantiationDeclaration:
+        case clang::TSK_ExplicitInstantiationDefinition:
+            return true;
+        case clang::TSK_Undeclared:
+        case clang::TSK_ExplicitSpecialization:
+            return false;
+        }
         return false;
-    case clang::TSK_Undeclared:
-    case clang::TSK_ExplicitSpecialization:
+    };
+
+    if (is_excluded_kind(declaration.getTemplateSpecializationKind())) {
+        return true;
+    }
+    if (const auto *member = declaration.getMemberSpecializationInfo()) {
+        return is_excluded_kind(member->getTemplateSpecializationKind());
+    }
+    return declaration.getInstantiatedFromMemberFunction() != nullptr &&
+           declaration.getTemplateSpecializationKind() !=
+               clang::TSK_ExplicitSpecialization;
+}
+
+DefinitionClassification classify_definition(
+    const clang::FunctionDecl &declaration,
+    const LoadedCompilationDatabase &database,
+    const CompilationCommand &command,
+    const clang::SourceManager &source_manager) {
+    if (declaration.isImplicit() ||
+        !declaration.isThisDeclarationADefinition()) {
+        return DefinitionClassification::implicit_declaration;
+    }
+    if (is_function_local(declaration)) {
+        return DefinitionClassification::function_local_definition;
+    }
+    if (is_template_instantiation(declaration)) {
+        return DefinitionClassification::template_instantiation;
+    }
+
+    const auto begin = declaration.getBeginLoc();
+    const auto end = declaration.getEndLoc();
+    if (begin.isInvalid() || end.isInvalid()) {
+        return DefinitionClassification::compiler_generated_declaration;
+    }
+
+    const bool generated_by_macro = begin.isMacroID() || end.isMacroID();
+    const auto written_begin =
+        generated_by_macro
+            ? source_manager.getExpansionRange(clang::SourceRange(begin, end))
+                  .getBegin()
+            : source_manager.getSpellingLoc(begin);
+    const auto filename = source_manager.getFilename(written_begin);
+    if (filename.empty()) {
+        return DefinitionClassification::compiler_generated_declaration;
+    }
+
+    fs::path path(filename.str());
+    if (path.is_relative()) {
+        path = command.directory / path;
+    }
+    if (!project_relative_path(path, database.project_root)) {
+        return DefinitionClassification::external_definition;
+    }
+    if (generated_by_macro) {
+        return DefinitionClassification::macro_generated_definition;
+    }
+    return DefinitionClassification::written_project_definition;
+}
+
+bool should_extract(DefinitionClassification classification) {
+    switch (classification) {
+    case DefinitionClassification::written_project_definition:
+        return true;
+    case DefinitionClassification::external_definition:
+    case DefinitionClassification::implicit_declaration:
+    case DefinitionClassification::function_local_definition:
+    case DefinitionClassification::template_instantiation:
+    case DefinitionClassification::compiler_generated_declaration:
+        return false;
+    case DefinitionClassification::macro_generated_definition:
+    case DefinitionClassification::
+        unexpectedly_unrepresentable_project_definition:
         return true;
     }
     return false;
@@ -259,7 +346,9 @@ public:
     void run(const MatchFinder::MatchResult &result) override {
         const auto *declaration =
             result.Nodes.getNodeAs<clang::FunctionDecl>("definition");
-        if (!declaration || !is_written_definition(*declaration)) {
+        if (!declaration || !should_extract(classify_definition(
+                                *declaration, database_, command_,
+                                result.Context->getSourceManager()))) {
             return;
         }
         extract(*declaration, *result.Context);
