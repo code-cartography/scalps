@@ -106,21 +106,47 @@ constexpr std::string_view symbolic_operators[]{
     "\"\"",
 };
 
-// Single-character spellings are handled separately so the longest matching
-// multi-character spelling always wins.
 bool is_single_character_operator(char character) {
     constexpr std::string_view operators = "+-*/%<>=!&|^~,";
     return operators.find(character) != std::string_view::npos;
 }
 
-std::string_view symbolic_operator_at(std::string_view text,
-                                      std::size_t position) {
-    for (const auto spelling : symbolic_operators) {
-        if (text.substr(position, spelling.size()) == spelling) {
-            return spelling;
+bool operator_spelling_matches(std::string_view text,
+                               std::size_t position,
+                               std::string_view spelling) {
+    if (text.size() - position < spelling.size()) {
+        return false;
+    }
+
+    for (std::size_t index = 0; index < spelling.size(); ++index) {
+        const char expected = spelling[index];
+        const char actual = text[position + index];
+        if (is_ascii_letter(expected)) {
+            if (ascii_lower(actual) != expected) {
+                return false;
+            }
+        } else if (actual != expected) {
+            return false;
         }
     }
-    if (position < text.size() && is_single_character_operator(text[position])) {
+    return true;
+}
+
+std::string_view symbolic_operator_at(std::string_view text,
+                                      std::size_t position) {
+    std::string_view longest_match;
+    for (const auto spelling : symbolic_operators) {
+        if (spelling.size() > longest_match.size() &&
+            operator_spelling_matches(text, position, spelling)) {
+            longest_match = spelling;
+        }
+    }
+
+    if (!longest_match.empty()) {
+        return longest_match;
+    }
+    if (position < text.size() &&
+        is_single_character_operator(text[position])) {
         return text.substr(position, 1);
     }
     return {};

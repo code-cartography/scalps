@@ -63,6 +63,10 @@ void test_cpp_special_names() {
     expect_tokens("fixture::Value::operator<<",
                   {"fixture", "value", "operator", "<<"},
                   "symbolic operators retain their spelling");
+    expect_tokens("operator<<=", {"operator", "<<="},
+                  "the longest shift-assignment spelling wins");
+    expect_tokens("operator->*", {"operator", "->*"},
+                  "the longest member-access spelling wins");
     expect_tokens("operator()", {"operator", "()"},
                   "call operators remain distinguishable");
     expect_tokens("operator[]", {"operator", "[]"},
@@ -71,10 +75,20 @@ void test_cpp_special_names() {
                   "array allocation operators remain distinguishable");
     expect_tokens("operator delete[]", {"operator", "delete[]"},
                   "array deallocation operators remain distinguishable");
+    expect_tokens("operator New[]", {"operator", "new[]"},
+                  "array allocation operators are case-insensitive in queries");
+    expect_tokens("operator DELETE[]", {"operator", "delete[]"},
+                  "array deletion operators are case-insensitive in queries");
     expect_tokens("operator^=", {"operator", "^="},
                   "compound assignment operators retain their spelling");
     expect_tokens("operator\"\"_tag", {"operator", "\"\"", "tag"},
                   "literal operators retain their suffix separately");
+    expect_tokens("operator=", {"operator", "="},
+                  "single-character assignment operators are retained");
+    expect_tokens("operator+", {"operator", "+"},
+                  "single-character arithmetic operators are retained");
+    expect_tokens("operator,", {"operator", ","},
+                  "single-character comma operators are retained");
 }
 
 void test_normalization_and_repetition() {
