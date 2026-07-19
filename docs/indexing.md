@@ -1,0 +1,93 @@
+# Indexing and index lifecycle
+
+This document describes how scalps chooses project definitions, builds a complete index, reports exclusions and failures, and decides whether an existing index is compatible with the current executable.
+
+## Inputs and defaults
+
+`scalps index` reads a compilation database, runs Clang over its accepted translation units, merges repeated definitions, and replaces the SQLite index only when the complete run succeeds.
+
+```text
+scalps index [--compile-commands <path>] [--project-root <path>] [--index <path>]
+```
+
+The compilation database defaults to `build/compile_commands.json`. `--compile-commands` accepts either that JSON file or its containing directory. The project root defaults to the current working directory, and the output index defaults to `.scalps/index.sqlite` below that directory.
+
+Each compilation-database source path is resolved from its compile-command working directory. Missing files, invalid command entries, and project source files outside the selected project root are diagnosed rather than silently accepted.
+
+## Project boundary
+
+The project root is the ownership boundary for indexed source. Clang may parse compiler headers, standard-library headers, dependencies, and generated command-line inputs while processing a translation unit, but scalps records only eligible definitions written in project files.
+
+A compile command whose source file is deliberately outside the project root is reported as an external command and omitted. External commands do not make an otherwise complete project index fail. Missing, invalid, or unusable commands for project files do make indexing incomplete.
+
+## Indexed definitions
+
+The current extractor indexes written C++ function and method definitions, including constructors, destructors, conversion functions, and function templates represented by their written templated declaration. A record contains:
+
+- Clang USR and declaration kind.
+- Qualified and unqualified names.
+- Ordered normalized identifier tokens.
+- Written signature and template parameters.
+- Attached leading documentation.
+- Project-relative file and exact half-open written source range.
+- Written body when one exists.
+- Names of directly called functions and referenced fields or types when Clang resolves them.
+
+Source lines and columns are one-based for display. Stored byte offsets are zero-based and delimit a half-open range, so callers can use them directly to slice the indexed file contents from the indexed revision.
+
+## Repeated definitions and conflicts
+
+The same inline or template definition may appear through many translation units. scalps merges repeated appearances by Clang USR, normalized project-relative path, and written begin offset. Relationship lists are combined, sorted, and deduplicated.
+
+Appearances that claim the same identity but disagree on definition content are merge conflicts. scalps reports the conflicting translation units and refuses to replace the prior index rather than choosing one record silently.
+
+## Intentional exclusions
+
+Compiler-generated declarations without a written project definition and function or member-template instantiations are outside the current index scope. They are counted separately and do not make a complete index fail.
+
+A function created entirely by a macro has no single contiguous written C++ definition range. scalps excludes it intentionally, emits one deduplicated warning at the expansion, and includes it in the macro-exclusion count. Catch-style test cases are a common example.
+
+A normal written function that uses macros is still eligible. Macro-expanded type or body endpoints are accepted when Clang can map the complete definition to one contiguous project-file range.
+
+`skipped project definitions` has a narrower meaning: an otherwise eligible ordinary definition unexpectedly failed identity or source-range validation. Such skips are errors and prevent index replacement.
+
+## Complete replacement
+
+Indexing collects and validates all records before starting replacement. Definitions, FTS rows, relationship tables, and index identity metadata are then written in one transaction. Stale rows are removed only as part of that successful transaction.
+
+Parse failures, invalid project commands, skipped eligible definitions, merge conflicts, or storage errors do not leave a partial index visible. If a prior usable index exists, it remains in place after an incomplete run or failed replacement.
+
+## Exit statuses
+
+- `0`: every accepted translation unit succeeded, all eligible project definitions were represented consistently, and a complete replacement index was committed.
+- `1`: the run was incomplete because of invalid or missing project commands, translation-unit failures, skipped eligible definitions, or merge conflicts; no replacement index was committed.
+- `2`: command-line parsing, compilation-database loading, index opening, schema validation, or another indexing operation failed.
+
+Diagnostics go to standard error. The indexing summary and successful index path go to standard output.
+
+## Index identity and compatibility
+
+The metadata stored with a complete index includes the schema version, extractor version, ranking-configuration version, compilation-database hash, and source revision when the project is in a readable Git checkout.
+
+The current versions are schema 3, extractor 4, and ranking configuration 3. A version change can make existing stored records or scores incompatible with the current executable. Search rejects an incompatible index with the found and expected versions; rebuild the index with the current executable to continue.
+
+The compilation-database hash and source revision describe what was indexed, but search does not currently monitor the working tree for later changes. Until incremental indexing exists, users must rerun `scalps index` after relevant source or compile-command changes.
+
+## Example completion summary
+
+```text
+Indexing summary:
+  compilation commands: 2 accepted of 2
+  translation units: 2 successful, 0 failed of 2
+  extracted appearances: 24
+  repeated appearances: 3
+  ignored compiler-generated project definitions: 0
+  ignored project template instantiations: 0
+  excluded macro-generated definitions: 0
+  skipped project definitions: 0
+  conflicting definitions: 0
+  merged definitions: 21
+Index written: /work/project/.scalps/index.sqlite
+```
+
+The counts distinguish repeated appearances and intentional exclusions from unexpected loss. A high repeated-appearance count is normal for definitions in commonly included headers.
