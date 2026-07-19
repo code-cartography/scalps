@@ -63,4 +63,19 @@ int overloaded(int value, int adjustment) {
     int name() { return 0; }
 DEFINE_MACRO_FUNCTION(generatedByMacro)
 
+#define FIXTURE_INT int
+#define FIXTURE_BODY                                                           \
+    {                                                                          \
+        return 4;                                                              \
+    }
+FIXTURE_INT normalMacroBoundaries() FIXTURE_BODY;
+
+#define ADD_ONE(value) ((value) + 1)
+int normalMacroExpression(int value) { return ADD_ONE(value); }
+
+#define CATCH_STYLE_TEST_CASE(label)                                           \
+    static void catchStyleTest();                                              \
+    static void catchStyleTest()
+CATCH_STYLE_TEST_CASE("generated test") { (void)0; }
+
 } // namespace fixture

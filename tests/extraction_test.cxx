@@ -239,16 +239,18 @@ void test_written_definitions(const scalps::ExtractionResult &result,
                         }),
            "definitions outside the project root are excluded");
     expect(find_records(result, "fixture::generatedByMacro").empty(),
-           "macro-generated definitions are skipped");
-    expect(result.skipped_definitions == 1,
-           "the skipped macro definition is counted");
-    expect(
-        std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
-                    [](const auto &diagnostic) {
-                        return diagnostic.issue ==
-                               scalps::ExtractionIssue::unrepresentable_source;
-                    }),
-        "the skipped macro definition is diagnosed");
+           "entirely macro-generated definitions are excluded");
+    expect(find_records(result, "fixture::catchStyleTest").empty(),
+           "a macro-generated test function with a written body is excluded");
+    expect(find_one(result, "fixture::normalMacroBoundaries").body ==
+               "FIXTURE_BODY",
+           "representable macro endpoints retain the written invocation");
+    const auto &macro_expression =
+        find_one(result, "fixture::normalMacroExpression");
+    expect(macro_expression.body.find("ADD_ONE(value)") != std::string::npos,
+           "a normal function containing a macro expression is extracted");
+    expect(result.skipped_definitions == 0,
+           "documented macro exclusions are not skipped definitions");
 }
 
 void test_merged_definitions(const scalps::ExtractionResult &extraction) {
@@ -299,8 +301,9 @@ void test_parse_failure(const scalps::CompilationCommand &valid_command,
     expect(!result.appearances.empty() &&
                find_records(result, "fixture::malformedDefinition").empty(),
            "partial malformed records are discarded but valid records remain");
-    expect(result.skipped_definitions == 1,
-           "skip counts only include successful translation units");
+    expect(result.skipped_definitions == 0,
+           "documented exclusions in successful translation units do not add "
+           "fatal skips");
     expect(std::none_of(result.diagnostics.begin(), result.diagnostics.end(),
                         [](const auto &diagnostic) {
                             return diagnostic.translation_unit ==

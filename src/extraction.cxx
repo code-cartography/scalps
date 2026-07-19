@@ -265,8 +265,8 @@ bool is_template_instantiation(const clang::FunctionDecl &declaration) {
 DefinitionClassification classify_definition(
     const clang::FunctionDecl &declaration,
     const LoadedCompilationDatabase &database,
-    const CompilationCommand &command,
-    const clang::SourceManager &source_manager) {
+    const CompilationCommand &command, const clang::ASTContext &context) {
+    const auto &source_manager = context.getSourceManager();
     if (declaration.isImplicit() ||
         !declaration.isThisDeclarationADefinition()) {
         return DefinitionClassification::implicit_declaration;
@@ -284,11 +284,38 @@ DefinitionClassification classify_definition(
         return DefinitionClassification::compiler_generated_declaration;
     }
 
-    const bool generated_by_macro = begin.isMacroID() || end.isMacroID();
+    // A function whose declaration identity comes from a macro expansion has
+    // no contiguous written C++ declaration. This includes test frameworks
+    // that generate a function signature before a user-written body.
+    const auto name_location = declaration.getLocation();
+    bool generated_by_macro = false;
+    if (begin.isMacroID()) {
+        const auto invocation = source_manager.getExpansionRange(begin);
+        const auto invocation_begin = invocation.getBegin();
+        auto invocation_end = invocation.getEnd();
+        if (invocation.isTokenRange()) {
+            invocation_end = clang::Lexer::getLocForEndOfToken(
+                invocation_end, 0, source_manager, context.getLangOpts());
+        }
+        const auto written_name = source_manager.getExpansionLoc(name_location);
+        if (invocation_begin.isValid() && invocation_end.isValid() &&
+            written_name.isValid() &&
+            source_manager.getFileID(invocation_begin) ==
+                source_manager.getFileID(written_name) &&
+            source_manager.getFileID(invocation_begin) ==
+                source_manager.getFileID(invocation_end)) {
+            const auto invocation_begin_offset =
+                source_manager.getFileOffset(invocation_begin);
+            const auto invocation_end_offset =
+                source_manager.getFileOffset(invocation_end);
+            const auto name_offset = source_manager.getFileOffset(written_name);
+            generated_by_macro = name_offset >= invocation_begin_offset &&
+                                 name_offset < invocation_end_offset;
+        }
+    }
     const auto written_begin =
         generated_by_macro
-            ? source_manager.getExpansionRange(clang::SourceRange(begin, end))
-                  .getBegin()
+            ? source_manager.getExpansionRange(name_location).getBegin()
             : source_manager.getSpellingLoc(begin);
     const auto filename = source_manager.getFilename(written_begin);
     if (filename.empty()) {
@@ -317,8 +344,8 @@ bool should_extract(DefinitionClassification classification) {
     case DefinitionClassification::function_local_definition:
     case DefinitionClassification::template_instantiation:
     case DefinitionClassification::compiler_generated_declaration:
-        return false;
     case DefinitionClassification::macro_generated_definition:
+        return false;
     case DefinitionClassification::
         unexpectedly_unrepresentable_project_definition:
         return true;
@@ -348,9 +375,9 @@ public:
     void run(const MatchFinder::MatchResult &result) override {
         const auto *declaration =
             result.Nodes.getNodeAs<clang::FunctionDecl>("definition");
-        if (!declaration || !should_extract(classify_definition(
-                                *declaration, database_, command_,
-                                result.Context->getSourceManager()))) {
+        if (!declaration ||
+            !should_extract(classify_definition(*declaration, database_,
+                                                command_, *result.Context))) {
             return;
         }
         extract(*declaration, *result.Context);
@@ -418,7 +445,19 @@ private:
             return std::nullopt;
         }
 
-        auto begin = source_manager.getSpellingLoc(raw_begin);
+        const auto file_range = clang::Lexer::makeFileCharRange(
+            clang::CharSourceRange::getTokenRange(raw_begin, last_token),
+            source_manager, context.getLangOpts());
+        if (file_range.isInvalid()) {
+            report(ExtractionIssue::unrepresentable_source, raw_begin,
+                   source_manager,
+                   "definition boundaries cannot be represented in one "
+                   "written range");
+            return std::nullopt;
+        }
+
+        const auto begin = file_range.getBegin();
+        const auto end = file_range.getEnd();
         const auto filename = source_manager.getFilename(begin);
         if (filename.empty()) {
             report(ExtractionIssue::unrepresentable_source, begin,
@@ -434,22 +473,6 @@ private:
         if (!project_file) {
             return std::nullopt;
         }
-        if (raw_begin.isMacroID() || last_token.isMacroID()) {
-            report(ExtractionIssue::unrepresentable_source, raw_begin,
-                   source_manager, "definition has macro-generated boundaries");
-            return std::nullopt;
-        }
-
-        const auto end = clang::Lexer::getLocForEndOfToken(
-            source_manager.getSpellingLoc(last_token), 0, source_manager,
-            context.getLangOpts());
-        if (end.isInvalid()) {
-            report(ExtractionIssue::unrepresentable_source, begin,
-                   source_manager,
-                   "definition end cannot be converted to a byte range");
-            return std::nullopt;
-        }
-
         const auto begin_file = source_manager.getFileID(begin);
         const auto end_file = source_manager.getFileID(end);
         if (begin_file.isInvalid() || begin_file != end_file) {
@@ -559,20 +582,19 @@ private:
             const auto *body = declaration.getBody();
             const auto body_begin = body->getBeginLoc();
             const auto body_last_token = body->getEndLoc();
-            if (body_begin.isInvalid() || body_last_token.isInvalid() ||
-                body_begin.isMacroID() || body_last_token.isMacroID()) {
-                report(
-                    ExtractionIssue::unrepresentable_source,
-                    declaration.getLocation(), source_manager,
-                    "function body has invalid or macro-generated boundaries");
+            if (body_begin.isInvalid() || body_last_token.isInvalid()) {
+                report(ExtractionIssue::unrepresentable_source,
+                       declaration.getLocation(), source_manager,
+                       "function body has invalid boundaries");
                 return;
             }
-            const auto written_body_begin =
-                source_manager.getSpellingLoc(body_begin);
-            const auto body_end = clang::Lexer::getLocForEndOfToken(
-                source_manager.getSpellingLoc(body_last_token), 0,
+            const auto body_range = clang::Lexer::makeFileCharRange(
+                clang::CharSourceRange::getTokenRange(body_begin,
+                                                      body_last_token),
                 source_manager, context.getLangOpts());
-            if (body_end.isInvalid() ||
+            const auto written_body_begin = body_range.getBegin();
+            const auto body_end = body_range.getEnd();
+            if (body_range.isInvalid() ||
                 source_manager.getFileID(written_body_begin) !=
                     range->file_id ||
                 source_manager.getFileID(body_end) != range->file_id) {
