@@ -101,6 +101,17 @@ add_test(
     COMMAND scalps_lexical_ranking_test
 )
 
+add_executable(scalps_scalpel_editor_ranking_test
+    scalpel_editor_ranking_test.cxx
+)
+target_link_libraries(scalps_scalpel_editor_ranking_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_scalpel_editor_ranking
+    COMMAND scalps_scalpel_editor_ranking_test
+        ${CMAKE_CURRENT_BINARY_DIR}/scalpel-editor-ranking-test/index.sqlite
+)
+
 add_executable(scalps_search_test
     search_test.cxx
 )

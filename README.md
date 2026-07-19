@@ -143,7 +143,12 @@ Names, documentation, signatures, relationships, bodies, and paths remain separa
 
 Query processing lowercases and tokenizes plain words, splits identifier-shaped input, and applies a small documented normalization set such as `wrap` / `wrapping`. It recognizes common operation forms including `set`, `get`, `is`, `add`, `delete`, `show`, and `hide` without inventing a broad synonym system.
 
-Name scoring rewards query coverage and penalizes unmatched qualifiers. Thus `SetWrapMode` should beat `SetWrapIndentMode` for `set wrap mode`: both cover the query terms, but only the latter adds `indent`. Qualified definition matches rank above incidental mentions in another body.
+Name scoring rewards query coverage and token order in the unqualified symbol
+name. It penalizes extra symbol-name tokens while treating namespace and class
+matches as separate, weaker evidence. Thus `SetWrapMode` should beat
+`SetWrapIndentMode` for `set wrap mode`: both cover the query terms, but only
+the latter adds `indent`. Qualified definition matches rank above incidental
+mentions in another body.
 
 ### Keep results reproducible and inspectable
 
@@ -178,10 +183,14 @@ The first ranker is a documented weighted formula over:
 - Exact and prefix name matches.
 - Identifier token coverage.
 - Extra identifier tokens not supported by the query.
-- Operation-form agreement, such as query `set` and symbol prefix `Set`.
+- Operation-form agreement, such as query `show` and symbol token `Show`.
 - Documentation and signature BM25 scores.
 - Selected called-symbol and referenced-name matches.
 - Lower-weight body and path scores.
+
+Each lexical field contribution is scaled by the fraction of distinct query
+tokens matched in that field. A strong one-token BM25 match therefore supports
+but does not overwhelm fuller structural name evidence.
 
 Start with simple weights that make structural and literal matches decisive. Keep the formula small enough that a poor result can be understood from its printed score components.
 
@@ -205,10 +214,9 @@ conflict during merging, and a complete index containing 4,434 definitions is
 written. The run reports 346 unique macro-generated exclusions, primarily
 Catch test definitions.
 
-The current model-free rankings from that full index are 12 for
-`Editor::SetWrapMode`, 32 for `Editor::SearchInTarget`, and 166 for
-`ScintillaBase::AutoCShow`. These are ranking defects, not indexing failures,
-and remain separate work.
+With extractor version 4 and ranking configuration version 3, the model-free
+rankings from that full index are 1 for `Editor::SetWrapMode`, 2 for
+`Editor::SearchInTarget`, and 5 for `ScintillaBase::AutoCShow`.
 
 ## Roadmap
 
