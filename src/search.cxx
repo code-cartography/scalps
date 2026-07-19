@@ -92,16 +92,22 @@ LexicalFieldScore score_lexical_fields(
     const SearchCandidate &candidate,
     const ScoreConfiguration &configuration) {
     const auto &match = candidate.evidence.lexical;
-    return {
-        match.names * configuration.lexical_names_weight,
-        match.documentation * configuration.documentation_weight,
-        match.signature * configuration.signature_weight,
-        match.direct_calls * configuration.direct_calls_weight,
-        match.referenced_fields * configuration.referenced_fields_weight,
-        match.referenced_types * configuration.referenced_types_weight,
-        match.body * configuration.body_weight,
-        match.path * configuration.path_weight,
-    };
+    LexicalFieldScore score;
+    score.names = match.names * configuration.lexical_names_weight;
+    score.documentation =
+        match.documentation * configuration.lexical_documentation_weight;
+    score.signature =
+        match.signature * configuration.lexical_signature_weight;
+    score.direct_calls =
+        match.direct_calls * configuration.lexical_direct_calls_weight;
+    score.referenced_fields =
+        match.referenced_fields *
+        configuration.lexical_referenced_fields_weight;
+    score.referenced_types =
+        match.referenced_types * configuration.lexical_referenced_types_weight;
+    score.body = match.body * configuration.lexical_body_weight;
+    score.path = match.path * configuration.lexical_path_weight;
+    return score;
 }
 
 DefinitionScore score_definition(

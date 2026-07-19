@@ -21,13 +21,13 @@ void expect_near(double actual, double expected, std::string_view message) {
 void test_each_field_uses_its_weight() {
     scalps::ScoreConfiguration configuration;
     configuration.lexical_names_weight = 1.0;
-    configuration.documentation_weight = 2.0;
-    configuration.signature_weight = 3.0;
-    configuration.direct_calls_weight = 4.0;
-    configuration.referenced_fields_weight = 5.0;
-    configuration.referenced_types_weight = 6.0;
-    configuration.body_weight = 7.0;
-    configuration.path_weight = 8.0;
+    configuration.lexical_documentation_weight = 2.0;
+    configuration.lexical_signature_weight = 3.0;
+    configuration.lexical_direct_calls_weight = 4.0;
+    configuration.lexical_referenced_fields_weight = 5.0;
+    configuration.lexical_referenced_types_weight = 6.0;
+    configuration.lexical_body_weight = 7.0;
+    configuration.lexical_path_weight = 8.0;
 
     scalps::SearchCandidate candidate;
     candidate.evidence.lexical = {2.0, 2.0, 2.0, 2.0,

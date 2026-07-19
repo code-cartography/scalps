@@ -23,13 +23,13 @@ struct ScoreConfiguration {
     // Lexical tiers favor names, documentation, and signatures. Resolved
     // relationships are supporting evidence; bodies and paths are incidental.
     double lexical_names_weight = 6.0;
-    double documentation_weight = 4.0;
-    double signature_weight = 3.0;
-    double direct_calls_weight = 2.0;
-    double referenced_fields_weight = 2.0;
-    double referenced_types_weight = 2.0;
-    double body_weight = 0.5;
-    double path_weight = 0.25;
+    double lexical_documentation_weight = 4.0;
+    double lexical_signature_weight = 3.0;
+    double lexical_direct_calls_weight = 2.0;
+    double lexical_referenced_fields_weight = 2.0;
+    double lexical_referenced_types_weight = 2.0;
+    double lexical_body_weight = 0.5;
+    double lexical_path_weight = 0.25;
 };
 
 // Positive FTS5 BM25 strengths for each stored lexical field. SQLite returns
