@@ -1,10 +1,83 @@
 #include "scalps/search.hxx"
 
+#include <algorithm>
+
 namespace scalps {
+namespace {
+
+bool is_proper_token_prefix(const std::vector<std::string> &prefix,
+                            const std::vector<std::string> &tokens) {
+    return !prefix.empty() && prefix.size() < tokens.size() &&
+           std::equal(prefix.begin(), prefix.end(), tokens.begin());
+}
+
+} // namespace
 
 double LexicalMatchValues::total() const {
     return names + documentation + signature + direct_calls +
            referenced_fields + referenced_types + body + path;
+}
+
+double StructuralNameScore::total() const {
+    return exact_qualified_name + exact_unqualified_name + name_prefix +
+           identifier_coverage + unsupported_identifier_tokens +
+           operation_agreement + operation_disagreement;
+}
+
+StructuralNameScore score_structural_name(
+    const QueryAnalysis &query,
+    const SearchCandidate &candidate,
+    const ScoreConfiguration &configuration) {
+    StructuralNameScore score;
+    if (candidate.evidence.exact_qualified_name) {
+        score.exact_qualified_name =
+            configuration.exact_qualified_name_weight;
+    }
+    if (candidate.evidence.exact_unqualified_name) {
+        score.exact_unqualified_name =
+            configuration.exact_unqualified_name_weight;
+    }
+
+    const auto unqualified_tokens =
+        analyze_identifier(candidate.definition.unqualified_name);
+    if (is_proper_token_prefix(query.normalized_tokens, unqualified_tokens)) {
+        score.name_prefix = configuration.name_prefix_weight;
+    }
+
+    const auto matches =
+        std::min({candidate.evidence.identifier_token_matches,
+                  query.normalized_tokens.size(),
+                  candidate.definition.identifier_tokens.size()});
+    if (!query.normalized_tokens.empty()) {
+        score.identifier_coverage =
+            configuration.identifier_coverage_weight *
+            static_cast<double>(matches) /
+            static_cast<double>(query.normalized_tokens.size());
+    }
+
+    const auto unsupported =
+        candidate.definition.identifier_tokens.size() >
+                matches
+            ? candidate.definition.identifier_tokens.size() -
+                  matches
+            : 0;
+    score.unsupported_identifier_tokens =
+        -configuration.unsupported_identifier_token_penalty *
+        static_cast<double>(unsupported);
+
+    const auto symbol_operation =
+        analyze_query(candidate.definition.unqualified_name).operation_form;
+    if (query.operation_form != OperationForm::none &&
+        symbol_operation != OperationForm::none) {
+        if (query.operation_form == symbol_operation) {
+            score.operation_agreement =
+                configuration.operation_agreement_weight;
+        } else {
+            score.operation_disagreement =
+                -configuration.operation_disagreement_penalty;
+        }
+    }
+    return score;
 }
 
 } // namespace scalps

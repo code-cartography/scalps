@@ -81,6 +81,16 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/candidate-retrieval-test/index.sqlite
 )
 
+add_executable(scalps_structural_ranking_test
+    structural_ranking_test.cxx
+)
+target_link_libraries(scalps_structural_ranking_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_structural_ranking
+    COMMAND scalps_structural_ranking_test
+)
+
 add_executable(scalps_indexing_test
     indexing_test.cxx
 )

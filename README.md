@@ -260,7 +260,7 @@ Verification: unit tests cover tokenization and each score component, repeated s
    after all candidate sources have contributed. Test every source, punctuation
    in queries, duplicate candidates, and the pool boundary.
 
-5. `rank: score structural name evidence`
+5. `rank: score structural name evidence` ✅ Done
 
    Introduce the versioned score configuration and an inspectable score record.
    Score exact and prefix name matches, identifier coverage, unsupported extra
