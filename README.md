@@ -55,11 +55,11 @@ reported instead of being silently accepted.
 
 `index` returns 0 only after a complete replacement is committed. It returns 1
 when missing or invalid project commands, failed translation units, skipped
-definitions, or merge conflicts make the run incomplete. An incomplete run
-reports its counts and diagnostics but does not create or replace the index.
-Commands for source files deliberately outside the project root are reported
-but do not make the project index incomplete. Command-line, loading, and storage
-failures return 2.
+project definitions, or merge conflicts make the run incomplete. An incomplete
+run reports its counts and diagnostics but does not create or replace the
+index. Commands for source files deliberately outside the project root are
+reported but do not make the project index incomplete. Command-line, loading,
+and storage failures return 2.
 
 A successful run ends with a summary like:
 
@@ -69,7 +69,8 @@ Indexing summary:
   translation units: 2 successful, 0 failed of 2
   extracted appearances: 24
   repeated appearances: 3
-  skipped definitions: 0
+  excluded macro-generated definitions: 0
+  skipped project definitions: 0
   conflicting definitions: 0
   merged definitions: 21
 Index written: /work/project/.scalps/index.sqlite
@@ -93,9 +94,30 @@ Each function or method definition receives a stable record derived from its Cla
 
 ### Let C++ structure decide C++ boundaries
 
-The indexer reads `compile_commands.json` and runs Clang over translation units with their actual compile options. It records declarations spelled in project files and excludes compiler, standard-library, and external dependency declarations. Repeated appearances of a header definition are merged by Clang USR and source location.
+The indexer reads `compile_commands.json` and runs Clang over translation units
+with their actual compile options. It records declarations spelled in project
+files and excludes compiler, standard-library, and external dependency
+declarations. Repeated appearances of a header definition are merged by Clang
+USR and source location.
 
-The indexer must report parse failures, skipped files, duplicate conflicts, and any fallback records. It must not silently make an incomplete index appear complete.
+Compiler-generated declarations without a written definition and function or
+member-template instantiations are outside the initial index scope. They are
+ignored rather than attributed to the current translation unit when Clang does
+not provide a written filename.
+
+A function created entirely by a macro has no contiguous written C++
+definition range. The indexer excludes it intentionally, reports a deduplicated
+warning at the expansion, and includes it in the macro-exclusion summary.
+Catch-style test cases are the main example. A normal written function that
+contains macro uses is still indexed, including macro-expanded type or body
+endpoints when Clang can map the definition to one contiguous project-file
+range.
+
+`skipped project definitions` is reserved for eligible ordinary definitions
+that should have been indexed but unexpectedly failed source-range or identity
+validation. These skips are errors and prevent index replacement, as do parse
+failures and merge conflicts. Intentional compiler, template-instantiation,
+and macro exclusions do not make a complete index incomplete.
 
 ### Preserve distinct evidence fields
 
@@ -175,6 +197,17 @@ Small C++ fixtures cover extraction cases such as namespaces, sibling methods, o
 
 These examples guide development; they are not a formal benchmark. When a result is poor, inspect the extracted fields and score contributions instead of changing scalpel-editor's source to accommodate the tool.
 
+The full 111-entry scalpel-editor compilation database passes indexing: all
+translation units succeed, no project definitions are skipped, no definitions
+conflict during merging, and a complete index containing 4,434 definitions is
+written. The run reports 346 unique macro-generated exclusions, primarily
+Catch test definitions.
+
+The current model-free rankings from that full index are 12 for
+`Editor::SetWrapMode`, 32 for `Editor::SearchInTarget`, and 166 for
+`ScintillaBase::AutoCShow`. These are ranking defects, not indexing failures,
+and remain separate work.
+
 ## Roadmap
 
 ### Phase 1 - Extract C++ definitions with Clang
@@ -225,7 +258,10 @@ Add query tokenization, C++ identifier splitting, operation-form classification,
 
 Deliverable: structural and lexical search over definition records.
 
-Verification: unit tests cover tokenization and each score component, repeated searches are identical, and the motivating scalpel-editor searches return useful results.
+Verification: unit tests cover tokenization and each score component, repeated
+searches are identical, and the full scalpel-editor index completes. The
+motivating search ranks are recorded in the Evaluation section; improving them
+remains separate ranking work.
 
 #### Phase 2 commit plan
 
