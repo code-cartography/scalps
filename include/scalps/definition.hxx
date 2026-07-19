@@ -72,10 +72,11 @@ struct DefinitionIdentity {
 
 // All text is copied from the written definition or resolved by Clang.
 // Signature includes any written template parameter lists and ends before the
-// function body. Phase 1 extractors leave identifier_tokens empty; Phase 2
-// applies the shared identifier-splitting rules. The relationship lists
-// contain qualified names. Keeping evidence in separate fields lets the
-// ranker weight it later.
+// function body. Extraction and merging leave identifier_tokens empty; the
+// indexing stage derives them from qualified_name before storage. Tokens keep
+// their analyzed order and repetitions. The relationship lists contain
+// qualified names. Keeping evidence in separate fields lets the ranker weight
+// it later.
 struct DefinitionRecord {
     std::string usr;
     DefinitionKind kind = DefinitionKind::function;

@@ -6,6 +6,7 @@
 #include "scalps/storage.hxx"
 
 #include <filesystem>
+#include <vector>
 
 namespace scalps {
 
@@ -15,6 +16,11 @@ namespace scalps {
 bool indexing_is_complete(const LoadedCompilationDatabase &database,
                           const ExtractionResult &extraction,
                           const MergeResult &merge) noexcept;
+
+// Replace each record's identifier tokens with the shared analysis of its
+// qualified name. Call this after repeated appearances have been merged and
+// before the complete index is stored.
+void populate_identifier_tokens(std::vector<DefinitionRecord> &definitions);
 
 // Builds the identity stored with a complete replacement. Failure to read the
 // compilation database is fatal; source revision discovery is best effort.

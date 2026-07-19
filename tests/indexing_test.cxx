@@ -4,7 +4,10 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -59,6 +62,53 @@ void test_completeness() {
            "a merge conflict makes the index incomplete");
 }
 
+scalps::DefinitionRecord make_definition(std::string qualified_name,
+                                         std::string unqualified_name) {
+    scalps::DefinitionRecord definition;
+    definition.qualified_name = std::move(qualified_name);
+    definition.unqualified_name = std::move(unqualified_name);
+    definition.identifier_tokens = {"stale", "tokens"};
+    return definition;
+}
+
+void test_identifier_tokens() {
+    std::vector<scalps::DefinitionRecord> definitions;
+    definitions.push_back(
+        make_definition("fixture::Editor::setWrapMode", "setWrapMode"));
+    definitions.push_back(
+        make_definition("fixture::HTTPServer::set_TLSMode2", "set_TLSMode2"));
+    definitions.push_back(
+        make_definition("fixture::Editor::operator()", "operator()"));
+    definitions.push_back(
+        make_definition("fixture::repeatRepeat", "repeatRepeat"));
+    const auto originals = definitions;
+
+    scalps::populate_identifier_tokens(definitions);
+
+    expect(definitions[0].identifier_tokens ==
+               std::vector<std::string>(
+                   {"fixture", "editor", "set", "wrap", "mode"}),
+           "qualified CamelCase names retain qualifier order");
+    expect(definitions[1].identifier_tokens ==
+               std::vector<std::string>({"fixture", "http", "server", "set",
+                                         "tls", "mode", "2"}),
+           "acronym, snake-case, and digit boundaries use shared analysis");
+    expect(definitions[2].identifier_tokens ==
+               std::vector<std::string>(
+                   {"fixture", "editor", "operator", "()"}),
+           "operator names retain the overloaded operator token");
+    expect(definitions[3].identifier_tokens ==
+               std::vector<std::string>({"fixture", "repeat", "repeat"}),
+           "identifier token repetitions are retained");
+
+    for (std::size_t index = 0; index < definitions.size(); ++index) {
+        auto expected = originals[index];
+        expected.identifier_tokens = definitions[index].identifier_tokens;
+        expect(definitions[index] == expected,
+               "token population preserves record order and other fields");
+    }
+}
+
 void test_identity(const fs::path &directory) {
     fs::remove_all(directory);
     fs::create_directories(directory / ".git/refs/heads");
@@ -70,6 +120,8 @@ void test_identity(const fs::path &directory) {
     write_file(directory / ".git/refs/heads/main", revision);
 
     const auto identity = scalps::make_index_identity(database, directory);
+    expect(identity.extractor_version == 2,
+           "identity records the identifier-token extractor version");
     expect(identity.compilation_database_hash ==
                "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9c"
                "b410ff61f20015ad",
@@ -97,5 +149,6 @@ void test_identity(const fs::path &directory) {
 int main(int argc, char **argv) {
     expect(argc == 2, "expected a test directory argument");
     test_completeness();
+    test_identifier_tokens();
     test_identity(fs::absolute(argv[1]));
 }

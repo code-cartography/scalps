@@ -335,6 +335,7 @@ int run_index(const std::vector<std::string_view> &arguments,
             return incomplete_status;
         }
 
+        populate_identifier_tokens(merge.definitions);
         const auto identity =
             make_index_identity(database.database_file, database.project_root);
         create_index_directory(index_path);

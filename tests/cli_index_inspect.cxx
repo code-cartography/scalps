@@ -1,4 +1,5 @@
 #include "scalps/storage.hxx"
+#include "scalps/text_analysis.hxx"
 
 #include <algorithm>
 #include <cstdlib>
@@ -34,6 +35,9 @@ int main(int argc, char **argv) {
         identity->compilation_database_hash.size() != 71) {
         fail("compilation database hash is not a SHA-256 value");
     }
+    if (identity->extractor_version != scalps::current_extractor_version) {
+        fail("extractor version does not match");
+    }
 
     const auto definitions = storage.definitions();
     const auto expected_count = static_cast<std::size_t>(std::stoul(argv[3]));
@@ -44,13 +48,16 @@ int main(int argc, char **argv) {
         const auto found = std::find_if(
             definitions.begin(), definitions.end(), [&](const auto &record) {
                 return record.qualified_name == argv[index] &&
+                       record.identifier_tokens ==
+                           scalps::analyze_identifier(record.qualified_name) &&
                        !record.source_range.file.empty() &&
                        record.source_range.begin.line != 0 &&
                        record.source_range.end.byte_offset >
                            record.source_range.begin.byte_offset;
             });
         if (found == definitions.end()) {
-            fail("expected definition and source range were not stored");
+            fail("expected definition, tokens, and source range were not "
+                 "stored");
         }
     }
 }

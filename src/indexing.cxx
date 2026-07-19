@@ -1,5 +1,7 @@
 #include "scalps/indexing.hxx"
 
+#include "scalps/text_analysis.hxx"
+
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/Support/SHA256.h>
 
@@ -204,6 +206,14 @@ bool indexing_is_complete(const LoadedCompilationDatabase &database,
            extraction.failed_translation_units == 0 &&
            extraction.skipped_definitions == 0 &&
            merge.conflicting_definitions == 0;
+}
+
+void populate_identifier_tokens(
+    std::vector<DefinitionRecord> &definitions) {
+    for (auto &definition : definitions) {
+        definition.identifier_tokens =
+            analyze_identifier(definition.qualified_name);
+    }
 }
 
 IndexIdentity make_index_identity(const fs::path &database_file,

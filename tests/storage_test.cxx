@@ -29,7 +29,7 @@ scalps::DefinitionRecord make_record(std::string usr = "usr-b") {
         scalps::DefinitionKind::method,
         "fixture::Editor::setWrapMode",
         "setWrapMode",
-        {"set", "wrap", "mode"},
+        {"fixture", "editor", "set", "wrap", "mode"},
         "void fixture::Editor::setWrapMode(int mode)",
         "Set the line wrapping mode.\nA second documentation line.",
         {"tests/fixtures/definitions.cxx", {5, 1, 42}, {7, 2, 101}},
