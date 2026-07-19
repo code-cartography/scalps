@@ -704,6 +704,34 @@ void test_read_only_open_requires_existing_index(
     expect(!std::filesystem::exists(path),
            "read-only open does not create a missing index");
 
+    execute_sql(path, "PRAGMA application_id = 1",
+                "test can create an empty SQLite schema");
+    try {
+        scalps::DefinitionStorage empty(path,
+                                        scalps::StorageOpenMode::read_only);
+        expect(false, "read-only open rejects an index without a schema");
+    } catch (const scalps::StorageError &error) {
+        expect(std::string_view(error.what())
+                       .find("not a scalps index: storage schema is missing") !=
+                   std::string_view::npos,
+               "a missing storage schema has a clear diagnostic");
+    }
+
+    remove_database(path);
+    execute_sql(path, "CREATE TABLE unrelated (value INTEGER)",
+                "test can create a non-scalps database");
+    try {
+        scalps::DefinitionStorage unrelated(path,
+                                            scalps::StorageOpenMode::read_only);
+        expect(false, "read-only open rejects a non-scalps database");
+    } catch (const scalps::StorageError &error) {
+        expect(std::string_view(error.what())
+                       .find("not a scalps index: metadata table is missing") !=
+                   std::string_view::npos,
+               "a non-scalps database has a clear diagnostic");
+    }
+
+    remove_database(path);
     {
         scalps::DefinitionStorage storage(path);
         storage.replace_index({make_record()}, make_identity());
@@ -711,6 +739,32 @@ void test_read_only_open_requires_existing_index(
     scalps::DefinitionStorage storage(path, scalps::StorageOpenMode::read_only);
     expect(storage.definitions().size() == 1,
            "read-only open can inspect an existing complete index");
+
+    const auto expect_read_only_rejection = [](auto operation,
+                                               std::string_view message) {
+        try {
+            operation();
+        } catch (const scalps::StorageError &error) {
+            expect(
+                error.primary_code() == SQLITE_READONLY &&
+                    std::string_view(error.what()).find("opened read-only") !=
+                        std::string_view::npos,
+                message);
+            return;
+        }
+        expect(false, message);
+    };
+    expect_read_only_rejection(
+        [&] { (void)storage.begin_transaction(); },
+        "read-only storage rejects transactions at the API boundary");
+    expect_read_only_rejection(
+        [&] { storage.insert(make_record("usr-read-only")); },
+        "read-only storage rejects inserts at the API boundary");
+    expect_read_only_rejection(
+        [&] { storage.replace_index({}, make_identity()); },
+        "read-only storage rejects replacement at the API boundary");
+    expect(storage.definitions().size() == 1,
+           "rejected read-only writes leave the index unchanged");
 }
 
 } // namespace

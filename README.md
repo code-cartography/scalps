@@ -80,7 +80,7 @@ score contributions:
 
 ```text
 1. Editor::SetWrapMode  method  scintilla/src/EditorWrapping.cxx:48:1-55:2
-   score 31.40: identifier coverage 8.00, operation agreement 3.00, signature 20.00
+   score 31.00: identifier coverage 8.00, operation agreement 3.00, signature 20.00
 ```
 
 The initial interface is the command-line output. Machine-readable output can be added when a working search pipeline gives it a concrete shape.

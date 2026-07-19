@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -16,6 +17,9 @@ enum class DefinitionKind {
     destructor,
     conversion_function,
 };
+
+// Stable storage name for a definition kind.
+std::string_view definition_kind_name(DefinitionKind kind);
 
 // A position in a file as it was spelled, before macro expansion. Lines and
 // columns are one-based for display; byte_offset is zero-based for slicing the

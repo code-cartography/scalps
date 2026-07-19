@@ -10,6 +10,7 @@
 #include <llvm/Support/FileSystem.h>
 
 #include <charconv>
+#include <cmath>
 #include <filesystem>
 #include <locale>
 #include <ostream>
@@ -52,7 +53,11 @@ void print_help(std::ostream &output) {
            << "Index exit statuses:\n"
            << "  0  A complete index was written.\n"
            << "  1  Indexing was incomplete; no index was written.\n"
-           << "  2  The command or indexing operation failed.\n";
+           << "  2  The command or indexing operation failed.\n"
+           << "\n"
+           << "Search exit statuses:\n"
+           << "  0  Results were printed or no definitions matched.\n"
+           << "  2  Arguments, the index, or the search operation failed.\n";
 }
 
 int report_error(std::ostream &error, std::string_view message) {
@@ -300,26 +305,23 @@ bool parse_size(std::string_view text, std::size_t &value) {
     return result.ec == std::errc{} && result.ptr == text.data() + text.size();
 }
 
-std::string definition_kind_name(DefinitionKind kind) {
-    switch (kind) {
-    case DefinitionKind::function:
-        return "function";
-    case DefinitionKind::method:
-        return "method";
-    case DefinitionKind::constructor:
-        return "constructor";
-    case DefinitionKind::destructor:
-        return "destructor";
-    case DefinitionKind::conversion_function:
-        return "conversion function";
+std::string display_definition_kind(DefinitionKind kind) {
+    std::string name{definition_kind_name(kind)};
+    for (auto &character : name) {
+        if (character == '_') {
+            character = ' ';
+        }
     }
-    throw std::runtime_error("search result has an unknown definition kind");
+    return name;
 }
 
-std::string format_score(double score) {
+std::string format_score(double score, bool preserve_tiny = false) {
     std::ostringstream formatted;
     formatted.imbue(std::locale::classic());
-    formatted.setf(std::ios::fixed, std::ios::floatfield);
+    const auto format = preserve_tiny && score != 0.0 && std::abs(score) < 0.005
+                            ? std::ios::scientific
+                            : std::ios::fixed;
+    formatted.setf(format, std::ios::floatfield);
     formatted.precision(2);
     formatted << score;
     return formatted.str();
@@ -330,8 +332,8 @@ void print_search_result(std::ostream &output, std::size_t rank,
     const auto &definition = result.definition;
     const auto &range = definition.source_range;
     output << rank << ". " << definition.qualified_name << "  "
-           << definition_kind_name(definition.kind) << "  " << range.file << ':'
-           << range.begin.line << ':' << range.begin.column << '-'
+           << display_definition_kind(definition.kind) << "  " << range.file
+           << ':' << range.begin.line << ':' << range.begin.column << '-'
            << range.end.line << ':' << range.end.column << "\n"
            << "   score " << format_score(result.score.total());
 
@@ -361,7 +363,7 @@ void print_search_result(std::ostream &output, std::size_t rank,
             continue;
         }
         output << (first ? ": " : ", ") << name << ' '
-               << format_score(contribution);
+               << format_score(contribution, true);
         first = false;
     }
     output << '\n';

@@ -149,6 +149,20 @@ void test_relationship_order_is_stable() {
            "referenced types are sorted and deduplicated");
 }
 
+void test_definition_kind_names() {
+    using scalps::DefinitionKind;
+    expect(
+        scalps::definition_kind_name(DefinitionKind::function) == "function" &&
+            scalps::definition_kind_name(DefinitionKind::method) == "method" &&
+            scalps::definition_kind_name(DefinitionKind::constructor) ==
+                "constructor" &&
+            scalps::definition_kind_name(DefinitionKind::destructor) ==
+                "destructor" &&
+            scalps::definition_kind_name(DefinitionKind::conversion_function) ==
+                "conversion_function",
+        "every definition kind has one stable name");
+}
+
 } // namespace
 
 int main() {
@@ -158,4 +172,5 @@ int main() {
     test_identity_order_is_stable();
     test_record_equality_covers_all_evidence();
     test_relationship_order_is_stable();
+    test_definition_kind_names();
 }

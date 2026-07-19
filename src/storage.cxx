@@ -173,23 +173,6 @@ std::size_t column_size(sqlite3_stmt *statement, int column,
     return static_cast<std::size_t>(value);
 }
 
-std::string kind_name(DefinitionKind kind) {
-    switch (kind) {
-    case DefinitionKind::function:
-        return "function";
-    case DefinitionKind::method:
-        return "method";
-    case DefinitionKind::constructor:
-        return "constructor";
-    case DefinitionKind::destructor:
-        return "destructor";
-    case DefinitionKind::conversion_function:
-        return "conversion_function";
-    }
-    throw StorageError(SQLITE_MISMATCH,
-                       "cannot store an unknown definition kind");
-}
-
 DefinitionKind parse_kind(std::string_view name) {
     if (name == "function") {
         return DefinitionKind::function;
@@ -305,6 +288,22 @@ bool database_has_schema(sqlite3 *database) {
         return false;
     }
     throw_error(database, "inspect database schema", code);
+}
+
+bool database_has_table(sqlite3 *database, std::string_view name) {
+    auto statement = prepare(database,
+                             "SELECT 1 FROM sqlite_schema "
+                             "WHERE type = 'table' AND name = ?",
+                             "inspect index table");
+    bind_text(database, statement.get(), 1, name, "bind index table name");
+    const auto code = sqlite3_step(statement.get());
+    if (code == SQLITE_ROW) {
+        return true;
+    }
+    if (code == SQLITE_DONE) {
+        return false;
+    }
+    throw_error(database, "inspect index table", code);
 }
 
 void create_schema_if_needed(sqlite3 *database) {
@@ -1053,7 +1052,7 @@ StorageError::StorageError(int code, const std::string &message)
 class DefinitionStorage::Implementation {
 public:
     Implementation(const std::filesystem::path &path, StorageOpenMode mode)
-        : database_(nullptr, sqlite3_close_v2) {
+        : database_(nullptr, sqlite3_close_v2), mode_(mode) {
         sqlite3 *database = nullptr;
         const auto path_text = path.string();
         const auto flags = mode == StorageOpenMode::read_only
@@ -1076,9 +1075,17 @@ public:
         verify_foreign_keys();
         verify_fts5(database_.get());
 
-        if (!database_has_schema(database_.get()) &&
-            mode == StorageOpenMode::create_or_open) {
+        if (!database_has_schema(database_.get())) {
+            if (mode == StorageOpenMode::read_only) {
+                throw StorageError(
+                    SQLITE_SCHEMA,
+                    "not a scalps index: storage schema is missing");
+            }
             create_schema_if_needed(database_.get());
+        }
+        if (!database_has_table(database_.get(), "metadata")) {
+            throw StorageError(SQLITE_SCHEMA,
+                               "not a scalps index: metadata table is missing");
         }
         const auto version = read_schema_version(database_.get());
         if (version != storage_schema_version) {
@@ -1099,6 +1106,14 @@ public:
 
     int version() const { return read_schema_version(database_.get()); }
 
+    void require_writable(std::string_view operation) const {
+        if (mode_ == StorageOpenMode::read_only) {
+            throw StorageError(SQLITE_READONLY, std::string(operation) +
+                                                    " failed: index was "
+                                                    "opened read-only");
+        }
+    }
+
 private:
     void verify_foreign_keys() {
         auto statement = prepare(database_.get(), "PRAGMA foreign_keys",
@@ -1112,6 +1127,7 @@ private:
     }
 
     DatabasePointer database_;
+    StorageOpenMode mode_;
 };
 
 DefinitionStorage::DefinitionStorage(const std::filesystem::path &path,
@@ -1124,10 +1140,12 @@ DefinitionStorage &DefinitionStorage::operator=(DefinitionStorage &&) noexcept =
     default;
 
 StorageTransaction DefinitionStorage::begin_transaction() {
+    implementation_->require_writable("begin storage transaction");
     return StorageTransaction(implementation_);
 }
 
 void DefinitionStorage::insert(const DefinitionRecord &record) {
+    implementation_->require_writable("insert definition");
     auto *database = implementation_->database();
     DefinitionSavepoint savepoint(database);
     auto statement = prepare(database, insert_definition_sql,
@@ -1135,8 +1153,8 @@ void DefinitionStorage::insert(const DefinitionRecord &record) {
     int position = 1;
     bind_text(database, statement.get(), position++, record.usr,
               "bind definition USR");
-    bind_text(database, statement.get(), position++, kind_name(record.kind),
-              "bind definition kind");
+    bind_text(database, statement.get(), position++,
+              definition_kind_name(record.kind), "bind definition kind");
     bind_text(database, statement.get(), position++, record.qualified_name,
               "bind qualified name");
     bind_text(database, statement.get(), position++, record.unqualified_name,
@@ -1179,6 +1197,7 @@ void DefinitionStorage::insert(const DefinitionRecord &record) {
 void DefinitionStorage::replace_index(
     const std::vector<DefinitionRecord> &records,
     const IndexIdentity &identity) {
+    implementation_->require_writable("replace index");
     validate_index_identity(identity);
 
     auto transaction = begin_transaction();
