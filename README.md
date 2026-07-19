@@ -268,7 +268,7 @@ Verification: unit tests cover tokenization and each score component, repeated s
    contributions separate, and add focused tests for every component and for
    sibling names such as `SetWrapMode` and `SetWrapIndentMode`.
 
-6. `rank: add weighted lexical field evidence`
+6. `rank: add weighted lexical field evidence` ✅ Done
 
    Convert the FTS match values into separately reported contributions for
    documentation, signatures, direct calls, referenced fields and types,

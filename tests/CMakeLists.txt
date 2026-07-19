@@ -91,6 +91,16 @@ add_test(
     COMMAND scalps_structural_ranking_test
 )
 
+add_executable(scalps_lexical_ranking_test
+    lexical_ranking_test.cxx
+)
+target_link_libraries(scalps_lexical_ranking_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_lexical_ranking
+    COMMAND scalps_lexical_ranking_test
+)
+
 add_executable(scalps_indexing_test
     indexing_test.cxx
 )

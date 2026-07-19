@@ -24,6 +24,15 @@ double StructuralNameScore::total() const {
            operation_agreement + operation_disagreement;
 }
 
+double LexicalFieldScore::total() const {
+    return names + documentation + signature + direct_calls +
+           referenced_fields + referenced_types + body + path;
+}
+
+double DefinitionScore::total() const {
+    return structural.total() + lexical.total();
+}
+
 StructuralNameScore score_structural_name(
     const QueryAnalysis &query,
     const SearchCandidate &candidate,
@@ -77,6 +86,32 @@ StructuralNameScore score_structural_name(
         }
     }
     return score;
+}
+
+LexicalFieldScore score_lexical_fields(
+    const SearchCandidate &candidate,
+    const ScoreConfiguration &configuration) {
+    const auto &match = candidate.evidence.lexical;
+    return {
+        match.names * configuration.lexical_names_weight,
+        match.documentation * configuration.documentation_weight,
+        match.signature * configuration.signature_weight,
+        match.direct_calls * configuration.direct_calls_weight,
+        match.referenced_fields * configuration.referenced_fields_weight,
+        match.referenced_types * configuration.referenced_types_weight,
+        match.body * configuration.body_weight,
+        match.path * configuration.path_weight,
+    };
+}
+
+DefinitionScore score_definition(
+    const QueryAnalysis &query,
+    const SearchCandidate &candidate,
+    const ScoreConfiguration &configuration) {
+    return {
+        score_structural_name(query, candidate, configuration),
+        score_lexical_fields(candidate, configuration),
+    };
 }
 
 } // namespace scalps

@@ -7,9 +7,9 @@
 
 namespace scalps {
 
-inline constexpr int current_ranking_configuration_version = 1;
+inline constexpr int current_ranking_configuration_version = 2;
 
-// Weights for structural name evidence. Penalty weights are positive
+// Weights for structural and lexical evidence. Penalty weights are positive
 // magnitudes; the score record stores their contributions as negative values.
 struct ScoreConfiguration {
     int version = current_ranking_configuration_version;
@@ -20,6 +20,16 @@ struct ScoreConfiguration {
     double unsupported_identifier_token_penalty = 1.0;
     double operation_agreement_weight = 3.0;
     double operation_disagreement_penalty = 3.0;
+    // Lexical tiers favor names, documentation, and signatures. Resolved
+    // relationships are supporting evidence; bodies and paths are incidental.
+    double lexical_names_weight = 6.0;
+    double documentation_weight = 4.0;
+    double signature_weight = 3.0;
+    double direct_calls_weight = 2.0;
+    double referenced_fields_weight = 2.0;
+    double referenced_types_weight = 2.0;
+    double body_weight = 0.5;
+    double path_weight = 0.25;
 };
 
 // Positive FTS5 BM25 strengths for each stored lexical field. SQLite returns
@@ -67,9 +77,39 @@ struct StructuralNameScore {
     double total() const;
 };
 
-// Scores only structural name evidence. Lexical field strengths remain
-// untouched for the later weighted-lexical-ranking stage.
+// Every weighted FTS5 field remains separate for result explanations.
+struct LexicalFieldScore {
+    double names = 0.0;
+    double documentation = 0.0;
+    double signature = 0.0;
+    double direct_calls = 0.0;
+    double referenced_fields = 0.0;
+    double referenced_types = 0.0;
+    double body = 0.0;
+    double path = 0.0;
+
+    double total() const;
+};
+
+// Complete score for one analyzed query and candidate. Search orchestration
+// and result ordering remain separate from scoring.
+struct DefinitionScore {
+    StructuralNameScore structural;
+    LexicalFieldScore lexical;
+
+    double total() const;
+};
+
 StructuralNameScore score_structural_name(
+    const QueryAnalysis &query,
+    const SearchCandidate &candidate,
+    const ScoreConfiguration &configuration = {});
+
+LexicalFieldScore score_lexical_fields(
+    const SearchCandidate &candidate,
+    const ScoreConfiguration &configuration = {});
+
+DefinitionScore score_definition(
     const QueryAnalysis &query,
     const SearchCandidate &candidate,
     const ScoreConfiguration &configuration = {});

@@ -229,6 +229,9 @@ void test_complete_index_replacement(const std::filesystem::path &path) {
     remove_database(path);
     const auto old_record = make_record("usr-old");
     const auto old_identity = make_identity();
+    expect(old_identity.ranking_configuration_version ==
+               scalps::current_ranking_configuration_version,
+           "new index identities use the current ranking configuration");
     auto new_record = make_record("usr-new");
     new_record.qualified_name = "fixture::replacement";
     new_record.unqualified_name = "replacement";

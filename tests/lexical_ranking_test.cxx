@@ -1,0 +1,173 @@
+#include "scalps/search.hxx"
+
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <string_view>
+
+namespace {
+
+void expect(bool condition, std::string_view message) {
+    if (!condition) {
+        std::cerr << "lexical ranking test failed: " << message << '\n';
+        std::exit(1);
+    }
+}
+
+void expect_near(double actual, double expected, std::string_view message) {
+    expect(std::abs(actual - expected) < 0.000001, message);
+}
+
+void test_each_field_uses_its_weight() {
+    scalps::ScoreConfiguration configuration;
+    configuration.lexical_names_weight = 1.0;
+    configuration.documentation_weight = 2.0;
+    configuration.signature_weight = 3.0;
+    configuration.direct_calls_weight = 4.0;
+    configuration.referenced_fields_weight = 5.0;
+    configuration.referenced_types_weight = 6.0;
+    configuration.body_weight = 7.0;
+    configuration.path_weight = 8.0;
+
+    scalps::SearchCandidate candidate;
+    candidate.evidence.lexical = {2.0, 2.0, 2.0, 2.0,
+                                  2.0, 2.0, 2.0, 2.0};
+    const auto score =
+        scalps::score_lexical_fields(candidate, configuration);
+
+    expect_near(score.names, 2.0, "name strength uses the name weight");
+    expect_near(score.documentation, 4.0,
+                "documentation strength uses the documentation weight");
+    expect_near(score.signature, 6.0,
+                "signature strength uses the signature weight");
+    expect_near(score.direct_calls, 8.0,
+                "direct-call strength uses the direct-call weight");
+    expect_near(score.referenced_fields, 10.0,
+                "referenced-field strength uses its weight");
+    expect_near(score.referenced_types, 12.0,
+                "referenced-type strength uses its weight");
+    expect_near(score.body, 14.0, "body strength uses the body weight");
+    expect_near(score.path, 16.0, "path strength uses the path weight");
+    expect_near(score.total(), 72.0,
+                "the lexical total contains every field exactly once");
+}
+
+void test_absent_and_isolated_fields() {
+    scalps::SearchCandidate candidate;
+    const auto absent = scalps::score_lexical_fields(candidate);
+    expect_near(absent.total(), 0.0,
+                "absent lexical evidence has no contribution");
+
+    using Field = double scalps::LexicalMatchValues::*;
+    using ScoreField = double scalps::LexicalFieldScore::*;
+    struct FieldCase {
+        Field match;
+        ScoreField score;
+        double expected;
+    };
+    const FieldCase fields[] = {
+        {&scalps::LexicalMatchValues::names,
+         &scalps::LexicalFieldScore::names, 6.0},
+        {&scalps::LexicalMatchValues::documentation,
+         &scalps::LexicalFieldScore::documentation, 4.0},
+        {&scalps::LexicalMatchValues::signature,
+         &scalps::LexicalFieldScore::signature, 3.0},
+        {&scalps::LexicalMatchValues::direct_calls,
+         &scalps::LexicalFieldScore::direct_calls, 2.0},
+        {&scalps::LexicalMatchValues::referenced_fields,
+         &scalps::LexicalFieldScore::referenced_fields, 2.0},
+        {&scalps::LexicalMatchValues::referenced_types,
+         &scalps::LexicalFieldScore::referenced_types, 2.0},
+        {&scalps::LexicalMatchValues::body,
+         &scalps::LexicalFieldScore::body, 0.5},
+        {&scalps::LexicalMatchValues::path,
+         &scalps::LexicalFieldScore::path, 0.25},
+    };
+    for (const auto &field : fields) {
+        candidate.evidence.lexical = {};
+        candidate.evidence.lexical.*field.match = 1.0;
+        const auto score = scalps::score_lexical_fields(candidate);
+        expect_near(score.*field.score, field.expected,
+                    "an isolated field receives its default weight");
+        expect_near(score.total(), field.expected,
+                    "an isolated field is the complete lexical total");
+    }
+}
+
+void test_weight_priorities() {
+    scalps::SearchCandidate candidate;
+    candidate.evidence.lexical.names = 1.0;
+    const auto name = scalps::score_lexical_fields(candidate);
+
+    candidate.evidence.lexical = {};
+    candidate.evidence.lexical.documentation = 1.0;
+    const auto documentation = scalps::score_lexical_fields(candidate);
+
+    candidate.evidence.lexical = {};
+    candidate.evidence.lexical.signature = 1.0;
+    const auto signature = scalps::score_lexical_fields(candidate);
+
+    candidate.evidence.lexical = {};
+    candidate.evidence.lexical.direct_calls = 1.0;
+    const auto relationship = scalps::score_lexical_fields(candidate);
+
+    candidate.evidence.lexical = {};
+    candidate.evidence.lexical.body = 1.0;
+    const auto body = scalps::score_lexical_fields(candidate);
+
+    candidate.evidence.lexical = {};
+    candidate.evidence.lexical.path = 1.0;
+    const auto path = scalps::score_lexical_fields(candidate);
+
+    expect(name.total() > documentation.total(),
+           "lexical name evidence outweighs documentation");
+    expect(documentation.total() > signature.total(),
+           "documentation outweighs signature evidence");
+    expect(signature.total() > relationship.total(),
+           "signature evidence outweighs relationship evidence");
+    expect(relationship.total() > body.total(),
+           "relationship evidence outweighs body evidence");
+    expect(body.total() > path.total(),
+           "body evidence outweighs path evidence");
+}
+
+void test_complete_definition_score() {
+    const auto query = scalps::analyze_query("set wrap mode");
+    scalps::SearchCandidate candidate;
+    candidate.definition.qualified_name = "Editor::SetWrapMode";
+    candidate.definition.unqualified_name = "SetWrapMode";
+    candidate.definition.identifier_tokens = {"editor", "set", "wrap",
+                                               "mode"};
+    candidate.evidence.identifier_token_matches = 3;
+    candidate.evidence.lexical.documentation = 0.5;
+    candidate.evidence.lexical.body = 2.0;
+
+    const auto score = scalps::score_definition(query, candidate);
+    expect_near(score.structural.total(), 10.0,
+                "the complete score preserves structural contributions");
+    expect_near(score.lexical.documentation, 2.0,
+                "the complete score preserves documentation contribution");
+    expect_near(score.lexical.body, 1.0,
+                "the complete score preserves body contribution");
+    expect_near(score.total(), 13.0,
+                "the complete total combines structural and lexical scores");
+}
+
+void test_ranking_configuration_version() {
+    const scalps::ScoreConfiguration configuration;
+    expect(configuration.version ==
+               scalps::current_ranking_configuration_version,
+           "the score configuration carries the current version");
+    expect(configuration.version == 2,
+           "weighted lexical fields change the ranking configuration");
+}
+
+} // namespace
+
+int main() {
+    test_each_field_uses_its_weight();
+    test_absent_and_isolated_fields();
+    test_weight_priorities();
+    test_complete_definition_score();
+    test_ranking_configuration_version();
+}
