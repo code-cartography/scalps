@@ -27,3 +27,17 @@ definitions.
 
 If scalps or its index is unavailable, incompatible, or clearly stale, briefly
 note that and fall back to the usual discovery tools.
+
+## Creating plans
+
+A roadmap phase should be broken down into sessions a coding agent will handle.
+
+At the beginning of a session, a plan should be created as a sequence of commits. Those commits should be made at the appropriate points during implementation.
+
+## Commits
+
+Commit messages should be hard-wrapped.
+
+## Documentation
+
+Do not hard-wrap documentation files (markdown).
