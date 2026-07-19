@@ -276,7 +276,7 @@ Verification: unit tests cover tokenization and each score component, repeated s
    body and path evidence lower weights. Test each field in isolation, combined
    scores, absent fields, and the ranking-configuration version change.
 
-7. `search: rank results reproducibly`
+7. `search: rank results reproducibly` ✅ Done
 
    Join query analysis, candidate retrieval, and scoring behind the search
    library interface. Sort by total score and then documented stable definition

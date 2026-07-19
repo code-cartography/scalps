@@ -1,6 +1,10 @@
 #include "scalps/search.hxx"
 
+#include "scalps/storage.hxx"
+
 #include <algorithm>
+#include <string>
+#include <utility>
 
 namespace scalps {
 namespace {
@@ -110,6 +114,67 @@ DefinitionScore score_definition(const QueryAnalysis &query,
         score_structural_name(query, candidate, configuration),
         score_lexical_fields(candidate, configuration),
     };
+}
+
+std::vector<SearchResult> search_definitions(const DefinitionStorage &storage,
+                                             std::string_view query,
+                                             std::size_t display_limit) {
+    const auto analysis = analyze_query(query);
+    if (analysis.normalized_tokens.empty()) {
+        throw SearchError("search query has no searchable tokens");
+    }
+
+    const auto identity = storage.index_identity();
+    if (!identity) {
+        throw SearchError("index is incomplete: identity metadata is missing");
+    }
+    if (identity->schema_version != storage_schema_version) {
+        throw SearchError("index schema version is incompatible: found " +
+                          std::to_string(identity->schema_version) +
+                          ", expected " +
+                          std::to_string(storage_schema_version));
+    }
+    if (identity->extractor_version != current_extractor_version) {
+        throw SearchError("index extractor version is incompatible: found " +
+                          std::to_string(identity->extractor_version) +
+                          ", expected " +
+                          std::to_string(current_extractor_version));
+    }
+    if (identity->ranking_configuration_version !=
+        current_ranking_configuration_version) {
+        throw SearchError(
+            "index ranking configuration version is incompatible: found " +
+            std::to_string(identity->ranking_configuration_version) +
+            ", expected " +
+            std::to_string(current_ranking_configuration_version));
+    }
+
+    if (display_limit == 0) {
+        return {};
+    }
+
+    const auto candidate_limit =
+        std::max(display_limit, default_search_candidate_limit);
+    auto candidates = storage.candidates(analysis, candidate_limit);
+    std::vector<SearchResult> results;
+    results.reserve(candidates.size());
+    for (auto &candidate : candidates) {
+        auto score = score_definition(analysis, candidate);
+        results.push_back({std::move(candidate.definition), std::move(score)});
+    }
+
+    std::sort(results.begin(), results.end(),
+              [](const SearchResult &left, const SearchResult &right) {
+                  if (left.score.total() != right.score.total()) {
+                      return left.score.total() > right.score.total();
+                  }
+                  return left.definition.identity() <
+                         right.definition.identity();
+              });
+    if (results.size() > display_limit) {
+        results.resize(display_limit);
+    }
+    return results;
 }
 
 } // namespace scalps

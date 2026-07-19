@@ -101,6 +101,17 @@ add_test(
     COMMAND scalps_lexical_ranking_test
 )
 
+add_executable(scalps_search_test
+    search_test.cxx
+)
+target_link_libraries(scalps_search_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_search
+    COMMAND scalps_search_test
+        ${CMAKE_CURRENT_BINARY_DIR}/search-test
+)
+
 add_executable(scalps_indexing_test
     indexing_test.cxx
 )

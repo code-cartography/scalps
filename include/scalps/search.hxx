@@ -4,10 +4,17 @@
 #include "scalps/text_analysis.hxx"
 
 #include <cstddef>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace scalps {
 
+class DefinitionStorage;
+
 inline constexpr int current_ranking_configuration_version = 2;
+inline constexpr std::size_t default_search_candidate_limit = 100;
 
 // Weights for structural and lexical evidence. Penalty weights are positive
 // magnitudes; the score record stores their contributions as negative values.
@@ -100,6 +107,18 @@ struct DefinitionScore {
     double total() const;
 };
 
+// One final result after candidate retrieval and weighted ranking. Keeping the
+// complete score record makes every contribution available to callers.
+struct SearchResult {
+    DefinitionRecord definition;
+    DefinitionScore score;
+};
+
+class SearchError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 StructuralNameScore score_structural_name(
     const QueryAnalysis &query, const SearchCandidate &candidate,
     const ScoreConfiguration &configuration = {});
@@ -111,5 +130,13 @@ LexicalFieldScore score_lexical_fields(
 DefinitionScore score_definition(const QueryAnalysis &query,
                                  const SearchCandidate &candidate,
                                  const ScoreConfiguration &configuration = {});
+
+// Analyze, retrieve, score, and rank definitions from one complete index.
+// Candidate retrieval considers at least default_search_candidate_limit
+// definitions, or display_limit when it is larger, before the display limit is
+// applied. Equal totals are ordered by stable DefinitionIdentity.
+std::vector<SearchResult> search_definitions(const DefinitionStorage &storage,
+                                             std::string_view query,
+                                             std::size_t display_limit);
 
 } // namespace scalps
