@@ -24,9 +24,9 @@ If the first search is weak, refine it once by using a more precise operation,
 adding the affected object or concern, or trying a likely identifier-shaped
 term.
 
-Read the score explanation when choosing between nearby results. Prefer strong
-name, operation, and signature contributions over a result supported only by
-body text.
+When choosing between nearby results, rerun the search with `-v` and read the
+score explanation. Prefer strong name, operation, and signature contributions
+over a result supported only by body text.
 
 After finding the likely definition, use ordinary repository tools to locate
 its callers, references, declarations, tests, configuration, and related

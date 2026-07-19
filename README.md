@@ -6,7 +6,7 @@ scalps is a local C++ definition search tool. It indexes functions and methods w
 
 Ordinary text search is excellent when you know the spelling you need. Search becomes harder when you know the operation but not its exact name, or when a subsystem contains many similar symbols such as `SetWrapMode`, `GetWrapMode`, and `SetWrapIndentMode`.
 
-scalps searches definitions rather than arbitrary text windows. It uses C++ identifier structure, operation words, signatures, documentation, resolved relationships, bodies, and paths to distinguish nearby candidates. Every result includes an exact source range and the score contributions that put it there.
+scalps searches definitions rather than arbitrary text windows. It uses C++ identifier structure, operation words, signatures, documentation, resolved relationships, bodies, and paths to distinguish nearby candidates. Every result includes an exact source range; verbose output includes the score contributions that put it there.
 
 scalps runs locally and does not require a model or remote service. It is experimental, currently supports C++ function and method definitions, and rebuilds its complete index on each indexing run.
 
@@ -70,15 +70,22 @@ scalps search --index /tmp/scalpel-editor.sqlite --limit 5 "set line wrap mode"
 
 ```text
 1. Scintilla::Internal::Editor::SetWrapMode  method  scintilla/src/EditorWrapping.cxx:48-55
+```
+
+The line contains the rank, qualified name, definition kind, project-relative
+file, and inclusive first and last source lines. A definition written on one
+line displays only that line.
+
+Pass `-v` or `--verbose` to include the total score and every nonzero
+contribution:
+
+```text
+1. Scintilla::Internal::Editor::SetWrapMode  method  scintilla/src/EditorWrapping.cxx:48-55
    score 31.56: identifier coverage 15.00, ordered identifier coverage 1.50, operation agreement 9.00, signature 3.64, referenced types 2.42
 ```
 
-The first line contains the rank, qualified name, definition kind,
-project-relative file, and inclusive first and last source lines. A definition
-written on one line displays only that line. The second line contains the total
-score and every nonzero contribution, making it possible to see whether a
-result won through its name, operation, signature, documentation,
-relationships, body, or path.
+The explanation makes it possible to see whether a result won through its name,
+operation, signature, documentation, relationships, body, or path.
 
 ## Writing useful queries
 
@@ -86,7 +93,7 @@ relationships, body, or path.
 - Add the object or concern: `set line wrap mode` is more specific than `set mode`.
 - Exact and identifier-shaped names work too: `SetWrapMode()` is analyzed with the same identifier rules used during indexing.
 - Query words are lowercased, CamelCase and snake_case are split, and only a deliberately small vocabulary is normalized. Current examples include `wrap` with `wrapping`, `find` with `search`, and `autocomplete` with the `AutoC` identifier abbreviation.
-- Do not assume general synonym or natural-language understanding. If a descriptive query is weak, try a likely identifier word or inspect the score explanation.
+- Do not assume general synonym or natural-language understanding. If a descriptive query is weak, try a likely identifier word or rerun the search with `--verbose` to inspect the score explanation.
 
 ## How it works
 

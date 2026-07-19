@@ -42,7 +42,7 @@ These ranks are tied to the recorded extractor and ranking versions. A future sc
 
 ## Evaluating a ranking defect
 
-When a useful query ranks poorly, record the query, expected qualified definition, actual rank, index versions, and score explanations for the leading candidates. Inspect whether the failure comes from candidate generation, identifier analysis, operation classification, structural scoring, lexical field balance, or tie-breaking before changing weights.
+When a useful query ranks poorly, rerun it with `--verbose` and record the query, expected qualified definition, actual rank, index versions, and score explanations for the leading candidates. Inspect whether the failure comes from candidate generation, identifier analysis, operation classification, structural scoring, lexical field balance, or tie-breaking before changing weights.
 
 Prefer structural corrections that improve a class of searches over special vocabulary. Add a narrow normalization rule only when the structural and field weighting are sound and a concrete naming convention still prevents the intended match. Avoid modifying the searched project's source or comments merely to influence the benchmark.
 

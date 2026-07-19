@@ -73,7 +73,7 @@ Coverage scaling prevents a name or signature matching only one query token from
 
 ## Final score and ordering
 
-The final score is the sum of every structural and lexical contribution. Search output preserves each nonzero component rather than reporting only an opaque total.
+The final score is the sum of every structural and lexical contribution. Verbose search output preserves each nonzero component rather than reporting only an opaque total.
 
 Candidates sort by descending total score. Equal totals sort by stable definition identity: Clang USR, project-relative file, and written begin byte offset. Insertion order does not affect results, and repeated searches against the same index produce identical order and score explanations.
 

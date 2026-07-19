@@ -36,13 +36,17 @@ void print_help(std::ostream &output) {
     output << "Usage:\n"
               "  scalps index [--compile-commands <path>] "
               "[--project-root <path>] [--index <path>]\n"
-              "  scalps search [--index <path>] [--limit <count>] <query>\n"
+              "  scalps search [--index <path>] [--limit <count>] "
+              "[-v|--verbose] <query>\n"
               "  scalps --help\n"
               "  scalps --version\n"
               "\n"
               "Commands:\n"
               "  index   Index C++ definitions from a compilation database.\n"
               "  search  Search the indexed definitions.\n"
+              "\n"
+              "Search options:\n"
+              "  -v, --verbose  Include score explanations.\n"
               "\n"
               "Defaults:\n"
               "  compilation database: "
@@ -355,7 +359,7 @@ std::string format_score(double score, bool preserve_tiny = false) {
 }
 
 void print_search_result(std::ostream &output, std::size_t rank,
-                         const SearchResult &result) {
+                         const SearchResult &result, bool verbose) {
     const auto &definition = result.definition;
     const auto &range = definition.source_range;
     const auto last_line =
@@ -368,7 +372,11 @@ void print_search_result(std::ostream &output, std::size_t rank,
     if (last_line != range.begin.line) {
         output << '-' << last_line;
     }
-    output << "\n   score " << format_score(result.score.total());
+    output << '\n';
+    if (!verbose) {
+        return;
+    }
+    output << "   score " << format_score(result.score.total());
 
     std::vector<std::pair<std::string_view, double>> contributions{
         {"exact qualified name", result.score.structural.exact_qualified_name},
@@ -491,6 +499,7 @@ int run_search(const std::vector<std::string_view> &arguments,
                std::ostream &output, std::ostream &error) {
     std::filesystem::path index{std::string(default_index)};
     std::size_t display_limit = default_display_limit;
+    bool verbose = false;
     std::vector<std::string_view> query_parts;
 
     for (std::size_t position = 0; position < arguments.size(); ++position) {
@@ -514,6 +523,10 @@ int run_search(const std::vector<std::string_view> &arguments,
                 return report_error(error, "invalid search limit '" +
                                                std::string(value) + "'");
             }
+            continue;
+        }
+        if (argument == "-v" || argument == "--verbose") {
+            verbose = true;
             continue;
         }
         if (argument.size() >= 2 && argument.substr(0, 2) == "--") {
@@ -545,7 +558,8 @@ int run_search(const std::vector<std::string_view> &arguments,
             return complete_status;
         }
         for (std::size_t position = 0; position < results.size(); ++position) {
-            print_search_result(output, position + 1, results[position]);
+            print_search_result(output, position + 1, results[position],
+                                verbose);
         }
         return complete_status;
     } catch (const std::exception &search_error) {

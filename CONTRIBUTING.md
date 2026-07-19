@@ -36,7 +36,7 @@ Documentation in this repository is intentionally not hard-wrapped. Keep each pr
 
 ## Ranking changes
 
-Start with a concrete query, expected qualified definition, actual rank, and score explanations for the leading results. Determine whether the defect is candidate retrieval, token analysis, operation classification, structural scoring, lexical weighting, or stable ordering before changing the score configuration.
+Start with a concrete query, expected qualified definition, actual rank, and score explanations from a `--verbose` search for the leading results. Determine whether the defect is candidate retrieval, token analysis, operation classification, structural scoring, lexical weighting, or stable ordering before changing the score configuration.
 
 Prefer structural corrections over vocabulary additions. If vocabulary is still required, keep the rule narrow and support it with a real search case. Add focused tests for the changed component and a compact ranking fixture when the defect depends on realistic competitors.
 
