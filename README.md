@@ -225,7 +225,7 @@ Verification: unit tests cover tokenization and each score component, repeated s
 
 #### Phase 2 commit plan
 
-1. `search: define shared query and identifier analysis`
+1. `search: define shared query and identifier analysis` ✅ Done
 
    Add one text-analysis module used by indexing and search. Specify and test
    lowercasing, plain-word tokenization, C++ qualifier and operator handling,
@@ -234,7 +234,7 @@ Verification: unit tests cover tokenization and each score component, repeated s
    its ordered normalized tokens so later diagnostics can show what was
    searched without giving indexing and querying different splitting rules.
 
-2. `index: populate normalized identifier tokens`
+2. `index: populate normalized identifier tokens` ✅ Done
 
    Apply the shared identifier analysis to every merged definition before it is
    stored, replacing the Phase 1 empty-token placeholder. Keep token order and
@@ -242,7 +242,7 @@ Verification: unit tests cover tokenization and each score component, repeated s
    records change, and extend indexing and storage round-trip tests with
    qualified, CamelCase, snake_case, acronym, and operator names.
 
-3. `storage: add the field-aware FTS5 index`
+3. `storage: add the field-aware FTS5 index` ✅ Done
 
    Bump the schema version and add an FTS5 table whose columns keep names,
    documentation, signatures, relationship names, bodies, and paths distinct.
@@ -250,7 +250,7 @@ Verification: unit tests cover tokenization and each score component, repeated s
    and identifier-token tables, fail clearly when SQLite lacks FTS5, and test
    replacement, rollback, stale-row removal, and schema-version rejection.
 
-4. `search: retrieve structural and lexical candidates`
+4. `search: retrieve structural and lexical candidates` ✅ Done
 
    Add storage queries whose candidate set is the deterministic union of exact
    qualified or unqualified names, identifier-token coverage, and field-aware

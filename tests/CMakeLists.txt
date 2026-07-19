@@ -70,6 +70,17 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/storage-test/index.sqlite
 )
 
+add_executable(scalps_candidate_retrieval_test
+    candidate_retrieval_test.cxx
+)
+target_link_libraries(scalps_candidate_retrieval_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_candidate_retrieval
+    COMMAND scalps_candidate_retrieval_test
+        ${CMAKE_CURRENT_BINARY_DIR}/candidate-retrieval-test/index.sqlite
+)
+
 add_executable(scalps_indexing_test
     indexing_test.cxx
 )

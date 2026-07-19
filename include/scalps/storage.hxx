@@ -1,6 +1,8 @@
 #pragma once
 
 #include "scalps/definition.hxx"
+#include "scalps/search.hxx"
+#include "scalps/text_analysis.hxx"
 
 #include <filesystem>
 #include <memory>
@@ -73,6 +75,13 @@ public:
     void replace_index(const std::vector<DefinitionRecord> &records,
                        const IndexIdentity &identity);
     std::vector<DefinitionRecord> definitions() const;
+    // Returns the deterministic union of exact-name, identifier-token, and
+    // field-aware FTS matches. Each source may contribute up to max_candidates
+    // before the merged pool is deduplicated and capped. Pre-ranking order is
+    // exact qualified name, exact unqualified name, identifier match count,
+    // combined lexical strength, then stable definition identity.
+    std::vector<SearchCandidate> candidates(const QueryAnalysis &query,
+                                            std::size_t max_candidates) const;
     // Returns nullopt for a database whose schema exists but which has not yet
     // received a complete index. Partial identity metadata is an error.
     std::optional<IndexIdentity> index_identity() const;

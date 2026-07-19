@@ -2,11 +2,14 @@
 
 #include <sqlite3.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -596,15 +599,39 @@ void insert_list(sqlite3 *database, sqlite3_int64 definition_id,
     }
 }
 
+std::string placeholders(std::size_t count) {
+    std::string result;
+    for (std::size_t index = 0; index < count; ++index) {
+        if (index != 0) {
+            result.push_back(',');
+        }
+        result.push_back('?');
+    }
+    return result;
+}
+
 void load_evidence(
     sqlite3 *database, std::string_view table, std::string_view value_column,
     const std::unordered_map<sqlite3_int64, std::size_t> &record_indices,
     std::vector<DefinitionRecord> &records,
-    std::vector<std::string> DefinitionRecord::*field) {
+    std::vector<std::string> DefinitionRecord::*field,
+    const std::vector<sqlite3_int64> *selected_ids = nullptr) {
     const auto sql = "SELECT definition_id, ordinal, " +
                      std::string(value_column) + " FROM " + std::string(table) +
+                     (selected_ids == nullptr
+                          ? std::string{}
+                          : " WHERE definition_id IN (" +
+                                placeholders(selected_ids->size()) + ")") +
                      " ORDER BY definition_id, ordinal";
     auto statement = prepare(database, sql, "read definition evidence");
+    if (selected_ids != nullptr) {
+        for (std::size_t index = 0; index < selected_ids->size(); ++index) {
+            check(database, "bind selected definition evidence owner",
+                  sqlite3_bind_int64(statement.get(),
+                                     static_cast<int>(index + 1),
+                                     (*selected_ids)[index]));
+        }
+    }
     for (;;) {
         const auto code = sqlite3_step(statement.get());
         if (code == SQLITE_DONE) {
@@ -629,6 +656,296 @@ void load_evidence(
         (records[record->second].*field)
             .push_back(column_text(database, statement.get(), 2,
                                    "read definition evidence"));
+    }
+}
+
+struct LoadedDefinitions {
+    std::vector<DefinitionRecord> records;
+    std::unordered_map<sqlite3_int64, std::size_t> record_indices;
+};
+
+LoadedDefinitions
+load_definitions(sqlite3 *database,
+                 const std::vector<sqlite3_int64> *selected_ids = nullptr) {
+    LoadedDefinitions loaded;
+    if (selected_ids != nullptr && selected_ids->empty()) {
+        return loaded;
+    }
+
+    auto sql = std::string(
+        "SELECT id, usr, kind, qualified_name, unqualified_name, signature, "
+        "documentation, source_file, begin_line, begin_column, "
+        "begin_byte_offset, end_line, end_column, end_byte_offset, body "
+        "FROM definitions");
+    if (selected_ids != nullptr) {
+        sql += " WHERE id IN (" + placeholders(selected_ids->size()) + ')';
+    }
+    sql += " ORDER BY usr, source_file, begin_byte_offset";
+    auto statement = prepare(database, sql, "read definitions");
+    if (selected_ids != nullptr) {
+        for (std::size_t index = 0; index < selected_ids->size(); ++index) {
+            check(database, "bind selected definition owner",
+                  sqlite3_bind_int64(statement.get(),
+                                     static_cast<int>(index + 1),
+                                     (*selected_ids)[index]));
+        }
+    }
+
+    for (;;) {
+        const auto code = sqlite3_step(statement.get());
+        if (code == SQLITE_DONE) {
+            break;
+        }
+        if (code != SQLITE_ROW) {
+            throw_error(database, "read definitions", code);
+        }
+
+        const auto id = sqlite3_column_int64(statement.get(), 0);
+        DefinitionRecord record;
+        record.usr =
+            column_text(database, statement.get(), 1, "read definition USR");
+        record.kind = parse_kind(
+            column_text(database, statement.get(), 2, "read definition kind"));
+        record.qualified_name =
+            column_text(database, statement.get(), 3, "read qualified name");
+        record.unqualified_name =
+            column_text(database, statement.get(), 4, "read unqualified name");
+        record.signature =
+            column_text(database, statement.get(), 5, "read signature");
+        record.documentation =
+            column_text(database, statement.get(), 6, "read documentation");
+        record.source_range.file =
+            column_text(database, statement.get(), 7, "read source file");
+        record.source_range.begin.line =
+            column_size(statement.get(), 8, "read begin line");
+        record.source_range.begin.column =
+            column_size(statement.get(), 9, "read begin column");
+        record.source_range.begin.byte_offset =
+            column_size(statement.get(), 10, "read begin byte offset");
+        record.source_range.end.line =
+            column_size(statement.get(), 11, "read end line");
+        record.source_range.end.column =
+            column_size(statement.get(), 12, "read end column");
+        record.source_range.end.byte_offset =
+            column_size(statement.get(), 13, "read end byte offset");
+        record.body = column_text(database, statement.get(), 14, "read body");
+        loaded.record_indices.emplace(id, loaded.records.size());
+        loaded.records.push_back(std::move(record));
+    }
+    statement.reset();
+
+    load_evidence(database, "identifier_tokens", "token", loaded.record_indices,
+                  loaded.records, &DefinitionRecord::identifier_tokens,
+                  selected_ids);
+    load_evidence(database, "direct_calls", "name", loaded.record_indices,
+                  loaded.records, &DefinitionRecord::direct_calls,
+                  selected_ids);
+    load_evidence(database, "referenced_fields", "name", loaded.record_indices,
+                  loaded.records, &DefinitionRecord::referenced_fields,
+                  selected_ids);
+    load_evidence(database, "referenced_types", "name", loaded.record_indices,
+                  loaded.records, &DefinitionRecord::referenced_types,
+                  selected_ids);
+    return loaded;
+}
+
+std::string_view trim_ascii_space(std::string_view text) {
+    const auto is_space = [](char character) {
+        return character == ' ' || character == '\t' || character == '\n' ||
+               character == '\r' || character == '\f' || character == '\v';
+    };
+    while (!text.empty() && is_space(text.front())) {
+        text.remove_prefix(1);
+    }
+    while (!text.empty() && is_space(text.back())) {
+        text.remove_suffix(1);
+    }
+    return text;
+}
+
+using CandidateMap = std::map<sqlite3_int64, CandidateEvidence>;
+
+void retrieve_exact_names(sqlite3 *database, std::string_view original_query,
+                          std::size_t limit, CandidateMap &matches) {
+    const auto name = trim_ascii_space(original_query);
+    if (name.empty() || limit == 0) {
+        return;
+    }
+    auto statement =
+        prepare(database,
+                "WITH query(value) AS (VALUES (?)) "
+                "SELECT d.id, d.qualified_name = query.value COLLATE NOCASE, "
+                "d.unqualified_name = query.value COLLATE NOCASE "
+                "FROM definitions AS d, query "
+                "WHERE d.qualified_name = query.value COLLATE NOCASE "
+                "OR d.unqualified_name = query.value COLLATE NOCASE "
+                "ORDER BY 2 DESC, 3 DESC, d.usr, d.source_file, "
+                "d.begin_byte_offset LIMIT ?",
+                "prepare exact-name candidate retrieval");
+    bind_text(database, statement.get(), 1, name, "bind exact-name query");
+    bind_integer(database, statement.get(), 2, limit,
+                 "bind exact-name candidate limit");
+    for (;;) {
+        const auto code = sqlite3_step(statement.get());
+        if (code == SQLITE_DONE) {
+            return;
+        }
+        if (code != SQLITE_ROW) {
+            throw_error(database, "retrieve exact-name candidates", code);
+        }
+        auto &evidence = matches[sqlite3_column_int64(statement.get(), 0)];
+        evidence.exact_qualified_name = sqlite3_column_int(statement.get(), 1);
+        evidence.exact_unqualified_name =
+            sqlite3_column_int(statement.get(), 2);
+    }
+}
+
+void retrieve_identifier_tokens(sqlite3 *database,
+                                const std::vector<std::string> &tokens,
+                                std::size_t limit, CandidateMap &matches) {
+    if (tokens.empty() || limit == 0) {
+        return;
+    }
+    std::string rows;
+    for (std::size_t index = 0; index < tokens.size(); ++index) {
+        if (index != 0) {
+            rows.push_back(',');
+        }
+        rows += "(?)";
+    }
+    const auto sql = "WITH query_tokens(token) AS (VALUES " + rows +
+                     "), query_counts AS ("
+                     "SELECT token, count(*) AS token_count FROM query_tokens "
+                     "GROUP BY token), definition_counts AS ("
+                     "SELECT definition_id, token, count(*) AS token_count "
+                     "FROM identifier_tokens GROUP BY definition_id, token) "
+                     "SELECT dc.definition_id, "
+                     "sum(min(dc.token_count, qc.token_count)) AS matches "
+                     "FROM definition_counts AS dc "
+                     "JOIN query_counts AS qc ON qc.token = dc.token "
+                     "JOIN definitions AS d ON d.id = dc.definition_id "
+                     "GROUP BY dc.definition_id "
+                     "ORDER BY matches DESC, d.usr, d.source_file, "
+                     "d.begin_byte_offset LIMIT ?";
+
+    auto statement =
+        prepare(database, sql, "prepare identifier candidate retrieval");
+    int position = 1;
+    for (const auto &token : tokens) {
+        bind_text(database, statement.get(), position++, token,
+                  "bind identifier query token");
+    }
+    bind_integer(database, statement.get(), position, limit,
+                 "bind identifier candidate limit");
+    for (;;) {
+        const auto code = sqlite3_step(statement.get());
+        if (code == SQLITE_DONE) {
+            return;
+        }
+        if (code != SQLITE_ROW) {
+            throw_error(database, "retrieve identifier candidates", code);
+        }
+        matches[sqlite3_column_int64(statement.get(), 0)]
+            .identifier_token_matches =
+            column_size(statement.get(), 1, "read identifier token matches");
+    }
+}
+
+bool fts_searchable(std::string_view token) {
+    return std::any_of(token.begin(), token.end(), [](char character) {
+        return (character >= 'a' && character <= 'z') ||
+               (character >= '0' && character <= '9');
+    });
+}
+
+std::string quote_fts_token(std::string_view token) {
+    std::string quoted{"\""};
+    for (const auto character : token) {
+        quoted.push_back(character);
+        if (character == '"') {
+            quoted.push_back('"');
+        }
+    }
+    quoted.push_back('"');
+    return quoted;
+}
+
+std::string build_fts_expression(const std::vector<std::string> &tokens) {
+    std::set<std::string> unique_tokens;
+    std::string expression;
+    for (const auto &token : tokens) {
+        if (!fts_searchable(token) || !unique_tokens.insert(token).second) {
+            continue;
+        }
+        if (!expression.empty()) {
+            expression += " OR ";
+        }
+        expression += quote_fts_token(token);
+    }
+    return expression;
+}
+
+double column_number(sqlite3_stmt *statement, int column,
+                     std::string_view operation) {
+    const auto type = sqlite3_column_type(statement, column);
+    if (type != SQLITE_FLOAT && type != SQLITE_INTEGER) {
+        throw StorageError(SQLITE_MISMATCH,
+                           std::string(operation) +
+                               " failed: expected a numeric column");
+    }
+    return sqlite3_column_double(statement, column);
+}
+
+void retrieve_fts(sqlite3 *database, const std::vector<std::string> &tokens,
+                  std::size_t limit, CandidateMap &matches) {
+    const auto expression = build_fts_expression(tokens);
+    if (expression.empty() || limit == 0) {
+        return;
+    }
+    auto statement =
+        prepare(database,
+                "SELECT f.rowid, "
+                "-bm25(definition_fts, 1,0,0,0,0,0,0,0), "
+                "-bm25(definition_fts, 0,1,0,0,0,0,0,0), "
+                "-bm25(definition_fts, 0,0,1,0,0,0,0,0), "
+                "-bm25(definition_fts, 0,0,0,1,0,0,0,0), "
+                "-bm25(definition_fts, 0,0,0,0,1,0,0,0), "
+                "-bm25(definition_fts, 0,0,0,0,0,1,0,0), "
+                "-bm25(definition_fts, 0,0,0,0,0,0,1,0), "
+                "-bm25(definition_fts, 0,0,0,0,0,0,0,1) "
+                "FROM definition_fts AS f "
+                "JOIN definitions AS d ON d.id = f.rowid "
+                "WHERE definition_fts MATCH ? "
+                "ORDER BY bm25(definition_fts), d.usr, d.source_file, "
+                "d.begin_byte_offset LIMIT ?",
+                "prepare FTS candidate retrieval");
+    bind_text(database, statement.get(), 1, expression,
+              "bind FTS candidate expression");
+    bind_integer(database, statement.get(), 2, limit,
+                 "bind FTS candidate limit");
+    for (;;) {
+        const auto code = sqlite3_step(statement.get());
+        if (code == SQLITE_DONE) {
+            return;
+        }
+        if (code != SQLITE_ROW) {
+            throw_error(database, "retrieve FTS candidates", code);
+        }
+        auto &lexical =
+            matches[sqlite3_column_int64(statement.get(), 0)].lexical;
+        lexical.names = column_number(statement.get(), 1, "read name match");
+        lexical.documentation =
+            column_number(statement.get(), 2, "read documentation match");
+        lexical.signature =
+            column_number(statement.get(), 3, "read signature match");
+        lexical.direct_calls =
+            column_number(statement.get(), 4, "read direct-call match");
+        lexical.referenced_fields =
+            column_number(statement.get(), 5, "read referenced-field match");
+        lexical.referenced_types =
+            column_number(statement.get(), 6, "read referenced-type match");
+        lexical.body = column_number(statement.get(), 7, "read body match");
+        lexical.path = column_number(statement.get(), 8, "read path match");
     }
 }
 
@@ -788,69 +1105,86 @@ void DefinitionStorage::replace_index(
 }
 
 std::vector<DefinitionRecord> DefinitionStorage::definitions() const {
-    auto *database = implementation_->database();
-    auto statement = prepare(database,
-                             "SELECT id, usr, kind, qualified_name, "
-                             "unqualified_name, signature, documentation, "
-                             "source_file, begin_line, begin_column, "
-                             "begin_byte_offset, end_line, end_column, "
-                             "end_byte_offset, body FROM definitions "
-                             "ORDER BY usr, source_file, begin_byte_offset",
-                             "read definitions");
-    std::vector<DefinitionRecord> records;
-    std::unordered_map<sqlite3_int64, std::size_t> record_indices;
-    for (;;) {
-        const auto code = sqlite3_step(statement.get());
-        if (code == SQLITE_DONE) {
-            break;
-        }
-        if (code != SQLITE_ROW) {
-            throw_error(database, "read definitions", code);
-        }
+    return load_definitions(implementation_->database()).records;
+}
 
-        const auto id = sqlite3_column_int64(statement.get(), 0);
-        DefinitionRecord record;
-        record.usr =
-            column_text(database, statement.get(), 1, "read definition USR");
-        record.kind = parse_kind(
-            column_text(database, statement.get(), 2, "read definition kind"));
-        record.qualified_name =
-            column_text(database, statement.get(), 3, "read qualified name");
-        record.unqualified_name =
-            column_text(database, statement.get(), 4, "read unqualified name");
-        record.signature =
-            column_text(database, statement.get(), 5, "read signature");
-        record.documentation =
-            column_text(database, statement.get(), 6, "read documentation");
-        record.source_range.file =
-            column_text(database, statement.get(), 7, "read source file");
-        record.source_range.begin.line =
-            column_size(statement.get(), 8, "read begin line");
-        record.source_range.begin.column =
-            column_size(statement.get(), 9, "read begin column");
-        record.source_range.begin.byte_offset =
-            column_size(statement.get(), 10, "read begin byte offset");
-        record.source_range.end.line =
-            column_size(statement.get(), 11, "read end line");
-        record.source_range.end.column =
-            column_size(statement.get(), 12, "read end column");
-        record.source_range.end.byte_offset =
-            column_size(statement.get(), 13, "read end byte offset");
-        record.body = column_text(database, statement.get(), 14, "read body");
-        record_indices.emplace(id, records.size());
-        records.push_back(std::move(record));
+std::vector<SearchCandidate>
+DefinitionStorage::candidates(const QueryAnalysis &query,
+                              std::size_t max_candidates) const {
+    if (max_candidates == 0) {
+        return {};
     }
-    statement.reset();
 
-    load_evidence(database, "identifier_tokens", "token", record_indices,
-                  records, &DefinitionRecord::identifier_tokens);
-    load_evidence(database, "direct_calls", "name", record_indices, records,
-                  &DefinitionRecord::direct_calls);
-    load_evidence(database, "referenced_fields", "name", record_indices,
-                  records, &DefinitionRecord::referenced_fields);
-    load_evidence(database, "referenced_types", "name", record_indices, records,
-                  &DefinitionRecord::referenced_types);
-    return records;
+    auto *database = implementation_->database();
+    CandidateMap matches;
+    retrieve_exact_names(database, query.original_query, max_candidates,
+                         matches);
+    retrieve_identifier_tokens(database, query.normalized_tokens,
+                               max_candidates, matches);
+    retrieve_fts(database, query.normalized_tokens, max_candidates, matches);
+
+    std::vector<std::pair<sqlite3_int64, CandidateEvidence>> ordered(
+        matches.begin(), matches.end());
+    std::vector<sqlite3_int64> merged_ids;
+    merged_ids.reserve(ordered.size());
+    for (const auto &[id, unused] : ordered) {
+        (void)unused;
+        merged_ids.push_back(id);
+    }
+    auto loaded = load_definitions(database, &merged_ids);
+
+    std::map<sqlite3_int64, DefinitionIdentity> identities;
+    for (const auto &[id, unused] : ordered) {
+        (void)unused;
+        const auto record = loaded.record_indices.find(id);
+        if (record == loaded.record_indices.end()) {
+            throw StorageError(SQLITE_CORRUPT,
+                               "read candidate identity failed: definition "
+                               "does not exist");
+        }
+        identities.emplace(id, loaded.records[record->second].identity());
+    }
+    std::sort(ordered.begin(), ordered.end(),
+              [&identities](const auto &left, const auto &right) {
+                  const auto &left_evidence = left.second;
+                  const auto &right_evidence = right.second;
+                  if (left_evidence.exact_qualified_name !=
+                      right_evidence.exact_qualified_name) {
+                      return left_evidence.exact_qualified_name;
+                  }
+                  if (left_evidence.exact_unqualified_name !=
+                      right_evidence.exact_unqualified_name) {
+                      return left_evidence.exact_unqualified_name;
+                  }
+                  if (left_evidence.identifier_token_matches !=
+                      right_evidence.identifier_token_matches) {
+                      return left_evidence.identifier_token_matches >
+                             right_evidence.identifier_token_matches;
+                  }
+                  if (left_evidence.lexical.total() !=
+                      right_evidence.lexical.total()) {
+                      return left_evidence.lexical.total() >
+                             right_evidence.lexical.total();
+                  }
+                  return identities.at(left.first) < identities.at(right.first);
+              });
+    if (ordered.size() > max_candidates) {
+        ordered.resize(max_candidates);
+    }
+
+    std::vector<SearchCandidate> candidates;
+    candidates.reserve(ordered.size());
+    for (auto &[id, evidence] : ordered) {
+        const auto record = loaded.record_indices.find(id);
+        if (record == loaded.record_indices.end()) {
+            throw StorageError(SQLITE_CORRUPT,
+                               "read candidate failed: definition does not "
+                               "exist");
+        }
+        candidates.push_back(
+            {std::move(loaded.records[record->second]), std::move(evidence)});
+    }
+    return candidates;
 }
 
 std::optional<IndexIdentity> DefinitionStorage::index_identity() const {
