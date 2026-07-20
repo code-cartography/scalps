@@ -89,11 +89,13 @@ The detailed index identity describes the generation that produced the results. 
 
 The index identity and scores are diagnostic data. Score values can change when the index, query, or ranking configuration changes and should not be displayed as user-facing measurements.
 
-The whitespace in these examples is only for readability. Object field order and insignificant whitespace are not part of the format. Consumers must ignore fields they do not recognize.
+The whitespace in these examples is only for readability. Object field order, insignificant whitespace, and the choice of valid JSON escape spelling are not part of the format. Consumers must compare decoded strings and must ignore fields they do not recognize.
 
 A reusable compact version 1 document is checked in at [`fixtures/search-response-v1.json`](fixtures/search-response-v1.json). It is intended for editor and automation development. Its query, definition name, path, source positions, and rank are illustrative; they vary with the indexed project and result set. The required fields, their types, the stable definition-kind spelling, the one-based rank, and the position and range conventions are version 1 format guarantees.
 
 ## Required fields and types
+
+Every field listed in this section is required whenever its compact or verbose form applies. Version 1 has no optional fields: `source_revision` remains present with JSON `null` when its value is unavailable.
 
 Every version 1 document has these required top-level fields:
 
@@ -118,6 +120,12 @@ Verbose output adds these fields:
 The verbose `structural` score object always contains the finite number fields `exact_qualified_name`, `exact_unqualified_name`, `name_prefix`, `identifier_coverage`, `qualifier_coverage`, `ordered_identifier_coverage`, `unsupported_identifier_tokens`, `operation_agreement`, and `operation_disagreement`. The verbose `lexical` score object always contains the finite number fields `names`, `documentation`, `signature`, `direct_calls`, `referenced_fields`, `referenced_types`, `body`, and `path`. Zero and negative contributions are included. Scores retain the stored `double` precision and are not rounded to the human display precision.
 
 All paths are normalized project-relative paths using forward slashes with no `.` or `..` components. Lines and columns are one-based and count bytes rather than Unicode characters. Verbose byte offsets are zero-based and count bytes. The source range is half-open: `begin` identifies the first byte and `end` identifies the byte immediately after the definition's final token. All sizes and offsets are represented as unsigned 64-bit JSON integer values.
+
+## Version 1 compatibility policy
+
+Producers may add fields to version 1 objects without increasing `schema_version`. Consumers must ignore unknown fields at every object level so that these additions remain compatible. Producers may not remove or rename a required field, change a field's JSON type or meaning, or require new consumer behavior while reporting version 1. Any of those changes requires a new output schema version.
+
+The top-level `schema_version` belongs only to this JSON search format. It changes independently from `storage_schema_version`, `extractor_version`, and `ranking_configuration_version`: an index layout, extraction-rule, or ranking-configuration change does not by itself change the output schema version, and an output schema change does not assign new values to those index versions.
 
 ## Streams and errors
 
