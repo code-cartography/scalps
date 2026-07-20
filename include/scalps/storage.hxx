@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scalps/definition.hxx"
+#include "scalps/index_manifest.hxx"
 #include "scalps/search.hxx"
 #include "scalps/text_analysis.hxx"
 
@@ -13,7 +14,7 @@
 
 namespace scalps {
 
-inline constexpr int storage_schema_version = 3;
+inline constexpr int storage_schema_version = 4;
 inline constexpr int current_extractor_version = 4;
 
 // Identifies the inputs and code that produced one complete index. An absent
@@ -82,7 +83,8 @@ public:
     // Replaces definitions and index identity in one transaction. The caller
     // must finish extraction and merging before invoking this operation.
     void replace_index(const std::vector<DefinitionRecord> &records,
-                       const IndexIdentity &identity);
+                       const IndexIdentity &identity,
+                       const IndexInputManifest &manifest = {});
     std::vector<DefinitionRecord> definitions() const;
     // Returns the deterministic union of exact-name, identifier-token, and
     // field-aware FTS matches. Each source may contribute up to max_candidates
@@ -94,6 +96,7 @@ public:
     // Returns nullopt for a database whose schema exists but which has not yet
     // received a complete index. Partial identity metadata is an error.
     std::optional<IndexIdentity> index_identity() const;
+    IndexInputManifest input_manifest() const;
     int schema_version() const;
 
 private:

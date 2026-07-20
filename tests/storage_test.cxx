@@ -47,6 +47,17 @@ scalps::IndexIdentity make_identity(std::string hash = "sha256:old-hash") {
     return identity;
 }
 
+scalps::IndexInputManifest make_manifest(std::string command_hash =
+                                             "sha256:command") {
+    scalps::IndexInputManifest manifest;
+    manifest.translation_units.push_back(
+        {"src/editor.cxx",
+         std::move(command_hash),
+         {{scalps::InputPathKind::project, "include/editor.hxx",
+           "sha256:header"}}});
+    return manifest;
+}
+
 void expect_equal(const scalps::DefinitionRecord &actual,
                   const scalps::DefinitionRecord &expected,
                   std::string_view message) {
@@ -245,19 +256,22 @@ void test_complete_index_replacement(const std::filesystem::path &path) {
 
     {
         scalps::DefinitionStorage storage(path);
-        storage.replace_index({old_record}, old_identity);
+        storage.replace_index({old_record}, old_identity, make_manifest());
         expect(storage.definitions() ==
                    std::vector<scalps::DefinitionRecord>{old_record},
                "the first replacement stores definitions");
         expect(storage.index_identity() == old_identity,
                "the first replacement stores complete identity metadata");
 
-        storage.replace_index({new_record}, new_identity);
+        const auto new_manifest = make_manifest("sha256:new-command");
+        storage.replace_index({new_record}, new_identity, new_manifest);
         expect(storage.definitions() ==
                    std::vector<scalps::DefinitionRecord>{new_record},
                "replacement removes stale definitions and evidence");
         expect(storage.index_identity() == new_identity,
                "replacement changes identity with definitions");
+        expect(storage.input_manifest() == new_manifest,
+               "replacement stores the complete input manifest");
         expect(fts_match_count(path, "names", "setWrapMode") == 0,
                "replacement removes stale FTS5 terms");
         expect(fts_match_count(path, "names", "replacement") == 1,
@@ -272,6 +286,9 @@ void test_complete_index_replacement(const std::filesystem::path &path) {
            "replacement definitions survive reopening");
     expect(reopened.index_identity() == new_identity,
            "replacement identity survives reopening");
+    expect(reopened.input_manifest() ==
+               make_manifest("sha256:new-command"),
+           "replacement input manifest survives reopening");
 }
 
 void test_empty_replacement_and_optional_revision(

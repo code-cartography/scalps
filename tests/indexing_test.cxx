@@ -144,7 +144,7 @@ void test_identity(const fs::path &directory) {
     const auto identity = scalps::make_index_identity(database, directory);
     expect(identity.extractor_version == 4,
            "identity records the current definition extractor version");
-    expect(identity.schema_version == 3 &&
+    expect(identity.schema_version == 4 &&
                identity.ranking_configuration_version ==
                    scalps::current_ranking_configuration_version,
            "the extractor bump leaves schema and ranking versions unchanged");

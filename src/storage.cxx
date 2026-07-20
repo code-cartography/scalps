@@ -246,6 +246,21 @@ CREATE TABLE referenced_types (
     name TEXT NOT NULL,
     PRIMARY KEY (definition_id, ordinal)
 );
+CREATE TABLE translation_units (
+    id INTEGER PRIMARY KEY,
+    ordinal INTEGER NOT NULL UNIQUE CHECK (ordinal >= 0),
+    project_file TEXT NOT NULL,
+    command_hash TEXT NOT NULL
+);
+CREATE TABLE translation_unit_dependencies (
+    translation_unit_id INTEGER NOT NULL
+        REFERENCES translation_units(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+    path_kind TEXT NOT NULL CHECK (path_kind IN ('project', 'external')),
+    path TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    PRIMARY KEY (translation_unit_id, ordinal)
+);
 CREATE VIRTUAL TABLE definition_fts USING fts5(
     names,
     documentation,
@@ -272,6 +287,8 @@ constexpr std::string_view compilation_database_hash_key =
 constexpr std::string_view ranking_configuration_version_key =
     "ranking_configuration_version";
 constexpr std::string_view source_revision_key = "source_revision";
+constexpr std::string_view input_manifest_version_key =
+    "input_manifest_version";
 
 bool database_has_schema(sqlite3 *database) {
     auto statement =
@@ -428,7 +445,8 @@ std::optional<IndexIdentity> read_index_identity(sqlite3 *database) {
         if (key != extractor_version_key &&
             key != compilation_database_hash_key &&
             key != ranking_configuration_version_key &&
-            key != source_revision_key) {
+            key != source_revision_key &&
+            key != input_manifest_version_key) {
             throw StorageError(SQLITE_SCHEMA,
                                "read index identity failed: unknown metadata "
                                "key '" +
@@ -501,6 +519,29 @@ void validate_index_identity(const IndexIdentity &identity) {
     }
 }
 
+void validate_input_manifest(const IndexInputManifest &manifest) {
+    if (manifest.version != current_input_manifest_version) {
+        throw StorageError(
+            SQLITE_MISMATCH,
+            "replace index failed: input manifest version is incompatible");
+    }
+    for (const auto &translation_unit : manifest.translation_units) {
+        if (translation_unit.project_file.empty() ||
+            translation_unit.command_hash.empty()) {
+            throw StorageError(
+                SQLITE_MISMATCH,
+                "replace index failed: translation-unit input is incomplete");
+        }
+        for (const auto &dependency : translation_unit.dependencies) {
+            if (dependency.path.empty() || dependency.content_hash.empty()) {
+                throw StorageError(
+                    SQLITE_MISMATCH,
+                    "replace index failed: dependency input is incomplete");
+            }
+        }
+    }
+}
+
 void insert_metadata(sqlite3 *database, std::string_view key,
                      std::string_view value) {
     auto statement =
@@ -534,6 +575,152 @@ void validate_schema(sqlite3 *database) {
             "referenced_fields, referenced_types, body, path "
             "FROM definition_fts WHERE definition_fts MATCH ? LIMIT 0",
             "validate FTS5 storage schema");
+    prepare(database,
+            "SELECT tu.ordinal, tu.project_file, tu.command_hash, "
+            "dep.ordinal, dep.path_kind, dep.path, dep.content_hash "
+            "FROM translation_units AS tu "
+            "LEFT JOIN translation_unit_dependencies AS dep "
+            "ON dep.translation_unit_id = tu.id LIMIT 0",
+            "validate input manifest schema");
+}
+
+void insert_input_manifest(sqlite3 *database,
+                           const IndexInputManifest &manifest) {
+    auto insert_translation_unit = prepare(
+        database,
+        "INSERT INTO translation_units "
+        "(ordinal, project_file, command_hash) VALUES (?, ?, ?)",
+        "prepare translation-unit input insertion");
+    auto insert_dependency = prepare(
+        database,
+        "INSERT INTO translation_unit_dependencies "
+        "(translation_unit_id, ordinal, path_kind, path, content_hash) "
+        "VALUES (?, ?, ?, ?, ?)",
+        "prepare dependency input insertion");
+
+    for (std::size_t unit_index = 0;
+         unit_index < manifest.translation_units.size(); ++unit_index) {
+        const auto &translation_unit = manifest.translation_units[unit_index];
+        sqlite3_reset(insert_translation_unit.get());
+        sqlite3_clear_bindings(insert_translation_unit.get());
+        bind_integer(database, insert_translation_unit.get(), 1, unit_index,
+                     "bind translation-unit ordinal");
+        bind_text(database, insert_translation_unit.get(), 2,
+                  translation_unit.project_file,
+                  "bind translation-unit project file");
+        bind_text(database, insert_translation_unit.get(), 3,
+                  translation_unit.command_hash,
+                  "bind translation-unit command hash");
+        expect_done(database, insert_translation_unit.get(),
+                    "insert translation-unit input");
+        const auto translation_unit_id = sqlite3_last_insert_rowid(database);
+
+        for (std::size_t dependency_index = 0;
+             dependency_index < translation_unit.dependencies.size();
+             ++dependency_index) {
+            const auto &dependency =
+                translation_unit.dependencies[dependency_index];
+            sqlite3_reset(insert_dependency.get());
+            sqlite3_clear_bindings(insert_dependency.get());
+            check(database, "bind dependency translation unit",
+                  sqlite3_bind_int64(insert_dependency.get(), 1,
+                                     translation_unit_id));
+            bind_integer(database, insert_dependency.get(), 2,
+                         dependency_index, "bind dependency ordinal");
+            bind_text(database, insert_dependency.get(), 3,
+                      dependency.path_kind == InputPathKind::project
+                          ? "project"
+                          : "external",
+                      "bind dependency path kind");
+            bind_text(database, insert_dependency.get(), 4, dependency.path,
+                      "bind dependency path");
+            bind_text(database, insert_dependency.get(), 5,
+                      dependency.content_hash,
+                      "bind dependency content hash");
+            expect_done(database, insert_dependency.get(),
+                        "insert dependency input");
+        }
+    }
+}
+
+IndexInputManifest read_input_manifest(sqlite3 *database) {
+    auto version_statement = prepare(
+        database, "SELECT value FROM metadata WHERE key = ?",
+        "read input manifest version");
+    bind_text(database, version_statement.get(), 1,
+              input_manifest_version_key, "bind input manifest version key");
+    const auto version_code = sqlite3_step(version_statement.get());
+    if (version_code != SQLITE_ROW) {
+        if (version_code == SQLITE_DONE) {
+            throw StorageError(SQLITE_SCHEMA,
+                               "read input manifest failed: version is missing");
+        }
+        throw_error(database, "read input manifest version", version_code);
+    }
+    const auto version_text = column_text(
+        database, version_statement.get(), 0, "read input manifest version");
+    IndexInputManifest manifest;
+    manifest.version = parse_metadata_integer(input_manifest_version_key,
+                                              version_text);
+
+    auto units = prepare(database,
+                         "SELECT id, project_file, command_hash "
+                         "FROM translation_units ORDER BY ordinal",
+                         "read translation-unit inputs");
+    for (;;) {
+        const auto code = sqlite3_step(units.get());
+        if (code == SQLITE_DONE) {
+            break;
+        }
+        if (code != SQLITE_ROW) {
+            throw_error(database, "read translation-unit inputs", code);
+        }
+        const auto unit_id = sqlite3_column_int64(units.get(), 0);
+        TranslationUnitInput unit;
+        unit.project_file = column_text(database, units.get(), 1,
+                                        "read translation-unit project file");
+        unit.command_hash = column_text(database, units.get(), 2,
+                                        "read translation-unit command hash");
+        auto dependencies = prepare(
+            database,
+            "SELECT path_kind, path, content_hash "
+            "FROM translation_unit_dependencies "
+            "WHERE translation_unit_id = ? ORDER BY ordinal",
+            "read dependency inputs");
+        check(database, "bind dependency translation unit",
+              sqlite3_bind_int64(dependencies.get(), 1, unit_id));
+        for (;;) {
+            const auto dependency_code = sqlite3_step(dependencies.get());
+            if (dependency_code == SQLITE_DONE) {
+                break;
+            }
+            if (dependency_code != SQLITE_ROW) {
+                throw_error(database, "read dependency inputs",
+                            dependency_code);
+            }
+            const auto path_kind = column_text(
+                database, dependencies.get(), 0, "read dependency path kind");
+            InputFileIdentity dependency;
+            if (path_kind == "project") {
+                dependency.path_kind = InputPathKind::project;
+            } else if (path_kind == "external") {
+                dependency.path_kind = InputPathKind::external;
+            } else {
+                throw StorageError(SQLITE_MISMATCH,
+                                   "read input manifest failed: unknown path "
+                                   "kind '" +
+                                       path_kind + "'");
+            }
+            dependency.path = column_text(database, dependencies.get(), 1,
+                                          "read dependency path");
+            dependency.content_hash = column_text(
+                database, dependencies.get(), 2, "read dependency hash");
+            unit.dependencies.push_back(std::move(dependency));
+        }
+        manifest.translation_units.push_back(std::move(unit));
+    }
+    validate_input_manifest(manifest);
+    return manifest;
 }
 
 std::string join_lines(const std::vector<std::string> &values) {
@@ -1196,15 +1383,18 @@ void DefinitionStorage::insert(const DefinitionRecord &record) {
 
 void DefinitionStorage::replace_index(
     const std::vector<DefinitionRecord> &records,
-    const IndexIdentity &identity) {
+    const IndexIdentity &identity, const IndexInputManifest &manifest) {
     implementation_->require_writable("replace index");
     validate_index_identity(identity);
+    validate_input_manifest(manifest);
 
     auto transaction = begin_transaction();
     auto *database = implementation_->database();
     execute(database, "DELETE FROM definition_fts",
             "remove stale FTS5 definitions");
     execute(database, "DELETE FROM definitions", "remove stale definitions");
+    execute(database, "DELETE FROM translation_units",
+            "remove stale translation-unit inputs");
     execute(database, "DELETE FROM metadata WHERE key <> 'schema_version'",
             "remove stale index identity");
     insert_metadata(database, extractor_version_key,
@@ -1217,6 +1407,9 @@ void DefinitionStorage::replace_index(
         insert_metadata(database, source_revision_key,
                         *identity.source_revision);
     }
+    insert_metadata(database, input_manifest_version_key,
+                    std::to_string(manifest.version));
+    insert_input_manifest(database, manifest);
     for (const auto &record : records) {
         insert(record);
     }
@@ -1314,6 +1507,10 @@ std::vector<SearchCandidate> DefinitionStorage::candidates(
 
 std::optional<IndexIdentity> DefinitionStorage::index_identity() const {
     return read_index_identity(implementation_->database());
+}
+
+IndexInputManifest DefinitionStorage::input_manifest() const {
+    return read_input_manifest(implementation_->database());
 }
 
 int DefinitionStorage::schema_version() const {
