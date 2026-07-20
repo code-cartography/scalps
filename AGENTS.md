@@ -36,6 +36,8 @@ At the beginning of a session, a plan should be created as a sequence of commits
 
 ## Commits
 
+The extended message should contain a concise description of what changed and why.
+
 Commit messages should be hard-wrapped.
 
 ## Documentation
