@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <iomanip>
 #include <limits>
 #include <map>
 #include <memory>
@@ -41,6 +42,87 @@ std::string error_message(sqlite3 *database, std::string_view operation,
 void check(sqlite3 *database, std::string_view operation, int code) {
     if (code != SQLITE_OK) {
         throw_error(database, operation, code);
+    }
+}
+
+std::filesystem::path make_staging_path(
+    const std::filesystem::path &destination) {
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        std::uint64_t suffix = 0;
+        sqlite3_randomness(sizeof(suffix), &suffix);
+        std::ostringstream name;
+        name << destination.filename().string() << ".stage-" << std::hex
+             << std::setw(16) << std::setfill('0') << suffix;
+        const auto candidate = destination.parent_path() / name.str();
+        std::error_code error;
+        if (!std::filesystem::exists(candidate, error)) {
+            if (error) {
+                throw std::runtime_error("cannot inspect staging path '" +
+                                         candidate.string() + "': " +
+                                         error.message());
+            }
+            return candidate;
+        }
+    }
+    throw std::runtime_error("cannot choose a temporary staging database "
+                             "beside '" +
+                             destination.string() + "'");
+}
+
+void remove_database_files(const std::filesystem::path &path) noexcept {
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    std::filesystem::remove(path.string() + "-journal", ignored);
+    std::filesystem::remove(path.string() + "-shm", ignored);
+    std::filesystem::remove(path.string() + "-wal", ignored);
+}
+
+void copy_database_snapshot(const std::filesystem::path &source,
+                            const std::filesystem::path &destination) {
+    DatabasePointer source_database(nullptr, sqlite3_close_v2);
+    DatabasePointer destination_database(nullptr, sqlite3_close_v2);
+    sqlite3 *raw_source = nullptr;
+    const auto source_text = source.string();
+    auto code = sqlite3_open_v2(source_text.c_str(), &raw_source,
+                               SQLITE_OPEN_READONLY, nullptr);
+    source_database.reset(raw_source);
+    if (code != SQLITE_OK) {
+        throw_error(source_database.get(),
+                    "open source index '" + source_text + "' for staging",
+                    code);
+    }
+    check(source_database.get(), "set source staging busy timeout",
+          sqlite3_busy_timeout(source_database.get(), 5000));
+
+    sqlite3 *raw_destination = nullptr;
+    const auto destination_text = destination.string();
+    code = sqlite3_open_v2(destination_text.c_str(), &raw_destination,
+                          SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE |
+                              SQLITE_OPEN_EXCLUSIVE,
+                          nullptr);
+    destination_database.reset(raw_destination);
+    if (code != SQLITE_OK) {
+        throw_error(destination_database.get(),
+                    "create staging index '" + destination_text + "'", code);
+    }
+    check(destination_database.get(), "set staging destination busy timeout",
+          sqlite3_busy_timeout(destination_database.get(), 5000));
+
+    std::unique_ptr<sqlite3_backup, decltype(&sqlite3_backup_finish)> backup(
+        sqlite3_backup_init(destination_database.get(), "main",
+                            source_database.get(), "main"),
+        sqlite3_backup_finish);
+    if (!backup) {
+        throw_error(destination_database.get(), "initialize index snapshot",
+                    sqlite3_extended_errcode(destination_database.get()));
+    }
+    code = sqlite3_backup_step(backup.get(), -1);
+    if (code != SQLITE_DONE) {
+        throw_error(destination_database.get(), "copy index snapshot", code);
+    }
+    code = sqlite3_backup_finish(backup.release());
+    if (code != SQLITE_OK) {
+        throw_error(destination_database.get(), "finish index snapshot", code);
     }
 }
 
@@ -1975,6 +2057,58 @@ IndexInputManifest DefinitionStorage::input_manifest() const {
 
 int DefinitionStorage::schema_version() const {
     return implementation_->version();
+}
+
+StagedIndex::StagedIndex(std::filesystem::path path)
+    : path_(std::move(path)),
+      storage_(std::make_unique<DefinitionStorage>(path_)) {}
+
+StagedIndex StagedIndex::clone(const std::filesystem::path &source,
+                               const std::filesystem::path &destination,
+                               const IndexIdentity &expected_identity) {
+    const auto staging_path = make_staging_path(destination);
+    try {
+        copy_database_snapshot(source, staging_path);
+        StagedIndex staged(staging_path);
+        const auto actual_identity = staged.storage().index_identity();
+        if (!actual_identity) {
+            throw StorageError(
+                SQLITE_MISMATCH,
+                "validate staged index failed: source index is incomplete");
+        }
+        if (!(*actual_identity == expected_identity)) {
+            throw StorageError(
+                SQLITE_MISMATCH,
+                "validate staged index failed: index identity changed");
+        }
+        return staged;
+    } catch (...) {
+        remove_database_files(staging_path);
+        throw;
+    }
+}
+
+StagedIndex::~StagedIndex() {
+    storage_.reset();
+    if (!path_.empty()) {
+        remove_database_files(path_);
+    }
+}
+
+StagedIndex::StagedIndex(StagedIndex &&other) noexcept
+    : path_(std::exchange(other.path_, {})),
+      storage_(std::move(other.storage_)) {}
+
+StagedIndex &StagedIndex::operator=(StagedIndex &&other) noexcept {
+    if (this != &other) {
+        storage_.reset();
+        if (!path_.empty()) {
+            remove_database_files(path_);
+        }
+        path_ = std::exchange(other.path_, {});
+        storage_ = std::move(other.storage_);
+    }
+    return *this;
 }
 
 StorageTransaction::StorageTransaction(

@@ -90,6 +90,7 @@ private:
 };
 
 class StorageTransaction;
+class StagedIndex;
 
 enum class StorageOpenMode {
     // Create a current schema when the path is empty or does not exist.
@@ -140,6 +141,32 @@ private:
     std::shared_ptr<Implementation> implementation_;
 
     friend class StorageTransaction;
+};
+
+// Owns a validated snapshot of a complete index in a temporary database beside
+// the eventual destination. The snapshot is removed on destruction.
+class StagedIndex {
+public:
+    static StagedIndex clone(const std::filesystem::path &source,
+                             const std::filesystem::path &destination,
+                             const IndexIdentity &expected_identity);
+
+    ~StagedIndex();
+
+    StagedIndex(const StagedIndex &) = delete;
+    StagedIndex &operator=(const StagedIndex &) = delete;
+    StagedIndex(StagedIndex &&) noexcept;
+    StagedIndex &operator=(StagedIndex &&) noexcept;
+
+    const std::filesystem::path &path() const { return path_; }
+    DefinitionStorage &storage() { return *storage_; }
+    const DefinitionStorage &storage() const { return *storage_; }
+
+private:
+    explicit StagedIndex(std::filesystem::path path);
+
+    std::filesystem::path path_;
+    std::unique_ptr<DefinitionStorage> storage_;
 };
 
 // Rolls its transaction back unless commit() completes successfully.

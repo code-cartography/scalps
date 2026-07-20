@@ -328,6 +328,60 @@ void test_complete_index_replacement(const std::filesystem::path &path) {
            "replacement input manifest survives reopening");
 }
 
+void test_staged_index_snapshot(const std::filesystem::path &path) {
+    remove_database(path);
+    const auto destination = path.string() + ".destination";
+    remove_database(destination);
+    const auto identity = make_identity();
+    const auto manifest = make_manifest();
+    const auto record = make_record("usr-staged");
+    {
+        scalps::DefinitionStorage storage(path);
+        storage.replace_index(
+            make_generation({record}, identity, manifest));
+    }
+
+    std::filesystem::path staging_path;
+    {
+        auto staged =
+            scalps::StagedIndex::clone(path, destination, identity);
+        staging_path = staged.path();
+        expect(staging_path.parent_path() ==
+                   std::filesystem::path(destination).parent_path(),
+               "the staging database is beside the destination");
+        expect(staging_path != path && staging_path != destination,
+               "the staging database has a distinct temporary path");
+        expect(staged.storage().index_identity() == identity,
+               "the staging snapshot keeps the complete identity");
+        expect(staged.storage().input_manifest() == manifest &&
+                   staged.storage().definitions() ==
+                       std::vector<scalps::DefinitionRecord>{record},
+               "the staging snapshot contains one complete generation");
+
+        staged.storage().replace_index(
+            make_generation({}, make_identity("sha256:staged")));
+        scalps::DefinitionStorage original(
+            path, scalps::StorageOpenMode::read_only);
+        expect(original.index_identity() == identity &&
+                   original.definitions() ==
+                       std::vector<scalps::DefinitionRecord>{record},
+               "changing the staged snapshot leaves the source unchanged");
+    }
+    expect(!std::filesystem::exists(staging_path),
+           "destroying a staged index removes its temporary database");
+
+    auto wrong_identity = identity;
+    wrong_identity.compilation_database_hash = "sha256:unexpected";
+    try {
+        (void)scalps::StagedIndex::clone(path, destination, wrong_identity);
+        expect(false, "staging rejects an unexpected source identity");
+    } catch (const scalps::StorageError &error) {
+        expect(error.primary_code() == SQLITE_MISMATCH,
+               "identity mismatch is reported as invalid staged input");
+    }
+    remove_database(destination);
+}
+
 void test_translation_unit_artifact_tables(
     const std::filesystem::path &path) {
     remove_database(path);
@@ -1116,6 +1170,7 @@ int main(int argc, char **argv) {
     test_field_aware_fts(path);
     test_empty_fts_fields(path);
     test_complete_index_replacement(path);
+    test_staged_index_snapshot(path);
     test_translation_unit_artifact_tables(path);
     test_translation_unit_artifacts_round_trip(path);
     test_translation_unit_artifact_write_validation(path);
