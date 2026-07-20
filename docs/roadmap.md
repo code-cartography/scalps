@@ -120,21 +120,57 @@ Acceptance: automated tests cover source edits, header edits shared by multiple 
 
 Machine-readable output should build on the current stable result and score records before editor integration or other automation depends on an accidental text format.
 
-### Define a versioned result format
+The first format will be one JSON document produced by `scalps search --format json`. JsonCpp 1.9.6 from the supported openSUSE environment will provide JSON values and serialization. JSON Lines is unnecessary for the current bounded result set, and structured `index` or `status` output remains outside this stage. The existing human-readable search format remains the default.
 
-Choose JSON or JSON Lines and define a schema version independent of the SQLite schema. Include rank, qualified and unqualified names, definition kind, stable identity, project-relative path, exact line, column, and byte ranges, total score, named score contributions, and index identity.
+Version 1 will use a top-level object containing an output schema version, the query, the complete index identity, and a `results` array. Each result will contain its one-based rank; qualified and unqualified names; stable definition-kind name; stable identity components; normalized project-relative path; exact one-based line and column plus zero-based byte positions for both ends of the half-open source range; total score; and every named structural and lexical score contribution, including zero values. Numeric scores will retain the stored `double` precision rather than the human format's two-decimal display rounding.
 
-Specify how empty results, warnings, incomplete indexes, incompatible versions, and fatal errors are represented. Keep diagnostics off the structured standard-output stream unless the schema explicitly includes them.
+An empty search will produce the same top-level object with an empty `results` array. Score details will always be present in JSON, so `--verbose` will remain specific to human output and combining it with `--format json` will be rejected. Warnings and fatal diagnostics will remain on standard error. Argument errors, missing or incomplete indexes, incompatible versions, storage failures, and search failures will retain exit status 2 and leave standard output empty rather than emitting a partial JSON document. Successful searches, including empty searches, will retain exit status 0.
 
-### Add the command-line interface
+### Implementation sessions
 
-Add an explicit option such as `--format json` while retaining the current human format as the default. Decide whether indexing summaries also receive a structured form and whether JSON Lines is useful for streaming large result sets.
+Each session below is intended to fit in one coding-agent context window and end with a passing test suite. The commits establish the format before exposing it through the CLI, then close the compatibility and packaging work after the complete path can be exercised.
 
-Acceptance: the schema is documented, output parses with a standard JSON parser, field order is not treated as a compatibility promise, strings and paths are escaped correctly, exit statuses remain documented, and golden or structural tests cover success and failure cases.
+#### Session 1: Define the version 1 document and serializer
 
-### Compatibility policy
+Goal: establish one testable serialization boundary without changing the command-line interface or human-readable output.
 
-Document which fields are required, how additive fields are introduced, when the output schema version changes, and how consumers should handle unknown fields. Provide fixtures that editor or automation integrations can use without opening the internal SQLite database.
+1. **Commit: Specify the version 1 search document.** Add machine-readable-output documentation that fixes the top-level envelope, required fields, field types, stable definition-kind spellings, half-open range rules, score contribution names, index-identity fields, empty-result representation, and standard-output and standard-error contract. State that object field order is not part of the format and that consumers must ignore unknown fields.
+2. **Commit: Add JsonCpp as a private build dependency.** Require the distribution-provided JsonCpp package in CMake, link it privately where the serializer is implemented, and add the openSUSE development and RPM build requirements. Keep JsonCpp types out of the public search, definition, and storage interfaces.
+3. **Commit: Serialize complete search responses.** Introduce an output-format layer that converts a query, `IndexIdentity`, and ranked `SearchResult` records into one compact JSON document followed by one newline. Use explicit unsigned 64-bit JSON values for sizes and offsets, stable underscore-separated definition-kind names, all score fields, and full `double` precision. Reject non-finite scores rather than allowing a JSON writer fallback to change their meaning.
+
+Exit check: focused serializer tests parse the document with JsonCpp and compare its structure and typed values; all existing CLI tests still observe byte-for-byte unchanged human output.
+
+#### Session 2: Expose JSON through `scalps search`
+
+Goal: add the format selection while preserving existing search behavior, diagnostics, and exit statuses.
+
+1. **Commit: Parse the search output format.** Add `--format <human|json>` to search argument handling and help, default it to `human`, reject missing or unknown format values, and reject `--verbose` with JSON regardless of option order. Keep `--format` unavailable to `index` and `status` until those commands have separately designed documents.
+2. **Commit: Emit the JSON search envelope.** Load the complete index identity already validated for search, run the existing retrieval and ranking path unchanged, and send the results through the JSON serializer. Emit an empty `results` array instead of the human `No results.` message when no definition matches or the limit is zero.
+3. **Commit: Preserve clean structured standard output.** Ensure every pre-search and search-operation failure is reported only on standard error and produces no JSON fragment. Add CLI coverage for missing queries, invalid format combinations, missing indexes, incomplete identity metadata, incompatible extractor and ranking versions, corrupt storage, successful results, and empty results in both formats.
+
+Exit check: `scalps search --format json` always produces either one parseable document with exit status 0 or empty standard output with exit status 2, while all existing human-mode commands and tests remain unchanged.
+
+#### Session 3: Cover the complete version 1 schema
+
+Goal: prove that every promised field survives real CLI serialization with the correct type and value.
+
+1. **Commit: Test identities, ranges, and score records end to end.** Extend the CLI fixture and structured assertions to cover a multi-line definition, a single-line definition, every stable definition kind, one-based lines and columns, zero-based half-open byte ranges, stable identity components, present and absent source revisions, one-based ranks, total scores, and all structural and lexical contributions including zero and negative values.
+2. **Commit: Test JSON string and number boundaries.** Cover quotes, reverse slashes, control characters, non-ASCII names, and normalized project-relative paths without assuming their serialized escape spelling. Cover 64-bit offsets and sizes without narrowing and verify that locale settings cannot introduce non-JSON decimal formatting. Do not make object member order or insignificant whitespace part of any assertion.
+3. **Commit: Add a reusable version 1 fixture.** Check in a representative JSON response for editor and automation development, validate it with the same structural test helper, and identify which values are illustrative rather than guaranteed for other indexes or ranking configurations.
+
+Exit check: structural tests exercise every required version 1 field through the installed CLI-facing path, and the checked-in consumer fixture parses independently of object field order and whitespace.
+
+#### Session 4: Document compatibility and declare completion
+
+Goal: make the format safe for external consumers before integration work begins.
+
+1. **Commit: Document machine-readable search output.** Update the README, command help, installation prerequisites, and dedicated format documentation with examples, stream separation, empty results, exit statuses, exact position conventions, score precision, `--verbose` interaction, index identity interpretation, and the scope decision that `index` and `status` remain human-readable.
+2. **Commit: Define the output compatibility policy.** Mark every version 1 field as required, permit additive fields within version 1, require consumers to ignore unknown fields, and reserve a schema-version increase for removals, renames, type changes, meaning changes, or newly required consumer behavior. Keep the output schema version independent from storage, extractor, and ranking-configuration versions.
+3. **Commit: Mark machine-readable search output complete.** Run the full test suite and installation check, verify the packaged executable links its JsonCpp runtime dependency, confirm the documented fixture matches the implemented schema, and update this roadmap section only when the complete acceptance statement passes.
+
+Exit check: the installed executable and package expose the documented JSON search format, existing human output remains compatible, and integrations can consume the documented fixture without opening the SQLite index.
+
+Acceptance: the schema is documented independently of the SQLite schema; output parses with JsonCpp and another standard JSON parser; field order and escape spelling are not compatibility promises; strings, paths, identities, ranges, 64-bit integers, scores, and empty results are represented correctly; warnings and errors cannot corrupt structured standard output; existing exit statuses and human output remain stable; and fixtures cover the complete required document.
 
 ## Integrations and broader retrieval
 
