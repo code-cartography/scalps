@@ -120,6 +120,29 @@ std::size_t fts_row_count(const std::filesystem::path &path) {
     return static_cast<std::size_t>(count);
 }
 
+std::size_t table_row_count(const std::filesystem::path &path,
+                            std::string_view table) {
+    sqlite3 *database = nullptr;
+    expect(sqlite3_open(path.string().c_str(), &database) == SQLITE_OK,
+           "test can open the database to count stored rows");
+    const auto sql = "SELECT count(*) FROM " + std::string(table);
+    sqlite3_stmt *statement = nullptr;
+    expect(sqlite3_prepare_v2(database, sql.c_str(), -1, &statement, nullptr) ==
+               SQLITE_OK,
+           "test can prepare a stored row count");
+    expect(sqlite3_step(statement) == SQLITE_ROW,
+           "stored row count returns one row");
+    const auto count = sqlite3_column_int64(statement, 0);
+    expect(count >= 0, "stored row count is nonnegative");
+    expect(sqlite3_step(statement) == SQLITE_DONE,
+           "stored row count returns only one row");
+    expect(sqlite3_finalize(statement) == SQLITE_OK,
+           "stored row-count statement finalizes cleanly");
+    expect(sqlite3_close(database) == SQLITE_OK,
+           "stored row-count database closes cleanly");
+    return static_cast<std::size_t>(count);
+}
+
 std::string fts_column(const std::filesystem::path &path,
                        std::string_view column) {
     sqlite3 *database = nullptr;
@@ -288,6 +311,42 @@ void test_complete_index_replacement(const std::filesystem::path &path) {
            "replacement identity survives reopening");
     expect(reopened.input_manifest() == make_manifest("sha256:new-command"),
            "replacement input manifest survives reopening");
+}
+
+void test_translation_unit_artifact_tables(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    scalps::DefinitionStorage storage(path);
+    const auto manifest = make_manifest();
+    storage.replace_index({}, make_identity(), manifest);
+
+    const auto record = make_record("usr-raw");
+    storage.replace_translation_unit_artifacts(
+        {{manifest.translation_units[0].project_file,
+          manifest.translation_units[0].command_hash,
+          {record}}});
+    expect(table_row_count(path, "translation_unit_appearances") == 1,
+           "one raw appearance is stored under its command");
+    expect(table_row_count(path, "appearance_identifier_tokens") ==
+               record.identifier_tokens.size(),
+           "raw identifier tokens are stored separately");
+    expect(table_row_count(path, "appearance_direct_calls") ==
+               record.direct_calls.size(),
+           "raw direct calls are stored separately");
+    expect(table_row_count(path, "appearance_referenced_fields") ==
+               record.referenced_fields.size(),
+           "raw referenced fields are stored separately");
+    expect(table_row_count(path, "appearance_referenced_types") ==
+               record.referenced_types.size(),
+           "raw referenced types are stored separately");
+
+    storage.replace_translation_unit_artifacts({});
+    expect(table_row_count(path, "translation_unit_appearances") == 0,
+           "artifact replacement removes stale raw appearances");
+    expect(table_row_count(path, "appearance_direct_calls") == 0 &&
+               table_row_count(path, "appearance_referenced_fields") == 0 &&
+               table_row_count(path, "appearance_referenced_types") == 0,
+           "removing appearances cascades to raw relationship evidence");
 }
 
 void test_empty_replacement_and_optional_revision(
@@ -837,6 +896,7 @@ int main(int argc, char **argv) {
     test_field_aware_fts(path);
     test_empty_fts_fields(path);
     test_complete_index_replacement(path);
+    test_translation_unit_artifact_tables(path);
     test_empty_replacement_and_optional_revision(path);
     test_failed_replacement_preserves_previous_index(path);
     test_invalid_identity_preserves_previous_index(path);

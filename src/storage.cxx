@@ -250,7 +250,8 @@ CREATE TABLE translation_units (
     id INTEGER PRIMARY KEY,
     ordinal INTEGER NOT NULL UNIQUE CHECK (ordinal >= 0),
     project_file TEXT NOT NULL,
-    command_hash TEXT NOT NULL
+    command_hash TEXT NOT NULL,
+    UNIQUE (project_file, command_hash)
 );
 CREATE TABLE translation_unit_dependencies (
     translation_unit_id INTEGER NOT NULL
@@ -260,6 +261,59 @@ CREATE TABLE translation_unit_dependencies (
     path TEXT NOT NULL,
     content_hash TEXT NOT NULL,
     PRIMARY KEY (translation_unit_id, ordinal)
+);
+CREATE TABLE translation_unit_appearances (
+    id INTEGER PRIMARY KEY,
+    translation_unit_id INTEGER NOT NULL
+        REFERENCES translation_units(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+    usr TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN (
+        'function', 'method', 'constructor', 'destructor',
+        'conversion_function'
+    )),
+    qualified_name TEXT NOT NULL,
+    unqualified_name TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    documentation TEXT NOT NULL,
+    source_file TEXT NOT NULL,
+    begin_line INTEGER NOT NULL CHECK (begin_line >= 0),
+    begin_column INTEGER NOT NULL CHECK (begin_column >= 0),
+    begin_byte_offset INTEGER NOT NULL CHECK (begin_byte_offset >= 0),
+    end_line INTEGER NOT NULL CHECK (end_line >= 0),
+    end_column INTEGER NOT NULL CHECK (end_column >= 0),
+    end_byte_offset INTEGER NOT NULL CHECK (end_byte_offset >= 0),
+    body TEXT NOT NULL,
+    UNIQUE (translation_unit_id, ordinal),
+    UNIQUE (translation_unit_id, usr, source_file, begin_byte_offset)
+);
+CREATE TABLE appearance_identifier_tokens (
+    appearance_id INTEGER NOT NULL
+        REFERENCES translation_unit_appearances(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+    token TEXT NOT NULL,
+    PRIMARY KEY (appearance_id, ordinal)
+);
+CREATE TABLE appearance_direct_calls (
+    appearance_id INTEGER NOT NULL
+        REFERENCES translation_unit_appearances(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+    name TEXT NOT NULL,
+    PRIMARY KEY (appearance_id, ordinal)
+);
+CREATE TABLE appearance_referenced_fields (
+    appearance_id INTEGER NOT NULL
+        REFERENCES translation_unit_appearances(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+    name TEXT NOT NULL,
+    PRIMARY KEY (appearance_id, ordinal)
+);
+CREATE TABLE appearance_referenced_types (
+    appearance_id INTEGER NOT NULL
+        REFERENCES translation_unit_appearances(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+    name TEXT NOT NULL,
+    PRIMARY KEY (appearance_id, ordinal)
 );
 CREATE VIRTUAL TABLE definition_fts USING fts5(
     names,
@@ -587,6 +641,23 @@ void validate_schema(sqlite3 *database) {
             "LEFT JOIN translation_unit_dependencies AS dep "
             "ON dep.translation_unit_id = tu.id LIMIT 0",
             "validate input manifest schema");
+    prepare(database,
+            "SELECT a.id, a.translation_unit_id, a.ordinal, a.usr, a.kind, "
+            "a.qualified_name, a.unqualified_name, a.signature, "
+            "a.documentation, a.source_file, a.begin_line, a.begin_column, "
+            "a.begin_byte_offset, a.end_line, a.end_column, "
+            "a.end_byte_offset, a.body, it.ordinal, it.token, dc.ordinal, "
+            "dc.name, rf.ordinal, rf.name, rt.ordinal, rt.name "
+            "FROM translation_unit_appearances AS a "
+            "LEFT JOIN appearance_identifier_tokens AS it "
+            "ON it.appearance_id = a.id "
+            "LEFT JOIN appearance_direct_calls AS dc "
+            "ON dc.appearance_id = a.id "
+            "LEFT JOIN appearance_referenced_fields AS rf "
+            "ON rf.appearance_id = a.id "
+            "LEFT JOIN appearance_referenced_types AS rt "
+            "ON rt.appearance_id = a.id LIMIT 0",
+            "validate translation-unit artifact schema");
 }
 
 void insert_input_manifest(sqlite3 *database,
@@ -724,6 +795,171 @@ IndexInputManifest read_input_manifest(sqlite3 *database) {
     }
     validate_input_manifest_entries(manifest, "read input manifest");
     return manifest;
+}
+
+void validate_translation_unit_artifacts_for_write(
+    const std::vector<TranslationUnitArtifact> &artifacts) {
+    std::set<std::pair<std::string, std::string>> identities;
+    for (const auto &artifact : artifacts) {
+        if (artifact.project_file.empty() || artifact.command_hash.empty()) {
+            throw StorageError(
+                SQLITE_MISMATCH,
+                "replace translation-unit artifacts failed: command "
+                "identity is incomplete");
+        }
+        if (!identities.emplace(artifact.project_file, artifact.command_hash)
+                 .second) {
+            throw StorageError(
+                SQLITE_MISMATCH,
+                "replace translation-unit artifacts failed: command "
+                "identity is duplicated");
+        }
+        std::set<DefinitionIdentity> definitions;
+        for (const auto &appearance : artifact.appearances) {
+            if (appearance.usr.empty() || appearance.source_range.file.empty()) {
+                throw StorageError(
+                    SQLITE_MISMATCH,
+                    "replace translation-unit artifacts failed: definition "
+                    "identity is incomplete");
+            }
+            if (!definitions.insert(appearance.identity()).second) {
+                throw StorageError(
+                    SQLITE_MISMATCH,
+                    "replace translation-unit artifacts failed: definition "
+                    "identity is duplicated within its command");
+            }
+        }
+    }
+}
+
+sqlite3_int64 find_translation_unit_owner(
+    sqlite3 *database, const TranslationUnitArtifact &artifact) {
+    auto statement = prepare(
+        database,
+        "SELECT id FROM translation_units "
+        "WHERE project_file = ? AND command_hash = ?",
+        "prepare translation-unit artifact owner lookup");
+    bind_text(database, statement.get(), 1, artifact.project_file,
+              "bind artifact project file");
+    bind_text(database, statement.get(), 2, artifact.command_hash,
+              "bind artifact command hash");
+    const auto code = sqlite3_step(statement.get());
+    if (code == SQLITE_DONE) {
+        throw StorageError(
+            SQLITE_MISMATCH,
+            "replace translation-unit artifacts failed: command identity "
+            "does not belong to the input manifest");
+    }
+    if (code != SQLITE_ROW) {
+        throw_error(database, "find translation-unit artifact owner", code);
+    }
+    const auto owner = sqlite3_column_int64(statement.get(), 0);
+    if (sqlite3_step(statement.get()) != SQLITE_DONE) {
+        throw StorageError(
+            SQLITE_CORRUPT,
+            "replace translation-unit artifacts failed: command identity "
+            "has more than one owner");
+    }
+    return owner;
+}
+
+void insert_appearance_list(sqlite3 *database, sqlite3_int64 appearance_id,
+                            std::string_view table,
+                            std::string_view value_column,
+                            const std::vector<std::string> &values) {
+    const auto sql = "INSERT INTO " + std::string(table) +
+                     " (appearance_id, ordinal, " +
+                     std::string(value_column) + ") VALUES (?, ?, ?)";
+    auto statement =
+        prepare(database, sql, "prepare raw appearance evidence insertion");
+    for (std::size_t ordinal = 0; ordinal < values.size(); ++ordinal) {
+        sqlite3_reset(statement.get());
+        sqlite3_clear_bindings(statement.get());
+        check(database, "bind raw appearance evidence owner",
+              sqlite3_bind_int64(statement.get(), 1, appearance_id));
+        bind_integer(database, statement.get(), 2, ordinal,
+                     "bind raw appearance evidence ordinal");
+        bind_text(database, statement.get(), 3, values[ordinal],
+                  "bind raw appearance evidence text");
+        expect_done(database, statement.get(),
+                    "insert raw appearance evidence");
+    }
+}
+
+void insert_translation_unit_artifact(
+    sqlite3 *database, const TranslationUnitArtifact &artifact) {
+    const auto owner = find_translation_unit_owner(database, artifact);
+    auto statement = prepare(
+        database,
+        "INSERT INTO translation_unit_appearances ("
+        "translation_unit_id, ordinal, usr, kind, qualified_name, "
+        "unqualified_name, signature, documentation, source_file, "
+        "begin_line, begin_column, begin_byte_offset, end_line, end_column, "
+        "end_byte_offset, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+        "?, ?, ?, ?)",
+        "prepare translation-unit appearance insertion");
+    for (std::size_t ordinal = 0; ordinal < artifact.appearances.size();
+         ++ordinal) {
+        const auto &record = artifact.appearances[ordinal];
+        sqlite3_reset(statement.get());
+        sqlite3_clear_bindings(statement.get());
+        check(database, "bind appearance translation unit",
+              sqlite3_bind_int64(statement.get(), 1, owner));
+        bind_integer(database, statement.get(), 2, ordinal,
+                     "bind appearance ordinal");
+        int position = 3;
+        bind_text(database, statement.get(), position++, record.usr,
+                  "bind appearance USR");
+        bind_text(database, statement.get(), position++,
+                  definition_kind_name(record.kind), "bind appearance kind");
+        bind_text(database, statement.get(), position++, record.qualified_name,
+                  "bind appearance qualified name");
+        bind_text(database, statement.get(), position++,
+                  record.unqualified_name,
+                  "bind appearance unqualified name");
+        bind_text(database, statement.get(), position++, record.signature,
+                  "bind appearance signature");
+        bind_text(database, statement.get(), position++, record.documentation,
+                  "bind appearance documentation");
+        bind_text(database, statement.get(), position++,
+                  record.source_range.file, "bind appearance source file");
+        bind_integer(database, statement.get(), position++,
+                     record.source_range.begin.line,
+                     "bind appearance begin line");
+        bind_integer(database, statement.get(), position++,
+                     record.source_range.begin.column,
+                     "bind appearance begin column");
+        bind_integer(database, statement.get(), position++,
+                     record.source_range.begin.byte_offset,
+                     "bind appearance begin byte offset");
+        bind_integer(database, statement.get(), position++,
+                     record.source_range.end.line,
+                     "bind appearance end line");
+        bind_integer(database, statement.get(), position++,
+                     record.source_range.end.column,
+                     "bind appearance end column");
+        bind_integer(database, statement.get(), position++,
+                     record.source_range.end.byte_offset,
+                     "bind appearance end byte offset");
+        bind_text(database, statement.get(), position, record.body,
+                  "bind appearance body");
+        expect_done(database, statement.get(),
+                    "insert translation-unit appearance");
+
+        const auto appearance_id = sqlite3_last_insert_rowid(database);
+        insert_appearance_list(database, appearance_id,
+                               "appearance_identifier_tokens", "token",
+                               record.identifier_tokens);
+        insert_appearance_list(database, appearance_id,
+                               "appearance_direct_calls", "name",
+                               record.direct_calls);
+        insert_appearance_list(database, appearance_id,
+                               "appearance_referenced_fields", "name",
+                               record.referenced_fields);
+        insert_appearance_list(database, appearance_id,
+                               "appearance_referenced_types", "name",
+                               record.referenced_types);
+    }
 }
 
 std::string join_lines(const std::vector<std::string> &values) {
@@ -1421,6 +1657,21 @@ void DefinitionStorage::replace_index(
     insert_input_manifest(database, manifest);
     for (const auto &record : records) {
         insert(record);
+    }
+    transaction.commit();
+}
+
+void DefinitionStorage::replace_translation_unit_artifacts(
+    const std::vector<TranslationUnitArtifact> &artifacts) {
+    implementation_->require_writable("replace translation-unit artifacts");
+    validate_translation_unit_artifacts_for_write(artifacts);
+
+    auto transaction = begin_transaction();
+    auto *database = implementation_->database();
+    execute(database, "DELETE FROM translation_unit_appearances",
+            "remove stale translation-unit appearances");
+    for (const auto &artifact : artifacts) {
+        insert_translation_unit_artifact(database, artifact);
     }
     transaction.commit();
 }

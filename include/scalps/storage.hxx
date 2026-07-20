@@ -14,7 +14,7 @@
 
 namespace scalps {
 
-inline constexpr int storage_schema_version = 4;
+inline constexpr int storage_schema_version = 5;
 inline constexpr int current_extractor_version = 4;
 
 // Identifies the inputs and code that produced one complete index. An absent
@@ -35,6 +35,22 @@ struct IndexIdentity {
                left.ranking_configuration_version ==
                    right.ranking_configuration_version &&
                left.source_revision == right.source_revision;
+    }
+};
+
+// Raw definition appearances owned by one accepted compile command. The
+// project file and command hash together identify the command even when one
+// source file has more than one accepted command.
+struct TranslationUnitArtifact {
+    std::string project_file;
+    std::string command_hash;
+    std::vector<DefinitionRecord> appearances;
+
+    friend bool operator==(const TranslationUnitArtifact &left,
+                           const TranslationUnitArtifact &right) {
+        return left.project_file == right.project_file &&
+               left.command_hash == right.command_hash &&
+               left.appearances == right.appearances;
     }
 };
 
@@ -97,6 +113,10 @@ public:
     void replace_index(const std::vector<DefinitionRecord> &records,
                        const IndexIdentity &identity,
                        const IndexInputManifest &manifest);
+    // Replaces the reusable raw appearances for the already stored manifest.
+    // Each artifact must have exactly one matching manifest owner.
+    void replace_translation_unit_artifacts(
+        const std::vector<TranslationUnitArtifact> &artifacts);
     std::vector<DefinitionRecord> definitions() const;
     // Returns the deterministic union of exact-name, identifier-token, and
     // field-aware FTS matches. Each source may contribute up to max_candidates
