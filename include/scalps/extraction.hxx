@@ -67,6 +67,23 @@ struct TranslationUnitDependencies {
     }
 };
 
+// Raw output from processing one accepted compilation command. Definition
+// origins and command indexes are added when unit results are composed into a
+// project extraction result.
+struct TranslationUnitExtractionResult {
+    bool successful = false;
+    // These counts include only declarations attributed to project files.
+    std::size_t ignored_compiler_generated_definitions = 0;
+    std::size_t ignored_template_instantiations = 0;
+    // Only eligible project definitions that unexpectedly failed extraction
+    // contribute to this fatal count.
+    std::size_t skipped_definitions = 0;
+    std::vector<DefinitionRecord> appearances;
+    std::vector<std::filesystem::path> dependencies;
+    std::vector<ExtractionExclusion> exclusions;
+    std::vector<ExtractionDiagnostic> diagnostics;
+};
+
 // Appearances contains raw translation-unit observations. In particular, an
 // inline definition in a header may occur more than once. A later indexing
 // stage merges those appearances.
@@ -95,6 +112,10 @@ struct ExtractionProgress {
 
 using ExtractionProgressCallback =
     std::function<void(const ExtractionProgress &)>;
+
+TranslationUnitExtractionResult extract_translation_unit(
+    const LoadedCompilationDatabase &compilation_database,
+    const CompilationCommand &command);
 
 ExtractionResult extract_definitions(
     const LoadedCompilationDatabase &compilation_database,

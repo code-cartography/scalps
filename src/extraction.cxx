@@ -771,6 +771,68 @@ private:
 
 } // namespace
 
+TranslationUnitExtractionResult extract_translation_unit(
+    const LoadedCompilationDatabase &compilation_database,
+    const CompilationCommand &command) {
+    TranslationUnitExtractionResult result;
+    std::vector<DefinitionRecord> definitions;
+    std::vector<ExtractionDiagnostic> definition_diagnostics;
+    std::vector<ExtractionExclusion> exclusions;
+    std::size_t ignored_compiler_generated_definitions = 0;
+    std::size_t ignored_template_instantiations = 0;
+    std::size_t skipped_definitions = 0;
+    std::set<fs::path> dependency_files{command.file};
+
+    DefinitionCallback callback(
+        compilation_database, command, definitions, definition_diagnostics,
+        exclusions, ignored_compiler_generated_definitions,
+        ignored_template_instantiations, skipped_definitions);
+    MatchFinder finder;
+    finder.addMatcher(clang::ast_matchers::functionDecl(
+                          clang::ast_matchers::isDefinition())
+                          .bind("definition"),
+                      &callback);
+
+    SingleCommandDatabase database(command);
+    clang::tooling::ClangTool tool(database, {command.file.string()});
+    tool.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
+        {"-resource-dir=" SCALPS_CLANG_RESOURCE_DIRECTORY},
+        clang::tooling::ArgumentInsertPosition::END));
+    TranslationUnitDiagnostics clang_diagnostics(compilation_database,
+                                                  command);
+    tool.setDiagnosticConsumer(&clang_diagnostics);
+    tool.setPrintErrorMessage(false);
+    DependencyCapture dependency_capture(dependency_files);
+    const auto status = tool.run(clang::tooling::newFrontendActionFactory(
+                                     &finder, &dependency_capture)
+                                     .get());
+
+    result.diagnostics = clang_diagnostics.take_diagnostics();
+    result.successful = status == 0 && !clang_diagnostics.had_error();
+    if (!result.successful) {
+        if (result.diagnostics.empty()) {
+            result.diagnostics.push_back(
+                {ExtractionIssue::parse_failure, command.project_file,
+                 command.project_file, 0, 0,
+                 "Clang failed to process the translation unit"});
+        }
+        return result;
+    }
+
+    result.ignored_compiler_generated_definitions =
+        ignored_compiler_generated_definitions;
+    result.ignored_template_instantiations = ignored_template_instantiations;
+    result.skipped_definitions = skipped_definitions;
+    result.appearances = std::move(definitions);
+    result.dependencies.assign(dependency_files.begin(), dependency_files.end());
+    result.exclusions = std::move(exclusions);
+    result.diagnostics.insert(
+        result.diagnostics.begin(),
+        std::make_move_iterator(definition_diagnostics.begin()),
+        std::make_move_iterator(definition_diagnostics.end()));
+    return result;
+}
+
 ExtractionResult extract_definitions(
     const LoadedCompilationDatabase &compilation_database,
     const ExtractionProgressCallback &progress) {
@@ -785,76 +847,32 @@ ExtractionResult extract_definitions(
             progress({command_index + 1, compilation_database.commands.size(),
                       command.project_file});
         }
-        std::vector<DefinitionRecord> translation_unit_definitions;
-        std::vector<ExtractionDiagnostic> translation_unit_diagnostics;
-        std::vector<ExtractionExclusion> translation_unit_exclusions;
-        std::size_t ignored_compiler_generated_definitions = 0;
-        std::size_t ignored_template_instantiations = 0;
-        std::size_t skipped_definitions = 0;
-        std::set<fs::path> dependency_files{command.file};
-
-        DefinitionCallback callback(
-            compilation_database, command, translation_unit_definitions,
-            translation_unit_diagnostics, translation_unit_exclusions,
-            ignored_compiler_generated_definitions,
-            ignored_template_instantiations, skipped_definitions);
-        MatchFinder finder;
-        finder.addMatcher(clang::ast_matchers::functionDecl(
-                              clang::ast_matchers::isDefinition())
-                              .bind("definition"),
-                          &callback);
-
-        SingleCommandDatabase database(command);
-        clang::tooling::ClangTool tool(database, {command.file.string()});
-        tool.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
-            {"-resource-dir=" SCALPS_CLANG_RESOURCE_DIRECTORY},
-            clang::tooling::ArgumentInsertPosition::END));
-        TranslationUnitDiagnostics clang_diagnostics(compilation_database,
-                                                     command);
-        tool.setDiagnosticConsumer(&clang_diagnostics);
-        tool.setPrintErrorMessage(false);
-        DependencyCapture dependency_capture(dependency_files);
-        const auto status = tool.run(clang::tooling::newFrontendActionFactory(
-                                         &finder, &dependency_capture)
-                                         .get());
-
-        auto parse_diagnostics = clang_diagnostics.take_diagnostics();
-        const bool failed = status != 0 || clang_diagnostics.had_error();
-        if (failed) {
+        auto translation_unit =
+            extract_translation_unit(compilation_database, command);
+        if (!translation_unit.successful) {
             ++result.failed_translation_units;
-            if (parse_diagnostics.empty()) {
-                parse_diagnostics.push_back(
-                    {ExtractionIssue::parse_failure, command.project_file,
-                     command.project_file, 0, 0,
-                     "Clang failed to process the translation unit"});
-            }
         } else {
             ++result.successful_translation_units;
             result.ignored_compiler_generated_definitions +=
-                ignored_compiler_generated_definitions;
+                translation_unit.ignored_compiler_generated_definitions;
             result.ignored_template_instantiations +=
-                ignored_template_instantiations;
-            result.skipped_definitions += skipped_definitions;
-            result.dependencies.push_back(
-                {command_index,
-                 {dependency_files.begin(), dependency_files.end()}});
-            for (auto &definition : translation_unit_definitions) {
+                translation_unit.ignored_template_instantiations;
+            result.skipped_definitions += translation_unit.skipped_definitions;
+            result.dependencies.push_back({
+                command_index, std::move(translation_unit.dependencies)});
+            for (auto &definition : translation_unit.appearances) {
                 result.appearances.push_back(
                     {command.project_file, std::move(definition)});
             }
-            result.diagnostics.insert(
-                result.diagnostics.end(),
-                std::make_move_iterator(translation_unit_diagnostics.begin()),
-                std::make_move_iterator(translation_unit_diagnostics.end()));
             result.exclusions.insert(
                 result.exclusions.end(),
-                std::make_move_iterator(translation_unit_exclusions.begin()),
-                std::make_move_iterator(translation_unit_exclusions.end()));
+                std::make_move_iterator(translation_unit.exclusions.begin()),
+                std::make_move_iterator(translation_unit.exclusions.end()));
         }
         result.diagnostics.insert(
             result.diagnostics.end(),
-            std::make_move_iterator(parse_diagnostics.begin()),
-            std::make_move_iterator(parse_diagnostics.end()));
+            std::make_move_iterator(translation_unit.diagnostics.begin()),
+            std::make_move_iterator(translation_unit.diagnostics.end()));
     }
     std::set<std::tuple<ExtractionExclusionReason, std::string, std::size_t,
                         std::string>>

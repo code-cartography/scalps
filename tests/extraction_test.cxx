@@ -309,6 +309,28 @@ void test_merged_definitions(const scalps::ExtractionResult &extraction) {
            "an out-of-line source definition remains unchanged");
 }
 
+void test_translation_unit_extraction(
+    const scalps::LoadedCompilationDatabase &database) {
+    const auto first =
+        scalps::extract_translation_unit(database, database.commands.front());
+    const auto second =
+        scalps::extract_translation_unit(database, database.commands.back());
+
+    expect(first.successful && second.successful,
+           "accepted commands can be extracted independently");
+    expect(!first.appearances.empty() && !second.appearances.empty(),
+           "each unit result contains its own definition appearances");
+    expect(!first.dependencies.empty() && !second.dependencies.empty(),
+           "each unit result contains its own dependency files");
+    expect(std::find(first.dependencies.begin(), first.dependencies.end(),
+                     database.commands.front().file) !=
+               first.dependencies.end() &&
+               std::find(second.dependencies.begin(), second.dependencies.end(),
+                         database.commands.back().file) !=
+                   second.dependencies.end(),
+           "each unit result includes its command source dependency");
+}
+
 void test_parse_failure(const scalps::CompilationCommand &valid_command,
                         const fs::path &compiler,
                         const fs::path &project_root) {
@@ -453,6 +475,7 @@ int main(int argc, char **argv) {
     const fs::path compiler = fs::absolute(argv[3]);
 
     const auto database = fixture_database(compile_commands, project_root);
+    test_translation_unit_extraction(database);
     const auto result = scalps::extract_definitions(database);
     test_written_definitions(result, project_root);
     test_merged_definitions(result);
