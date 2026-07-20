@@ -70,7 +70,8 @@ void print_help(std::ostream &output) {
               "Search options:\n"
               "  --format <human|json>  Select search output (default: "
               "human).\n"
-              "  -v, --verbose  Include score explanations.\n"
+              "  -v, --verbose  Include score explanations or JSON "
+              "diagnostics.\n"
               "\n"
               "Defaults:\n"
               "  compilation database: "
@@ -861,11 +862,6 @@ int run_search(const std::vector<std::string_view> &arguments,
         query_parts.push_back(argument);
     }
 
-    if (verbose && format == SearchOutputFormat::json) {
-        return report_error(error,
-                            "--verbose cannot be used with --format json");
-    }
-
     if (query_parts.empty()) {
         return report_error(error, "search requires a query");
     }
@@ -890,7 +886,7 @@ int run_search(const std::vector<std::string_view> &arguments,
                     "index is incomplete: identity metadata is missing");
             }
             output << serialize_search_response_json(query, *identity,
-                                                     results);
+                                                     results, verbose);
             return complete_status;
         }
         if (results.empty()) {

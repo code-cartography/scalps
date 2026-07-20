@@ -1,5 +1,6 @@
 #include <json/json.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -7,7 +8,6 @@
 #include <iostream>
 #include <limits>
 #include <map>
-#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -44,11 +44,10 @@ void expect_members(const Json::Value &value,
     const std::set<std::string> actual(actual_names.begin(),
                                        actual_names.end());
     expect(actual == expected,
-           std::string(description) + " has every required member");
+           std::string(description) + " has the expected members");
 }
 
 struct ExpectedDefinition {
-    std::string usr;
     std::string unqualified_name;
     std::string kind;
     std::string file;
@@ -60,17 +59,78 @@ struct ExpectedDefinition {
     Json::UInt64 end_offset;
 };
 
+const std::map<std::string, ExpectedDefinition> &expected_definitions() {
+    static const std::map<std::string, ExpectedDefinition> expected{
+        {"fixture::Sch\xC3\xA9ma\"Quoted\\Backslash\nControl\tFunction",
+         {"Sch\xC3\xA9ma\"Quoted\\Backslash\nControl\tFunction", "function",
+          "schema/na\xC3\xAFve \"quoted\"\t/function.cxx",
+          static_cast<Json::UInt64>(
+              std::numeric_limits<std::uint32_t>::max()) +
+              2,
+          static_cast<Json::UInt64>(
+              std::numeric_limits<std::uint32_t>::max()) +
+              3,
+          static_cast<Json::UInt64>(
+              std::numeric_limits<Json::Int64>::max()) -
+              83,
+          static_cast<Json::UInt64>(
+              std::numeric_limits<std::uint32_t>::max()) +
+              5,
+          static_cast<Json::UInt64>(
+              std::numeric_limits<std::uint32_t>::max()) +
+              4,
+          static_cast<Json::UInt64>(
+              std::numeric_limits<Json::Int64>::max())}},
+        {"fixture::SchemaType::SchemaMethod",
+         {"SchemaMethod", "method", "schema/type.cxx", 6, 3, 101, 6, 38,
+          136}},
+        {"fixture::SchemaType::SchemaType",
+         {"SchemaType", "constructor", "schema/type.cxx", 8, 1, 138, 10,
+          2, 190}},
+        {"fixture::SchemaType::~SchemaType",
+         {"~SchemaType", "destructor", "schema/type.cxx", 12, 1, 192, 12,
+          35, 226}},
+        {"fixture::SchemaType::operator bool",
+         {"operator bool", "conversion_function", "schema/type.cxx", 14, 1,
+          228, 16, 2, 275}},
+    };
+    return expected;
+}
+
 void expect_position(const Json::Value &position, Json::UInt64 line,
-                     Json::UInt64 column, Json::UInt64 offset) {
-    expect_members(position, {"line", "column", "byte_offset"},
-                   "source position");
+                     Json::UInt64 column, Json::UInt64 offset, bool verbose) {
+    if (verbose) {
+        expect_members(position, {"line", "column", "byte_offset"},
+                       "verbose source position");
+    } else {
+        expect_members(position, {"line", "column"},
+                       "compact source position");
+    }
     expect(position["line"].isUInt64() &&
                position["line"].asUInt64() == line &&
                position["column"].isUInt64() &&
-               position["column"].asUInt64() == column &&
-               position["byte_offset"].isUInt64() &&
-               position["byte_offset"].asUInt64() == offset,
-           "source position has the expected unsigned values");
+               position["column"].asUInt64() == column,
+           "source position has the expected one-based values");
+    if (verbose) {
+        expect(position["byte_offset"].isUInt64() &&
+                   position["byte_offset"].asUInt64() == offset,
+               "verbose source position has the expected byte offset");
+    }
+}
+
+void expect_envelope(const Json::Value &document, bool verbose) {
+    if (verbose) {
+        expect_members(document, {"schema_version", "query", "index", "results"},
+                       "verbose document");
+    } else {
+        expect_members(document, {"schema_version", "query", "results"},
+                       "compact document");
+    }
+    expect(document["schema_version"].isInt() &&
+               document["schema_version"].asInt() == 1 &&
+               document["query"].isString() &&
+               document["query"].asString() == "get schema",
+           "document retains its schema version and exact query");
 }
 
 double expect_scores(const Json::Value &score, bool &saw_zero,
@@ -110,17 +170,63 @@ double expect_scores(const Json::Value &score, bool &saw_zero,
     return score["total"].asDouble();
 }
 
-void check_version1_cli(const Json::Value &document,
-                        std::string_view expected_revision) {
-    expect_members(document, {"schema_version", "query", "index", "results"},
-                   "document");
-    expect(document["schema_version"].isInt() &&
-               document["schema_version"].asInt() == 1,
-           "schema_version is integer 1");
-    expect(document["query"].isString() &&
-               document["query"].asString() == "get schema",
-           "query retains its exact value");
+const ExpectedDefinition &expect_result_base(const Json::Value &result,
+                                             Json::ArrayIndex position,
+                                             bool verbose,
+                                             std::set<std::string> &seen) {
+    if (verbose) {
+        expect_members(result,
+                       {"rank", "qualified_name", "unqualified_name", "kind",
+                        "id", "range", "score"},
+                       "verbose result");
+    } else {
+        expect_members(result, {"rank", "qualified_name", "kind", "range"},
+                       "compact result");
+    }
+    expect(result["rank"].isUInt64() &&
+               result["rank"].asUInt64() == position + 1 &&
+               result["qualified_name"].isString() &&
+               result["kind"].isString(),
+           "result base fields retain their types and values");
+    const auto found =
+        expected_definitions().find(result["qualified_name"].asString());
+    expect(found != expected_definitions().end(),
+           "result has an expected qualified name");
+    expect(seen.insert(found->first).second,
+           "each expected definition appears once");
+    expect(result["kind"].asString() == found->second.kind,
+           "definition kind has its stable spelling");
 
+    const auto &range = result["range"];
+    expect_members(range, {"file", "begin", "end"}, "source range");
+    expect(range["file"].isString() &&
+               range["file"].asString() == found->second.file,
+           "range retains its project-relative file");
+    expect_position(range["begin"], found->second.begin_line,
+                    found->second.begin_column, found->second.begin_offset,
+                    verbose);
+    expect_position(range["end"], found->second.end_line,
+                    found->second.end_column, found->second.end_offset,
+                    verbose);
+    return found->second;
+}
+
+void check_compact_cli(const Json::Value &document) {
+    expect_envelope(document, false);
+    const auto &results = document["results"];
+    expect(results.isArray() && results.size() == expected_definitions().size(),
+           "compact results contain every stable definition kind");
+    std::set<std::string> seen;
+    for (Json::ArrayIndex position = 0; position < results.size(); ++position) {
+        (void)expect_result_base(results[position], position, false, seen);
+    }
+    expect(seen.size() == expected_definitions().size(),
+           "compact output contains every expected definition");
+}
+
+void check_verbose_cli(const Json::Value &document,
+                       std::string_view expected_revision) {
+    expect_envelope(document, true);
     const auto &index = document["index"];
     expect_members(index,
                    {"storage_schema_version", "extractor_version",
@@ -136,7 +242,7 @@ void check_version1_cli(const Json::Value &document,
                index["compilation_database_hash"].isString() &&
                index["compilation_database_hash"].asString() ==
                    "sha256:version1-cli-fixture",
-           "index identity values retain their types and values");
+           "verbose index identity retains its types and values");
     if (expected_revision == "null") {
         expect(index["source_revision"].isNull(),
                "an absent source revision is null");
@@ -146,178 +252,88 @@ void check_version1_cli(const Json::Value &document,
                "a present source revision retains its value");
     }
 
-    const std::map<std::string, ExpectedDefinition> expected{
-        {"fixture::Sch\xC3\xA9ma\"Quoted\\Backslash\nControl\tFunction",
-         {"c:@F@Sch\xC3\xA9ma\\\"Function\\path#\n\t",
-          "Sch\xC3\xA9ma\"Quoted\\Backslash\nControl\tFunction", "function",
-          "schema/na\xC3\xAFve \"quoted\"\t/function.cxx",
-          static_cast<Json::UInt64>(
-              std::numeric_limits<std::uint32_t>::max()) +
-              2,
-          static_cast<Json::UInt64>(
-              std::numeric_limits<std::uint32_t>::max()) +
-              3,
-          static_cast<Json::UInt64>(
-              std::numeric_limits<Json::Int64>::max()) -
-              83,
-          static_cast<Json::UInt64>(
-              std::numeric_limits<std::uint32_t>::max()) +
-              5,
-          static_cast<Json::UInt64>(
-              std::numeric_limits<std::uint32_t>::max()) +
-              4,
-          static_cast<Json::UInt64>(
-              std::numeric_limits<Json::Int64>::max())}},
-        {"fixture::SchemaType::SchemaMethod",
-         {"c:@S@SchemaType@F@SchemaMethod#", "SchemaMethod", "method",
-          "schema/type.cxx", 6, 3, 101, 6, 38, 136}},
-        {"fixture::SchemaType::SchemaType",
-         {"c:@S@SchemaType@F@SchemaType#", "SchemaType", "constructor",
-          "schema/type.cxx", 8, 1, 138, 10, 2, 190}},
-        {"fixture::SchemaType::~SchemaType",
-         {"c:@S@SchemaType@F@~SchemaType#", "~SchemaType", "destructor",
-          "schema/type.cxx", 12, 1, 192, 12, 35, 226}},
-        {"fixture::SchemaType::operator bool",
-         {"c:@S@SchemaType@F@operator bool#1", "operator bool",
-          "conversion_function", "schema/type.cxx", 14, 1, 228, 16, 2,
-          275}},
-    };
-
     const auto &results = document["results"];
-    expect(results.isArray() && results.size() == expected.size(),
-           "results contain every stable definition kind");
+    expect(results.isArray() && results.size() == expected_definitions().size(),
+           "verbose results contain every stable definition kind");
     std::set<std::string> seen;
+    std::set<std::string> ids;
     bool saw_zero = false;
     bool saw_negative = false;
     double previous_score = std::numeric_limits<double>::infinity();
     for (Json::ArrayIndex position = 0; position < results.size(); ++position) {
         const auto &result = results[position];
-        expect_members(result,
-                       {"rank", "qualified_name", "unqualified_name", "kind",
-                        "identity", "range", "score"},
-                       "result");
-        expect(result["rank"].isUInt64() &&
-                   result["rank"].asUInt64() == position + 1,
-               "result ranks are one-based and consecutive");
-        expect(result["qualified_name"].isString() &&
-                   result["unqualified_name"].isString() &&
-                   result["kind"].isString(),
-               "result names and kind are strings");
-        const auto found = expected.find(result["qualified_name"].asString());
-        expect(found != expected.end(), "result has an expected qualified name");
-        const auto &definition = found->second;
-        expect(seen.insert(found->first).second,
-               "each expected definition appears once");
-        expect(result["kind"].asString() == definition.kind,
-               "definition kind has its stable spelling");
-        expect(result["unqualified_name"].asString() ==
-                   definition.unqualified_name,
-               "unqualified name retains its exact value");
-
-        const auto &identity_value = result["identity"];
-        expect_members(identity_value, {"usr", "file", "begin_byte_offset"},
-                       "definition identity");
-        expect(identity_value["usr"].isString() &&
-                   identity_value["usr"].asString() == definition.usr &&
-                   identity_value["file"].isString() &&
-                   identity_value["file"].asString() == definition.file &&
-                   identity_value["begin_byte_offset"].isUInt64() &&
-                   identity_value["begin_byte_offset"].asUInt64() ==
-                       definition.begin_offset,
-               "stable identity components retain their values");
-
-        const auto &range = result["range"];
-        expect_members(range, {"file", "begin", "end"}, "source range");
-        expect(range["file"].isString() &&
-                   range["file"].asString() == definition.file,
-               "range retains its project-relative file");
-        expect_position(range["begin"], definition.begin_line,
-                        definition.begin_column, definition.begin_offset);
-        expect_position(range["end"], definition.end_line,
-                        definition.end_column, definition.end_offset);
-        expect(definition.begin_offset < definition.end_offset,
-               "byte range is nonempty and half-open");
-
+        const auto &definition =
+            expect_result_base(result, position, true, seen);
+        expect(result["unqualified_name"].isString() &&
+                   result["unqualified_name"].asString() ==
+                       definition.unqualified_name,
+               "verbose output retains the unqualified name");
+        const auto id = result["id"].asString();
+        expect(result["id"].isString() && id.size() == 82 &&
+                   id.rfind("definition:sha256:", 0) == 0 &&
+                   std::all_of(id.begin() + 18, id.end(), [](char character) {
+                       return (character >= '0' && character <= '9') ||
+                              (character >= 'a' && character <= 'f');
+                   }),
+               "verbose output contains an opaque definition ID");
+        expect(ids.insert(id).second, "verbose result IDs are distinct");
         const double score = expect_scores(result["score"], saw_zero,
                                            saw_negative);
         expect(score <= previous_score,
                "results are ordered by descending total score");
         previous_score = score;
     }
-    expect(seen.size() == expected.size(), "all definition kinds were seen");
-    expect(saw_zero, "score records retain zero contributions");
-    expect(saw_negative, "score records retain negative contributions");
+    expect(seen.size() == expected_definitions().size(),
+           "verbose output contains every expected definition");
+    expect(saw_zero, "verbose scores retain zero contributions");
+    expect(saw_negative, "verbose scores retain negative contributions");
 }
 
 void check_consumer_fixture(const Json::Value &document) {
-    expect_members(document, {"schema_version", "query", "index", "results"},
+    expect_members(document, {"schema_version", "query", "results"},
                    "consumer fixture document");
     expect(document["schema_version"].isInt() &&
                document["schema_version"].asInt() == 1 &&
                document["query"].isString() &&
                document["query"].asString() == "set line wrap mode",
            "consumer fixture has its illustrative envelope values");
-
-    const auto &index = document["index"];
-    expect_members(index,
-                   {"storage_schema_version", "extractor_version",
-                    "compilation_database_hash",
-                    "ranking_configuration_version", "source_revision"},
-                   "consumer fixture index identity");
-    expect(index["storage_schema_version"].isInt() &&
-               index["extractor_version"].isInt() &&
-               index["ranking_configuration_version"].isInt() &&
-               index["compilation_database_hash"].isString() &&
-               index["source_revision"].isString(),
-           "consumer fixture index identity uses version 1 types");
-
     const auto &results = document["results"];
     expect(results.isArray() && results.size() == 1,
            "consumer fixture has one representative result");
     const auto &result = results[0];
-    expect_members(result,
-                   {"rank", "qualified_name", "unqualified_name", "kind",
-                    "identity", "range", "score"},
+    expect_members(result, {"rank", "qualified_name", "kind", "range"},
                    "consumer fixture result");
     expect(result["rank"].isUInt64() && result["rank"].asUInt64() == 1 &&
                result["qualified_name"].isString() &&
-               result["unqualified_name"].isString() &&
                result["kind"].isString() &&
                result["kind"].asString() == "method",
-           "consumer fixture result uses version 1 scalar types");
-
-    const auto &identity = result["identity"];
-    expect_members(identity, {"usr", "file", "begin_byte_offset"},
-                   "consumer fixture definition identity");
-    expect(identity["usr"].isString() && identity["file"].isString() &&
-               identity["begin_byte_offset"].isUInt64(),
-           "consumer fixture identity uses version 1 types");
-
+           "consumer fixture result uses compact version 1 types");
     const auto &range = result["range"];
     expect_members(range, {"file", "begin", "end"},
                    "consumer fixture source range");
     expect(range["file"].isString(),
            "consumer fixture range file is a string");
-    expect_position(range["begin"], 48, 1, 1836);
-    expect_position(range["end"], 56, 2, 2041);
-
-    bool saw_zero = false;
-    bool saw_negative = false;
-    (void)expect_scores(result["score"], saw_zero, saw_negative);
-    expect(saw_zero, "consumer fixture retains zero score contributions");
+    expect_position(range["begin"], 48, 1, 0, false);
+    expect_position(range["end"], 56, 2, 0, false);
 }
 
 } // namespace
 
 int main(int argc, char **argv) {
     if (argc != 3) {
-        std::cerr << "usage: cli_json_check DOCUMENT EXPECTED_REVISION\n";
+        std::cerr << "usage: cli_json_check DOCUMENT MODE\n";
         return 2;
     }
     const auto document = parse_document(argv[1]);
-    if (std::string_view(argv[2]) == "fixture") {
+    const std::string_view mode = argv[2];
+    if (mode == "compact") {
+        check_compact_cli(document);
+    } else if (mode.rfind("verbose:", 0) == 0) {
+        check_verbose_cli(document, mode.substr(8));
+    } else if (mode == "fixture") {
         check_consumer_fixture(document);
     } else {
-        check_version1_cli(document, argv[2]);
+        std::cerr << "unknown CLI JSON check mode: " << mode << '\n';
+        return 2;
     }
 }

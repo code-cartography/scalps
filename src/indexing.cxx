@@ -1,9 +1,7 @@
 #include "scalps/indexing.hxx"
 
 #include "scalps/text_analysis.hxx"
-
-#include <llvm/ADT/ArrayRef.h>
-#include <llvm/Support/SHA256.h>
+#include "sha256.hxx"
 
 #include <algorithm>
 #include <array>
@@ -23,26 +21,6 @@ namespace scalps {
 namespace {
 
 namespace fs = std::filesystem;
-
-std::string finish_hash(llvm::SHA256 &hash) {
-    constexpr char digits[] = "0123456789abcdef";
-    std::string result = "sha256:";
-    for (const auto byte : hash.final()) {
-        result.push_back(digits[byte >> 4]);
-        result.push_back(digits[byte & 0x0f]);
-    }
-    return result;
-}
-
-void add_hash_part(llvm::SHA256 &hash, std::string_view value) {
-    const auto size = std::to_string(value.size());
-    hash.update(llvm::ArrayRef<uint8_t>(
-        reinterpret_cast<const uint8_t *>(size.data()), size.size()));
-    constexpr std::array<uint8_t, 1> separator{0};
-    hash.update(separator);
-    hash.update(llvm::ArrayRef<uint8_t>(
-        reinterpret_cast<const uint8_t *>(value.data()), value.size()));
-}
 
 std::optional<std::string> read_text_file(const fs::path &path) {
     std::ifstream input(path, std::ios::binary);
@@ -195,15 +173,14 @@ std::string hash_file(const fs::path &path, std::string_view description) {
                                  " '" + path.string() + "'");
     }
 
-    llvm::SHA256 hash;
+    internal::Sha256 hash;
     std::array<char, 64 * 1024> buffer{};
     while (input) {
         input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
         const auto count = input.gcount();
         if (count > 0) {
-            hash.update(llvm::ArrayRef<uint8_t>(
-                reinterpret_cast<const uint8_t *>(buffer.data()),
-                static_cast<std::size_t>(count)));
+            hash.update(std::string_view(buffer.data(),
+                                         static_cast<std::size_t>(count)));
         }
     }
     if (input.bad()) {
@@ -211,7 +188,7 @@ std::string hash_file(const fs::path &path, std::string_view description) {
                                  " '" + path.string() + "'");
     }
 
-    return finish_hash(hash);
+    return hash.finish();
 }
 
 } // namespace
@@ -238,15 +215,15 @@ std::string file_content_hash(const fs::path &path) {
 }
 
 std::string compilation_command_hash(const CompilationCommand &command) {
-    llvm::SHA256 hash;
-    add_hash_part(hash, command.directory.generic_string());
-    add_hash_part(hash, command.file.generic_string());
-    add_hash_part(hash, command.project_file);
+    internal::Sha256 hash;
+    hash.add_part(command.directory.generic_string());
+    hash.add_part(command.file.generic_string());
+    hash.add_part(command.project_file);
     for (const auto &argument : command.arguments) {
-        add_hash_part(hash, argument);
+        hash.add_part(argument);
     }
-    add_hash_part(hash, command.output);
-    return finish_hash(hash);
+    hash.add_part(command.output);
+    return hash.finish();
 }
 
 bool has_unsupported_dependency_inputs(const CompilationCommand &command) {

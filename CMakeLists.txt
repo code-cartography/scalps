@@ -115,6 +115,7 @@ add_library(scalps_core STATIC
     src/merge.cxx
     src/output_format.cxx
     src/search.cxx
+    src/sha256.cxx
     src/storage.cxx
     src/text_analysis.cxx
 )

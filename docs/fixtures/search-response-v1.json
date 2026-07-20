@@ -1,53 +1,16 @@
 {
   "results": [
     {
-      "unqualified_name": "SetWrapMode",
       "qualified_name": "Scintilla::Internal::Editor::SetWrapMode",
       "rank": 1,
       "kind": "method",
       "range": {
-        "end": {"byte_offset": 2041, "column": 2, "line": 56},
+        "end": {"column": 2, "line": 56},
         "file": "scintilla/src/EditorWrapping.cxx",
-        "begin": {"column": 1, "line": 48, "byte_offset": 1836}
-      },
-      "identity": {
-        "begin_byte_offset": 1836,
-        "usr": "c:@N@Scintilla@N@Internal@S@Editor@F@SetWrapMode#I#",
-        "file": "scintilla/src/EditorWrapping.cxx"
-      },
-      "score": {
-        "lexical": {
-          "path": 0.0,
-          "body": 0.0,
-          "referenced_types": 2.42,
-          "referenced_fields": 0.0,
-          "direct_calls": 0.0,
-          "signature": 3.64,
-          "documentation": 0.0,
-          "names": 0.0
-        },
-        "total": 31.56,
-        "structural": {
-          "operation_disagreement": 0.0,
-          "operation_agreement": 9.0,
-          "unsupported_identifier_tokens": 0.0,
-          "ordered_identifier_coverage": 1.5,
-          "qualifier_coverage": 0.0,
-          "identifier_coverage": 15.0,
-          "name_prefix": 0.0,
-          "exact_unqualified_name": 0.0,
-          "exact_qualified_name": 0.0
-        }
+        "begin": {"column": 1, "line": 48}
       }
     }
   ],
   "query": "set line wrap mode",
-  "schema_version": 1,
-  "index": {
-    "source_revision": "0123456789abcdef",
-    "ranking_configuration_version": 3,
-    "compilation_database_hash": "sha256:0123456789abcdef",
-    "extractor_version": 4,
-    "storage_schema_version": 5
-  }
+  "schema_version": 1
 }

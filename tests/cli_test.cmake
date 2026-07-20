@@ -135,12 +135,12 @@ function(prepare_index mode)
     require_equal("${error}" "" "prepare ${mode} stderr")
 endfunction()
 
-function(check_cli_json document expected_revision description)
+function(check_cli_json document mode description)
     set(document_path "${TEST_DIRECTORY}/${description}.json")
     file(WRITE "${document_path}" "${document}")
     execute_process(
         COMMAND "${SCALPS_CLI_JSON_CHECK}" "${document_path}"
-            "${expected_revision}"
+            "${mode}"
         RESULT_VARIABLE result
         ERROR_VARIABLE error
     )
@@ -642,13 +642,25 @@ run_scalps(result output error search --format json --index version1.sqlite
     --limit 5 get schema)
 require_equal("${result}" "0" "complete version 1 JSON exit status")
 require_equal("${error}" "" "complete version 1 JSON stderr")
-check_cli_json("${output}" "version1-source-revision" "version1-present")
+check_cli_json("${output}" "compact" "version1-compact")
 
-run_scalps_in_locale(result output error search --format json
+run_scalps(result output error search --format json --verbose
+    --index version1.sqlite --limit 5 get schema)
+require_equal("${result}" "0" "verbose version 1 JSON exit status")
+require_equal("${error}" "" "verbose version 1 JSON stderr")
+check_cli_json("${output}" "verbose:version1-source-revision"
+    "version1-verbose")
+string(JSON verbose_result_id GET "${output}" results 0 id)
+
+run_scalps_in_locale(result output error search --format json -v
     --index version1.sqlite --limit 5 get schema)
 require_equal("${result}" "0" "localized version 1 JSON exit status")
 require_equal("${error}" "" "localized version 1 JSON stderr")
-check_cli_json("${output}" "version1-source-revision" "version1-localized")
+check_cli_json("${output}" "verbose:version1-source-revision"
+    "version1-localized")
+string(JSON localized_result_id GET "${output}" results 0 id)
+require_equal("${localized_result_id}" "${verbose_result_id}"
+    "locale-independent verbose result ID")
 
 execute_process(
     COMMAND "${SCALPS_INDEX_PREPARE}" "${version1_index}" absent-revision
@@ -657,11 +669,14 @@ execute_process(
 )
 require_equal("${prepare_result}" "0" "remove version 1 source revision")
 require_equal("${prepare_error}" "" "remove version 1 source revision stderr")
-run_scalps(result output error search --format json --index version1.sqlite
-    --limit 5 get schema)
+run_scalps(result output error search --format json -v
+    --index version1.sqlite --limit 5 get schema)
 require_equal("${result}" "0" "absent revision JSON exit status")
 require_equal("${error}" "" "absent revision JSON stderr")
-check_cli_json("${output}" "null" "version1-absent")
+check_cli_json("${output}" "verbose:null" "version1-absent")
+string(JSON absent_revision_result_id GET "${output}" results 0 id)
+require_equal("${absent_revision_result_id}" "${verbose_result_id}"
+    "index-revision-independent verbose result ID")
 
 foreach(invalid_limit IN ITEMS -1 word 1.5)
     run_scalps(result output error search --limit "${invalid_limit}" wrap)
@@ -695,21 +710,19 @@ endif()
 foreach(verbose_option IN ITEMS --verbose -v)
     run_scalps(result output error search
         "${verbose_option}" --format json wrap)
-    require_equal("${result}" "2" "verbose before JSON exit status")
-    require_equal("${output}" "" "verbose before JSON stdout")
-    if(NOT error MATCHES
-        "--verbose cannot be used with --format json")
-        message(FATAL_ERROR "verbose before JSON error:\n${error}")
-    endif()
+    require_equal("${result}" "0" "verbose before JSON exit status")
+    require_equal("${error}" "" "verbose before JSON stderr")
+    string(JSON json_score_type TYPE "${output}" results 0 score)
+    require_equal("${json_score_type}" "OBJECT"
+        "verbose before JSON score type")
 
     run_scalps(result output error search
         --format json "${verbose_option}" wrap)
-    require_equal("${result}" "2" "verbose after JSON exit status")
-    require_equal("${output}" "" "verbose after JSON stdout")
-    if(NOT error MATCHES
-        "--verbose cannot be used with --format json")
-        message(FATAL_ERROR "verbose after JSON error:\n${error}")
-    endif()
+    require_equal("${result}" "0" "verbose after JSON exit status")
+    require_equal("${error}" "" "verbose after JSON stderr")
+    string(JSON json_index_type TYPE "${output}" index)
+    require_equal("${json_index_type}" "OBJECT"
+        "verbose after JSON index type")
 endforeach()
 
 run_scalps(result output error search --index absent.sqlite wrap)

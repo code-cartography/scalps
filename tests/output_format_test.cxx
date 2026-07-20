@@ -86,11 +86,40 @@ Json::Value json_uint64(std::uint64_t value) {
     return Json::Value(static_cast<Json::UInt64>(value));
 }
 
-void test_complete_document_structure() {
+void test_compact_document_structure() {
+    const auto parsed = parse_document(scalps::serialize_search_response_json(
+        "convert value", make_index_identity(), {make_result()}));
+
+    Json::Value expected_begin{Json::objectValue};
+    expected_begin["line"] = 7;
+    expected_begin["column"] = 3;
+    Json::Value expected_end{Json::objectValue};
+    expected_end["line"] = 9;
+    expected_end["column"] = 2;
+    Json::Value expected_range{Json::objectValue};
+    expected_range["file"] = "src/value.cxx";
+    expected_range["begin"] = std::move(expected_begin);
+    expected_range["end"] = std::move(expected_end);
+    Json::Value expected_result{Json::objectValue};
+    expected_result["rank"] = 1;
+    expected_result["qualified_name"] = "fixture::Value::operator bool";
+    expected_result["kind"] = "conversion_function";
+    expected_result["range"] = std::move(expected_range);
+    Json::Value expected_results{Json::arrayValue};
+    expected_results.append(std::move(expected_result));
+    Json::Value expected_document{Json::objectValue};
+    expected_document["schema_version"] = 1;
+    expected_document["query"] = "convert value";
+    expected_document["results"] = std::move(expected_results);
+    expect(parsed == expected_document,
+           "compact output contains only search and navigation fields");
+}
+
+void test_verbose_document_structure() {
     const auto identity = make_index_identity();
     const auto result = make_result();
     const auto document = scalps::serialize_search_response_json(
-        "convert value", identity, {result});
+        "convert value", identity, {result}, true);
     expect(document.find('\n') == document.size() - 1,
            "the JSON document is compact");
     const auto parsed = parse_document(document);
@@ -121,12 +150,6 @@ void test_complete_document_structure() {
     expected_score["structural"] = std::move(expected_structural);
     expected_score["lexical"] = std::move(expected_lexical);
 
-    Json::Value expected_identity{Json::objectValue};
-    expected_identity["usr"] = "c:@F@convert#";
-    expected_identity["file"] = "src/value.cxx";
-    expected_identity["begin_byte_offset"] =
-        json_uint64(std::numeric_limits<std::size_t>::max() - 1);
-
     Json::Value expected_begin{Json::objectValue};
     expected_begin["line"] = 7;
     expected_begin["column"] = 3;
@@ -147,7 +170,10 @@ void test_complete_document_structure() {
     expected_result["qualified_name"] = "fixture::Value::operator bool";
     expected_result["unqualified_name"] = "operator bool";
     expected_result["kind"] = "conversion_function";
-    expected_result["identity"] = std::move(expected_identity);
+    const auto id = parsed["results"][0]["id"].asString();
+    expect(id.size() == 82 && id.rfind("definition:sha256:", 0) == 0,
+           "verbose output uses an opaque SHA-256 definition ID");
+    expected_result["id"] = id;
     expected_result["range"] = std::move(expected_range);
     expected_result["score"] = std::move(expected_score);
 
@@ -185,7 +211,7 @@ void test_empty_results_and_absent_revision() {
     auto identity = make_index_identity();
     identity.source_revision.reset();
     const auto parsed = parse_document(
-        scalps::serialize_search_response_json("absent", identity, {}));
+        scalps::serialize_search_response_json("absent", identity, {}, true));
     expect(parsed["schema_version"].asInt() == 1 &&
                parsed["query"].asString() == "absent",
            "an empty search retains its schema version and exact query");
@@ -206,7 +232,7 @@ void test_zero_scores_are_present() {
     auto result = make_result();
     result.score = {};
     const auto parsed = parse_document(scalps::serialize_search_response_json(
-        "zero", make_index_identity(), {result}));
+        "zero", make_index_identity(), {result}, true));
     const auto &score = parsed["results"][0]["score"];
     const std::vector<std::string> structural_fields{
         "exact_qualified_name",
@@ -260,7 +286,7 @@ void test_stable_definition_kind_names() {
         results.push_back(std::move(result));
     }
     const auto parsed = parse_document(scalps::serialize_search_response_json(
-        "kinds", make_index_identity(), results));
+        "kinds", make_index_identity(), results, true));
     for (Json::ArrayIndex index = 0; index < names.size(); ++index) {
         expect(parsed["results"][index]["kind"].asString() == names[index],
                "definition kinds use stable underscore-separated names");
@@ -273,7 +299,7 @@ void expect_non_finite_rejected(const scalps::SearchResult &result,
                                 std::string_view field) {
     try {
         (void)scalps::serialize_search_response_json(
-            "invalid", make_index_identity(), {result});
+            "invalid", make_index_identity(), {result}, true);
     } catch (const scalps::OutputFormatError &error) {
         expect(std::string_view(error.what()).find(field) !=
                    std::string_view::npos,
@@ -302,12 +328,24 @@ void test_non_finite_scores_are_rejected() {
                                "total");
 }
 
+void test_compact_output_ignores_diagnostic_scores() {
+    auto result = make_result();
+    result.score.structural.identifier_coverage =
+        std::numeric_limits<double>::quiet_NaN();
+    const auto parsed = parse_document(scalps::serialize_search_response_json(
+        "compact", make_index_identity(), {result}));
+    expect(!parsed["results"][0].isMember("score"),
+           "compact output does not inspect or emit diagnostic scores");
+}
+
 } // namespace
 
 int main() {
-    test_complete_document_structure();
+    test_compact_document_structure();
+    test_verbose_document_structure();
     test_empty_results_and_absent_revision();
     test_zero_scores_are_present();
     test_stable_definition_kind_names();
     test_non_finite_scores_are_rejected();
+    test_compact_output_ignores_diagnostic_scores();
 }

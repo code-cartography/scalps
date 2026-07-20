@@ -17,10 +17,11 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-// Return one compact version 1 JSON search document followed by one newline.
-// Throws OutputFormatError when a score is not finite.
+// Return one version 1 JSON search document followed by one newline. Verbose
+// output adds index identity, result identity, byte offsets, and scores. Throws
+// OutputFormatError when a verbose score is not finite.
 std::string serialize_search_response_json(
     std::string_view query, const IndexIdentity &index,
-    const std::vector<SearchResult> &results);
+    const std::vector<SearchResult> &results, bool verbose = false);
 
 } // namespace scalps

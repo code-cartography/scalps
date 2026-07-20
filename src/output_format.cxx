@@ -1,4 +1,5 @@
 #include "scalps/output_format.hxx"
+#include "sha256.hxx"
 
 #include <json/json.h>
 
@@ -21,12 +22,22 @@ Json::Value json_size(std::size_t value) {
     return Json::Value(static_cast<Json::UInt64>(value));
 }
 
-Json::Value json_position(const SourcePosition &position) {
+Json::Value json_position(const SourcePosition &position, bool verbose) {
     Json::Value output{Json::objectValue};
     output["line"] = json_size(position.line);
     output["column"] = json_size(position.column);
-    output["byte_offset"] = json_size(position.byte_offset);
+    if (verbose) {
+        output["byte_offset"] = json_size(position.byte_offset);
+    }
     return output;
+}
+
+std::string result_id(const DefinitionIdentity &identity) {
+    internal::Sha256 hash;
+    hash.add_part(identity.usr);
+    hash.add_part(identity.file);
+    hash.add_part(std::to_string(identity.begin_byte_offset));
+    return "definition:" + hash.finish();
 }
 
 Json::Value json_score(double value, std::string_view name) {
@@ -74,34 +85,29 @@ Json::Value json_lexical_score(const LexicalFieldScore &score) {
     return output;
 }
 
-Json::Value json_result(std::size_t rank, const SearchResult &result) {
+Json::Value json_result(std::size_t rank, const SearchResult &result,
+                        bool verbose) {
     const auto &definition = result.definition;
-    const auto definition_identity = definition.identity();
-
-    Json::Value identity{Json::objectValue};
-    identity["usr"] = definition_identity.usr;
-    identity["file"] = definition_identity.file;
-    identity["begin_byte_offset"] =
-        json_size(definition_identity.begin_byte_offset);
 
     Json::Value range{Json::objectValue};
     range["file"] = definition.source_range.file;
-    range["begin"] = json_position(definition.source_range.begin);
-    range["end"] = json_position(definition.source_range.end);
-
-    Json::Value score{Json::objectValue};
-    score["structural"] = json_structural_score(result.score.structural);
-    score["lexical"] = json_lexical_score(result.score.lexical);
-    score["total"] = json_score(result.score.total(), "total");
+    range["begin"] = json_position(definition.source_range.begin, verbose);
+    range["end"] = json_position(definition.source_range.end, verbose);
 
     Json::Value output{Json::objectValue};
     output["rank"] = json_size(rank);
     output["qualified_name"] = definition.qualified_name;
-    output["unqualified_name"] = definition.unqualified_name;
     output["kind"] = std::string(definition_kind_name(definition.kind));
-    output["identity"] = std::move(identity);
     output["range"] = std::move(range);
-    output["score"] = std::move(score);
+    if (verbose) {
+        Json::Value score{Json::objectValue};
+        score["structural"] = json_structural_score(result.score.structural);
+        score["lexical"] = json_lexical_score(result.score.lexical);
+        score["total"] = json_score(result.score.total(), "total");
+        output["id"] = result_id(definition.identity());
+        output["unqualified_name"] = definition.unqualified_name;
+        output["score"] = std::move(score);
+    }
     return output;
 }
 
@@ -124,16 +130,19 @@ Json::Value json_index_identity(const IndexIdentity &identity) {
 
 std::string serialize_search_response_json(
     std::string_view query, const IndexIdentity &index,
-    const std::vector<SearchResult> &results) {
+    const std::vector<SearchResult> &results, bool verbose) {
     Json::Value result_array{Json::arrayValue};
     for (std::size_t position = 0; position < results.size(); ++position) {
-        result_array.append(json_result(position + 1, results[position]));
+        result_array.append(
+            json_result(position + 1, results[position], verbose));
     }
 
     Json::Value document{Json::objectValue};
     document["schema_version"] = current_search_output_schema_version;
     document["query"] = json_string(query);
-    document["index"] = json_index_identity(index);
+    if (verbose) {
+        document["index"] = json_index_identity(index);
+    }
     document["results"] = std::move(result_array);
 
     Json::StreamWriterBuilder writer;
