@@ -20,6 +20,9 @@
 #include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/ADT/StringRef.h>
+#include <llvm/Support/CommandLine.h>
+#include <llvm/Support/Error.h>
+#include <llvm/Support/StringSaver.h>
 
 #include <algorithm>
 #include <cctype>
@@ -37,11 +40,39 @@ namespace {
 namespace fs = std::filesystem;
 using clang::ast_matchers::MatchFinder;
 
+std::vector<std::string>
+expand_response_files(const CompilationCommand &command) {
+    llvm::BumpPtrAllocator allocator;
+    llvm::StringSaver saver{allocator};
+    llvm::SmallVector<const char *, 16> arguments;
+    arguments.reserve(command.arguments.size());
+    for (const auto &argument : command.arguments) {
+        arguments.push_back(saver.save(argument).data());
+    }
+
+    llvm::cl::ExpansionContext expansion{
+        allocator, llvm::cl::TokenizeGNUCommandLine};
+    expansion.setCurrentDir(command.directory.string()).setRelativeNames(true);
+    if (auto error = expansion.expandResponseFiles(arguments)) {
+        throw std::runtime_error("cannot expand response files for '" +
+                                 command.project_file + "': " +
+                                 llvm::toString(std::move(error)));
+    }
+
+    std::vector<std::string> expanded;
+    expanded.reserve(arguments.size());
+    for (const auto *argument : arguments) {
+        expanded.emplace_back(argument);
+    }
+    return expanded;
+}
+
 class SingleCommandDatabase : public clang::tooling::CompilationDatabase {
 public:
     explicit SingleCommandDatabase(const CompilationCommand &command)
         : file_(command.file.string()),
-          command_(command.directory.string(), file_, command.arguments,
+          command_(command.directory.string(), file_,
+                   expand_response_files(command),
                    command.output) {}
 
     std::vector<clang::tooling::CompileCommand> getCompileCommands(

@@ -156,6 +156,14 @@ add_test(
 )
 
 add_test(
+    NAME scalps_incremental_cli_mutations
+    COMMAND ${CMAKE_COMMAND}
+        -DSCALPS_EXECUTABLE=$<TARGET_FILE:scalps>
+        -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/incremental-cli-mutations
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/incremental_cli_mutations_test.cmake
+)
+
+add_test(
     NAME scalps_fixture_compilation_database
     COMMAND ${CMAKE_COMMAND}
         -DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json
