@@ -131,6 +131,40 @@ void test_input_manifest_records_command_and_file_identity() {
            "a new manifest uses the current manifest version");
 }
 
+void test_make_input_manifest(const fs::path &directory) {
+    fs::create_directories(directory / "include");
+    const auto source = directory / "editor.cxx";
+    const auto header = directory / "include/editor.hxx";
+    write_file(source, "#include \"include/editor.hxx\"\n");
+    write_file(header, "struct Editor {};\n");
+
+    scalps::LoadedCompilationDatabase database;
+    database.project_root = directory;
+    database.commands.push_back(
+        {directory,
+         source,
+         "editor.cxx",
+         {"clang++", "-Iinclude", "-c", source.string()},
+         {}});
+    scalps::ExtractionResult extraction;
+    extraction.dependencies.push_back({0, {source, header}});
+
+    const auto manifest = scalps::make_input_manifest(database, extraction);
+    expect(manifest.translation_units.size() == 1,
+           "a successful command produces one manifest entry");
+    const auto &input = manifest.translation_units.front();
+    expect(input.project_file == "editor.cxx" &&
+               input.command_hash ==
+                   scalps::compilation_command_hash(database.commands.front()),
+           "the manifest identifies the normalized compilation command");
+    expect(input.dependencies.size() == 2 &&
+               input.dependencies[0].path == "editor.cxx" &&
+               input.dependencies[1].path == "include/editor.hxx",
+           "the manifest hashes sorted project-relative dependencies");
+    expect(input.dependencies[0].content_hash.rfind("sha256:", 0) == 0,
+           "dependency identities use content hashes");
+}
+
 void test_identity(const fs::path &directory) {
     fs::remove_all(directory);
     fs::create_directories(directory / ".git/refs/heads");
@@ -177,5 +211,6 @@ int main(int argc, char **argv) {
     test_completeness();
     test_identifier_tokens();
     test_input_manifest_records_command_and_file_identity();
+    test_make_input_manifest(fs::absolute(argv[1]));
     test_identity(fs::absolute(argv[1]));
 }

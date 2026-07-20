@@ -2,9 +2,11 @@
 
 #include "scalps/compilation_database.hxx"
 #include "scalps/definition.hxx"
+#include "scalps/index_manifest.hxx"
 
 #include <cstddef>
 #include <functional>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -54,6 +56,17 @@ struct ExtractedDefinition {
     }
 };
 
+struct TranslationUnitDependencies {
+    std::size_t command_index = 0;
+    std::vector<std::filesystem::path> files;
+
+    friend bool operator==(const TranslationUnitDependencies &left,
+                           const TranslationUnitDependencies &right) {
+        return left.command_index == right.command_index &&
+               left.files == right.files;
+    }
+};
+
 // Appearances contains raw translation-unit observations. In particular, an
 // inline definition in a header may occur more than once. A later indexing
 // stage merges those appearances.
@@ -69,6 +82,7 @@ struct ExtractionResult {
     // contribute to this fatal count.
     std::size_t skipped_definitions = 0;
     std::vector<ExtractedDefinition> appearances;
+    std::vector<TranslationUnitDependencies> dependencies;
     std::vector<ExtractionExclusion> exclusions;
     std::vector<ExtractionDiagnostic> diagnostics;
 };

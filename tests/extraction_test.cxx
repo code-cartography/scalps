@@ -341,6 +341,9 @@ void test_parse_failure(const scalps::CompilationCommand &valid_command,
                result.successful_translation_units == 1 &&
                result.failed_translation_units == 1,
            "processing continues after a malformed translation unit");
+    expect(result.dependencies.size() == 1 &&
+               result.dependencies.front().command_index == 1,
+           "only successful translation units retain dependency inputs");
     expect(!result.appearances.empty() &&
                find_records(result, "fixture::malformedDefinition").empty(),
            "partial malformed records are discarded but valid records remain");
@@ -432,6 +435,12 @@ void test_external_macro_prefix(const fs::path &compiler,
            "project expansion");
     expect(result.skipped_definitions == 0,
            "the external macro prefix does not create a fatal skip");
+    expect(result.dependencies.size() == 1 &&
+               std::find(result.dependencies.front().files.begin(),
+                         result.dependencies.front().files.end(),
+                         external_directory / "external_macro_prefix.hxx") !=
+                   result.dependencies.front().files.end(),
+           "external included headers are captured as dependencies");
 }
 
 } // namespace
@@ -453,6 +462,8 @@ int main(int argc, char **argv) {
            "repeated extraction returns definitions in stable order");
     expect(result.diagnostics.size() == repeated.diagnostics.size(),
            "repeated extraction returns a stable diagnostic count");
+    expect(result.dependencies == repeated.dependencies,
+           "repeated extraction returns dependencies in stable order");
 
     test_parse_failure(database.commands.front(), compiler, project_root);
     test_unrepresentable_project_definition(compiler, project_root);

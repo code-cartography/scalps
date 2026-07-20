@@ -11,14 +11,37 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <tuple>
 
 namespace scalps {
 namespace {
 
 namespace fs = std::filesystem;
+
+std::string finish_hash(llvm::SHA256 &hash) {
+    constexpr char digits[] = "0123456789abcdef";
+    std::string result = "sha256:";
+    for (const auto byte : hash.final()) {
+        result.push_back(digits[byte >> 4]);
+        result.push_back(digits[byte & 0x0f]);
+    }
+    return result;
+}
+
+void add_hash_part(llvm::SHA256 &hash, std::string_view value) {
+    const auto size = std::to_string(value.size());
+    hash.update(llvm::ArrayRef<uint8_t>(
+        reinterpret_cast<const uint8_t *>(size.data()), size.size()));
+    constexpr std::array<uint8_t, 1> separator{0};
+    hash.update(separator);
+    hash.update(llvm::ArrayRef<uint8_t>(
+        reinterpret_cast<const uint8_t *>(value.data()), value.size()));
+}
 
 std::optional<std::string> read_text_file(const fs::path &path) {
     std::ifstream input(path, std::ios::binary);
@@ -164,11 +187,11 @@ std::optional<std::string> source_revision(const fs::path &project_root) {
     return packed_reference(common_dir, reference);
 }
 
-std::string database_hash(const fs::path &path) {
+std::string hash_file(const fs::path &path, std::string_view description) {
     std::ifstream input(path, std::ios::binary);
     if (!input) {
-        throw std::runtime_error("cannot read compilation database '" +
-                                 path.string() + "'");
+        throw std::runtime_error("cannot read " + std::string(description) +
+                                 " '" + path.string() + "'");
     }
 
     llvm::SHA256 hash;
@@ -183,17 +206,11 @@ std::string database_hash(const fs::path &path) {
         }
     }
     if (input.bad()) {
-        throw std::runtime_error("cannot read compilation database '" +
-                                 path.string() + "'");
+        throw std::runtime_error("cannot read " + std::string(description) +
+                                 " '" + path.string() + "'");
     }
 
-    constexpr char digits[] = "0123456789abcdef";
-    std::string result = "sha256:";
-    for (const auto byte : hash.final()) {
-        result.push_back(digits[byte >> 4]);
-        result.push_back(digits[byte & 0x0f]);
-    }
-    return result;
+    return finish_hash(hash);
 }
 
 } // namespace
@@ -215,10 +232,90 @@ void populate_identifier_tokens(std::vector<DefinitionRecord> &definitions) {
     }
 }
 
+std::string file_content_hash(const fs::path &path) {
+    return hash_file(path, "index input");
+}
+
+std::string compilation_command_hash(const CompilationCommand &command) {
+    llvm::SHA256 hash;
+    add_hash_part(hash, command.directory.generic_string());
+    add_hash_part(hash, command.file.generic_string());
+    add_hash_part(hash, command.project_file);
+    for (const auto &argument : command.arguments) {
+        add_hash_part(hash, argument);
+    }
+    add_hash_part(hash, command.output);
+    return finish_hash(hash);
+}
+
+IndexInputManifest make_input_manifest(
+    const LoadedCompilationDatabase &database,
+    const ExtractionResult &extraction) {
+    IndexInputManifest manifest;
+    manifest.translation_units.reserve(extraction.dependencies.size());
+    for (const auto &extracted : extraction.dependencies) {
+        if (extracted.command_index >= database.commands.size()) {
+            throw std::runtime_error(
+                "cannot build input manifest: command index is invalid");
+        }
+        const auto &command = database.commands[extracted.command_index];
+        TranslationUnitInput input;
+        input.project_file = command.project_file;
+        input.command_hash = compilation_command_hash(command);
+
+        auto files = extracted.files;
+        for (const auto &argument : command.arguments) {
+            if (argument.size() > 1 && argument.front() == '@') {
+                fs::path response_file{argument.substr(1)};
+                if (response_file.is_relative()) {
+                    response_file = command.directory / response_file;
+                }
+                files.push_back(std::move(response_file));
+            }
+        }
+
+        std::set<std::pair<InputPathKind, std::string>> seen;
+        for (auto file : files) {
+            if (file.is_relative()) {
+                file = command.directory / file;
+            }
+            std::error_code error;
+            const auto normalized = fs::weakly_canonical(file, error);
+            if (error) {
+                throw std::runtime_error("cannot normalize index input '" +
+                                         file.string() + "': " +
+                                         error.message());
+            }
+            InputFileIdentity dependency;
+            if (const auto relative =
+                    project_relative_path(normalized, database.project_root)) {
+                dependency.path_kind = InputPathKind::project;
+                dependency.path = *relative;
+            } else {
+                dependency.path_kind = InputPathKind::external;
+                dependency.path = normalized.generic_string();
+            }
+            if (!seen.emplace(dependency.path_kind, dependency.path).second) {
+                continue;
+            }
+            dependency.content_hash = file_content_hash(normalized);
+            input.dependencies.push_back(std::move(dependency));
+        }
+        std::sort(input.dependencies.begin(), input.dependencies.end(),
+                  [](const auto &left, const auto &right) {
+                      return std::tie(left.path_kind, left.path) <
+                             std::tie(right.path_kind, right.path);
+                  });
+        manifest.translation_units.push_back(std::move(input));
+    }
+    return manifest;
+}
+
 IndexIdentity make_index_identity(const fs::path &database_file,
                                   const fs::path &project_root) {
     IndexIdentity identity;
-    identity.compilation_database_hash = database_hash(database_file);
+    identity.compilation_database_hash =
+        hash_file(database_file, "compilation database");
     identity.source_revision = source_revision(project_root);
     return identity;
 }

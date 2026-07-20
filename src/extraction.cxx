@@ -9,8 +9,11 @@
 #include <clang/ASTMatchers/ASTMatchers.h>
 #include <clang/Basic/Diagnostic.h>
 #include <clang/Basic/SourceManager.h>
+#include <clang/Frontend/CompilerInstance.h>
 #include <clang/Index/USRGeneration.h>
 #include <clang/Lex/Lexer.h>
+#include <clang/Lex/PPCallbacks.h>
+#include <clang/Lex/Preprocessor.h>
 #include <clang/Tooling/ArgumentsAdjusters.h>
 #include <clang/Tooling/CompilationDatabase.h>
 #include <clang/Tooling/Tooling.h>
@@ -130,6 +133,38 @@ private:
     std::string translation_unit_;
     bool had_error_ = false;
     std::vector<ExtractionDiagnostic> diagnostics_;
+};
+
+class DependencyCallbacks : public clang::PPCallbacks {
+public:
+    explicit DependencyCallbacks(std::set<fs::path> &files) : files_(files) {}
+
+    void InclusionDirective(
+        clang::SourceLocation, const clang::Token &, llvm::StringRef, bool,
+        clang::CharSourceRange, clang::OptionalFileEntryRef file,
+        llvm::StringRef, llvm::StringRef, const clang::Module *, bool,
+        clang::SrcMgr::CharacteristicKind) override {
+        if (file) {
+            files_.emplace(file->getName().str());
+        }
+    }
+
+private:
+    std::set<fs::path> &files_;
+};
+
+class DependencyCapture : public clang::tooling::SourceFileCallbacks {
+public:
+    explicit DependencyCapture(std::set<fs::path> &files) : files_(files) {}
+
+    bool handleBeginSource(clang::CompilerInstance &compiler) override {
+        compiler.getPreprocessor().addPPCallbacks(
+            std::make_unique<DependencyCallbacks>(files_));
+        return true;
+    }
+
+private:
+    std::set<fs::path> &files_;
 };
 
 std::string trim_right(std::string text) {
@@ -754,6 +789,7 @@ ExtractionResult extract_definitions(
         std::size_t ignored_compiler_generated_definitions = 0;
         std::size_t ignored_template_instantiations = 0;
         std::size_t skipped_definitions = 0;
+        std::set<fs::path> dependency_files{command.file};
 
         DefinitionCallback callback(
             compilation_database, command, translation_unit_definitions,
@@ -775,8 +811,11 @@ ExtractionResult extract_definitions(
                                                      command);
         tool.setDiagnosticConsumer(&clang_diagnostics);
         tool.setPrintErrorMessage(false);
-        const auto status =
-            tool.run(clang::tooling::newFrontendActionFactory(&finder).get());
+        DependencyCapture dependency_capture(dependency_files);
+        const auto status = tool.run(
+            clang::tooling::newFrontendActionFactory(&finder,
+                                                     &dependency_capture)
+                .get());
 
         auto parse_diagnostics = clang_diagnostics.take_diagnostics();
         const bool failed = status != 0 || clang_diagnostics.had_error();
@@ -795,6 +834,9 @@ ExtractionResult extract_definitions(
             result.ignored_template_instantiations +=
                 ignored_template_instantiations;
             result.skipped_definitions += skipped_definitions;
+            result.dependencies.push_back(
+                {command_index,
+                 {dependency_files.begin(), dependency_files.end()}});
             for (auto &definition : translation_unit_definitions) {
                 result.appearances.push_back(
                     {command.project_file, std::move(definition)});

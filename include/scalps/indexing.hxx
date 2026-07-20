@@ -22,6 +22,12 @@ bool indexing_is_complete(const LoadedCompilationDatabase &database,
 // before the complete index is stored.
 void populate_identifier_tokens(std::vector<DefinitionRecord> &definitions);
 
+std::string file_content_hash(const std::filesystem::path &path);
+std::string compilation_command_hash(const CompilationCommand &command);
+IndexInputManifest make_input_manifest(
+    const LoadedCompilationDatabase &database,
+    const ExtractionResult &extraction);
+
 // Builds the identity stored with a complete replacement. Failure to read the
 // compilation database is fatal; source revision discovery is best effort.
 IndexIdentity make_index_identity(const std::filesystem::path &database_file,

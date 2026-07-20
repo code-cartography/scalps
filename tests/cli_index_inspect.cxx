@@ -38,6 +38,15 @@ int main(int argc, char **argv) {
     if (identity->extractor_version != scalps::current_extractor_version) {
         fail("extractor version does not match");
     }
+    const auto manifest = storage.input_manifest();
+    if (manifest.translation_units.size() != 2 ||
+        std::any_of(manifest.translation_units.begin(),
+                    manifest.translation_units.end(), [](const auto &input) {
+                        return input.command_hash.rfind("sha256:", 0) != 0 ||
+                               input.dependencies.empty();
+                    })) {
+        fail("complete translation-unit input manifests were not stored");
+    }
 
     const auto definitions = storage.definitions();
     const auto expected_count = static_cast<std::size_t>(std::stoul(argv[3]));
