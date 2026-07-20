@@ -147,6 +147,11 @@ endif()
 if(NOT output MATCHES "--full  Rebuild without reusing translation-unit")
     message(FATAL_ERROR "--help does not describe full indexing:\n${output}")
 endif()
+if(NOT output MATCHES "Index unchanged" OR
+   NOT output MATCHES
+       "A complete index is available, newly written or unchanged")
+    message(FATAL_ERROR "--help does not describe no-op indexing:\n${output}")
+endif()
 if(NOT output MATCHES "Search exit statuses:" OR
    NOT output MATCHES "Results were printed")
     message(FATAL_ERROR "--help does not describe search statuses:\n${output}")
@@ -225,7 +230,11 @@ if(NOT output MATCHES "reused translation units: 1" OR
    NOT output MATCHES "re-extracted translation units: 1" OR
    NOT output MATCHES "added translation units: 0" OR
    NOT output MATCHES "removed translation units: 0" OR
-   NOT output MATCHES "translation units: 1 successful, 0 failed of 1")
+   NOT output MATCHES "extraction attempts: 1 successful, 0 failed of 1" OR
+   NOT output MATCHES "appearances extracted this run: 9" OR
+   NOT output MATCHES "compilation commands: 2 accepted of 2" OR
+   NOT output MATCHES "translation units in complete generation: 2" OR
+   NOT output MATCHES "extracted appearances: 11")
     message(FATAL_ERROR "incremental source indexing summary:\n${output}")
 endif()
 if(NOT error MATCHES "^Indexing 1/1: source.cxx\n" OR

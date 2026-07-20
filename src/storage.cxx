@@ -2315,8 +2315,8 @@ void StagedIndex::publish(const std::filesystem::path &destination,
                           const std::function<void()> &before_install) {
     if (path_.parent_path() != destination.parent_path()) {
         throw std::runtime_error(
-            "cannot install staged index atomically: destination is not in "
-            "the staging directory");
+            "cannot install staged index atomically: staged index is not "
+            "beside the destination");
     }
     validate_index_identity(identity);
     auto transaction = storage().begin_transaction();

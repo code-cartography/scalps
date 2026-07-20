@@ -55,6 +55,8 @@ void print_help(std::ostream &output) {
               "Index options:\n"
               "  --full  Rebuild without reusing translation-unit "
               "artifacts.\n"
+              "  A current index reports 'Index unchanged' without "
+              "replacing it.\n"
               "\n"
               "Search options:\n"
               "  -v, --verbose  Include score explanations.\n"
@@ -67,7 +69,8 @@ void print_help(std::ostream &output) {
            << "  search result limit: " << default_display_limit << "\n"
            << "\n"
            << "Index exit statuses:\n"
-           << "  0  A complete index was written.\n"
+           << "  0  A complete index is available, newly written or "
+              "unchanged.\n"
            << "  1  Indexing was incomplete; no index was written.\n"
            << "  2  The command or indexing operation failed.\n"
            << "\n"
@@ -208,14 +211,50 @@ void print_index_summary(std::ostream &output,
            << " seconds\n";
 }
 
-void print_incremental_work_summary(std::ostream &output,
-                                    const IncrementalUpdatePlan &plan) {
+void print_incremental_work_summary(
+    std::ostream &output, const IncrementalUpdatePlan &plan,
+    const ExtractionResult *extraction = nullptr) {
     output << "Incremental work:\n"
            << "  reused translation units: " << plan.reusable.size() << '\n'
            << "  re-extracted translation units: "
            << plan.reextract.size() + plan.changed.size() << '\n'
            << "  added translation units: " << plan.added.size() << '\n'
            << "  removed translation units: " << plan.removed.size() << '\n';
+    if (extraction == nullptr) {
+        return;
+    }
+    output << "  extraction attempts: "
+           << extraction->successful_translation_units << " successful, "
+           << extraction->failed_translation_units << " failed of "
+           << extraction->attempted_translation_units << '\n'
+           << "  appearances extracted this run: "
+           << extraction->appearances.size() << '\n'
+           << "  ignored compiler-generated project definitions this run: "
+           << extraction->ignored_compiler_generated_definitions << '\n'
+           << "  ignored project template instantiations this run: "
+           << extraction->ignored_template_instantiations << '\n'
+           << "  excluded macro-generated definitions this run: "
+           << extraction->excluded_macro_generated_definitions << '\n'
+           << "  skipped project definitions this run: "
+           << extraction->skipped_definitions << '\n';
+}
+
+void print_incremental_generation_summary(
+    std::ostream &output, const LoadedCompilationDatabase &database,
+    const IndexInputManifest &manifest, const MergeResult &merge,
+    std::chrono::steady_clock::duration duration) {
+    output << "Indexing summary:\n"
+           << "  compilation commands: " << database.commands.size()
+           << " accepted of " << database.total_command_count << '\n'
+           << "  translation units in complete generation: "
+           << manifest.translation_units.size() << '\n'
+           << "  extracted appearances: " << merge.input_appearances << '\n'
+           << "  repeated appearances: " << merge.repeated_appearances << '\n'
+           << "  conflicting definitions: " << merge.conflicting_definitions
+           << '\n'
+           << "  merged definitions: " << merge.definitions.size() << '\n'
+           << "  elapsed time: " << format_index_duration(duration)
+           << " seconds\n";
 }
 
 PriorIndexPlanningInput load_prior_index_planning_input(
@@ -653,7 +692,8 @@ int run_index(const std::vector<std::string_view> &arguments,
                     merge_definitions(extracted.result.appearances);
                 report_merge_diagnostics(error, extracted_merge.diagnostics);
                 print_incremental_work_summary(output,
-                                               update_plan.incremental);
+                                               update_plan.incremental,
+                                               &extracted.result);
                 print_index_summary(output, extracted.database,
                                     extracted.result, extracted_merge,
                                     std::chrono::steady_clock::now() -
@@ -674,10 +714,11 @@ int run_index(const std::vector<std::string_view> &arguments,
             auto merge = staged.rebuild_searchable_records();
             inject_index_fault("after-derived-row-rebuild");
             report_merge_diagnostics(error, merge.diagnostics);
-            print_incremental_work_summary(output, update_plan.incremental);
-            print_index_summary(output, extracted.database, extracted.result,
-                                merge, std::chrono::steady_clock::now() -
-                                           indexing_started);
+            print_incremental_work_summary(output, update_plan.incremental,
+                                           &extracted.result);
+            print_incremental_generation_summary(
+                output, database, staged.storage().input_manifest(), merge,
+                std::chrono::steady_clock::now() - indexing_started);
             if (merge.conflicting_definitions != 0) {
                 error << "scalps: error: indexing was incomplete; no index "
                          "was written\n";
