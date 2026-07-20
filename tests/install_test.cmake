@@ -29,12 +29,23 @@ endif()
 
 set(executable "${prefix}/${INSTALL_BINDIR}/scalps")
 set(license "${prefix}/${INSTALL_DOCDIR}/LICENSE")
+set(readme "${prefix}/${INSTALL_DOCDIR}/README.md")
+set(output_specification
+    "${prefix}/${INSTALL_DOCDIR}/machine-readable-output.md")
+set(consumer_fixture
+    "${prefix}/${INSTALL_DOCDIR}/fixtures/search-response-v1.json")
 if(NOT EXISTS "${executable}")
     message(FATAL_ERROR "installed executable does not exist: ${executable}")
 endif()
 if(NOT EXISTS "${license}")
     message(FATAL_ERROR "installed license does not exist: ${license}")
 endif()
+foreach(document IN ITEMS "${readme}" "${output_specification}"
+                          "${consumer_fixture}")
+    if(NOT EXISTS "${document}")
+        message(FATAL_ERROR "installed documentation does not exist: ${document}")
+    endif()
+endforeach()
 
 execute_process(
     COMMAND "${executable}" --version

@@ -85,7 +85,9 @@ The compact document is intended for ordinary editor and automation use. It cont
 
 The opaque `id` is derived from the internal definition identity. Consumers may compare it for equality but must not parse it or infer information from its spelling. It remains the same while the internal identity components remain unchanged; source edits that move a definition can change it. Raw Clang identifiers are not part of the output format.
 
-The detailed index identity and scores are diagnostic data. Score values can change when the index, query, or ranking configuration changes and should not be displayed as user-facing measurements.
+The detailed index identity describes the generation that produced the results. `storage_schema_version` identifies its SQLite layout, `extractor_version` identifies the definition extraction rules, `compilation_database_hash` identifies the normalized compilation commands, `ranking_configuration_version` identifies the scoring configuration, and `source_revision` reports the recorded project revision when one was available. These fields are useful when comparing diagnostic reports; they are not a freshness check, and consumers do not need to open the SQLite index to interpret the search document.
+
+The index identity and scores are diagnostic data. Score values can change when the index, query, or ranking configuration changes and should not be displayed as user-facing measurements.
 
 The whitespace in these examples is only for readability. Object field order and insignificant whitespace are not part of the format. Consumers must ignore fields they do not recognize.
 
@@ -122,3 +124,5 @@ All paths are normalized project-relative paths using forward slashes with no `.
 A successful search, including a search with no results, returns exit status 0 and writes exactly one complete document followed by one newline to standard output. Warnings are written to standard error and do not alter the document.
 
 Argument errors, a missing or incomplete index, incompatible versions, storage failures, and search failures return exit status 2. They write diagnostics to standard error and leave standard output empty. A failure never writes a partial JSON document.
+
+Human output remains the default and retains the same exit statuses. `--format` is a `search` option only; `scalps index` and `scalps status` remain human-readable because each would require a separately designed document.

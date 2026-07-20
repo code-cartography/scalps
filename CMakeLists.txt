@@ -151,8 +151,13 @@ install(
     COMPONENT Runtime
 )
 install(
-    FILES LICENSE
+    FILES LICENSE README.md docs/machine-readable-output.md
     DESTINATION "${CMAKE_INSTALL_DOCDIR}"
+    COMPONENT Runtime
+)
+install(
+    FILES docs/fixtures/search-response-v1.json
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}/fixtures"
     COMPONENT Runtime
 )
 

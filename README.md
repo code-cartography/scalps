@@ -17,7 +17,7 @@ scalps runs locally and does not require a model or remote service. It is experi
 - CMake 3.20 or newer.
 - GCC 15 with C++17 support.
 - LLVM and Clang 19.1.x development files, including Clang's builtin headers.
-- JsonCpp 1.9.6 development files.
+- JsonCpp 1.9.6 development files (`jsoncpp-devel` on openSUSE; the installed executable uses the matching runtime library).
 - SQLite 3.35 or newer with FTS5 support and development files.
 
 These are the currently supported versions, not a portability claim. See the [supported-environment policy](docs/support.md) for the compatibility and upgrade policy.
@@ -93,6 +93,24 @@ contribution:
 The explanation makes it possible to see whether a result won through its name,
 operation, signature, documentation, relationships, body, or path.
 
+## Machine-readable search output
+
+Pass `--format json` to produce the stable version 1 search document for editors and automation:
+
+```sh
+scalps search --format json --limit 1 "set line wrap mode"
+```
+
+```json
+{"query":"set line wrap mode","results":[{"kind":"method","qualified_name":"Scintilla::Internal::Editor::SetWrapMode","range":{"begin":{"column":1,"line":48},"end":{"column":2,"line":56},"file":"scintilla/src/EditorWrapping.cxx"},"rank":1}],"schema_version":1}
+```
+
+A successful JSON search writes one complete document followed by one newline to standard output, including an empty `results` array when nothing matches. Diagnostics use standard error, and a failed search leaves standard output empty. Search returns 0 for success and 2 for argument, index, storage, or search failures, matching human search mode.
+
+`--verbose` adds opaque result IDs, exact byte offsets, complete score contributions, and the identity of the index used for the search. Human output remains the default. `--format` applies only to `search`; `index` and `status` remain human-readable.
+
+See [Machine-readable search output](docs/machine-readable-output.md) for the complete required fields, position rules, examples, fixture, and compatibility policy.
+
 ## Writing useful queries
 
 - Use the operation you want: `set`, `get`, `show`, `hide`, `add`, `delete`, or `is` can strongly distinguish sibling definitions.
@@ -141,7 +159,6 @@ Use `scalps --help` for the complete command syntax and exit-status summary.
 - The project must provide usable compile commands, and relevant translation units must compile far enough for Clang extraction.
 - Freshness is unknown for compilation commands that use precompiled-header or module options because those inputs are not completely tracked yet.
 - Fully macro-generated definitions are excluded.
-- Output is human-readable only; there is no stable machine-readable format yet.
 - There is no editor integration, interactive interface, remote service, or learned retrieval.
 - Index storage is versioned. After extractor, schema, or ranking changes, an older index may be rejected and must be rebuilt.
 
@@ -150,6 +167,7 @@ Machine-readable output and other project gaps are staged in the [roadmap](docs/
 ## Documentation
 
 - [Indexing and index lifecycle](docs/indexing.md)
+- [Machine-readable search output](docs/machine-readable-output.md)
 - [Ranking](docs/ranking.md)
 - [Evaluation](docs/evaluation.md)
 - [Installation](docs/installation.md)
