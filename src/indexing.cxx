@@ -486,7 +486,7 @@ IncrementalUpdatePlan classify_incremental_update(
 IndexUpdatePlan make_index_update_plan(
     const PriorIndexPlanningInput &prior,
     const LoadedCompilationDatabase &database,
-    const FreshnessResult &freshness) {
+    const FreshnessResult &freshness, bool force_full) {
     IndexUpdatePlan plan;
     const auto require_full_rebuild = [&](FullRebuildReason reason) {
         if (std::find(plan.full_rebuild_reasons.begin(),
@@ -495,6 +495,10 @@ IndexUpdatePlan make_index_update_plan(
             plan.full_rebuild_reasons.push_back(reason);
         }
     };
+
+    if (force_full) {
+        require_full_rebuild(FullRebuildReason::forced);
+    }
 
     switch (prior.state) {
     case PriorIndexState::ready:

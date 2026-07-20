@@ -128,6 +128,9 @@ endif()
 if(NOT output MATCHES "-v, --verbose  Include score explanations")
     message(FATAL_ERROR "--help does not describe verbose search:\n${output}")
 endif()
+if(NOT output MATCHES "--full  Rebuild without reusing translation-unit")
+    message(FATAL_ERROR "--help does not describe full indexing:\n${output}")
+endif()
 if(NOT output MATCHES "Search exit statuses:" OR
    NOT output MATCHES "Results were printed")
     message(FATAL_ERROR "--help does not describe search statuses:\n${output}")
@@ -168,6 +171,17 @@ execute_process(
 )
 require_equal("${inspect_result}" "0" "stored index inspection")
 require_equal("${inspect_error}" "" "stored index inspection stderr")
+
+run_scalps(result output error index --full)
+require_equal("${result}" "0" "forced full indexing exit status")
+if(NOT output MATCHES
+   "Index written: ${TEST_DIRECTORY}/.scalps/index.sqlite")
+    message(FATAL_ERROR "forced full indexing output:\n${output}")
+endif()
+if(NOT error MATCHES
+   "^Indexing 1/2: source.cxx\nIndexing 2/2: source_second.cxx\n")
+    message(FATAL_ERROR "forced full extraction progress:\n${error}")
+endif()
 file(GLOB temporary_indexes
     "${TEST_DIRECTORY}/.scalps/index.sqlite.tmp-*")
 if(temporary_indexes)

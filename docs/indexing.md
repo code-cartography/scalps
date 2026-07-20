@@ -7,11 +7,13 @@ This document describes how scalps chooses project definitions, builds a complet
 `scalps index` reads a compilation database, runs Clang over its accepted translation units, merges repeated definitions, and replaces the SQLite index only when the complete run succeeds.
 
 ```text
-scalps index [--compile-commands <path>] [--project-root <path>] [--index <path>]
+scalps index [--compile-commands <path>] [--project-root <path>] [--index <path>] [--full]
 scalps status [--compile-commands <path>] [--project-root <path>] [--index <path>]
 ```
 
 The compilation database defaults to `build/compile_commands.json`. `--compile-commands` accepts either that JSON file or its containing directory. The project root defaults to the current working directory, and the output index defaults to `.scalps/index.sqlite` below that directory.
+
+`--full` explicitly selects a clean rebuild and does not reuse translation-unit artifacts from an existing index. It provides a stable comparison and recovery path as automatic incremental indexing is introduced. The current indexing pipeline still performs a clean rebuild without this option; later sessions will connect safe update plans to selective extraction.
 
 Each compilation-database source path is resolved from its compile-command working directory. Missing files, invalid command entries, and project source files outside the selected project root are diagnosed rather than silently accepted.
 

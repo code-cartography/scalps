@@ -31,6 +31,7 @@ enum class IndexUpdateKind {
 };
 
 enum class FullRebuildReason {
+    forced,
     prior_index_absent,
     schema_incompatible,
     artifacts_incompatible,
@@ -83,7 +84,7 @@ IncrementalUpdatePlan classify_incremental_update(
 IndexUpdatePlan make_index_update_plan(
     const PriorIndexPlanningInput &prior,
     const LoadedCompilationDatabase &database,
-    const FreshnessResult &freshness);
+    const FreshnessResult &freshness, bool force_full = false);
 
 // Builds the identity stored with a complete replacement. Failure to read the
 // compilation database is fatal; source revision discovery is best effort.

@@ -36,7 +36,7 @@ constexpr int failure_status = 2;
 void print_help(std::ostream &output) {
     output << "Usage:\n"
               "  scalps index [--compile-commands <path>] "
-              "[--project-root <path>] [--index <path>]\n"
+              "[--project-root <path>] [--index <path>] [--full]\n"
               "  scalps status [--compile-commands <path>] "
               "[--project-root <path>] [--index <path>]\n"
               "  scalps search [--index <path>] [--limit <count>] "
@@ -48,6 +48,10 @@ void print_help(std::ostream &output) {
               "  index   Index C++ definitions from a compilation database.\n"
               "  status  Check whether the index inputs have changed.\n"
               "  search  Search the indexed definitions.\n"
+              "\n"
+              "Index options:\n"
+              "  --full  Rebuild without reusing translation-unit "
+              "artifacts.\n"
               "\n"
               "Search options:\n"
               "  -v, --verbose  Include score explanations.\n"
@@ -458,6 +462,12 @@ int run_index(const std::vector<std::string_view> &arguments,
         if (argument == "--help") {
             print_help(output);
             return complete_status;
+        }
+        if (argument == "--full") {
+            // Indexing still uses the clean rebuild path. Once incremental
+            // execution is connected, this option will select that same path
+            // explicitly and bypass reusable artifacts.
+            continue;
         }
         if (argument == "--compile-commands") {
             if (!read_option_value(arguments, position, compile_commands)) {

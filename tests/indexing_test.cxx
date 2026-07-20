@@ -560,6 +560,15 @@ void test_update_decisions(const fs::path &directory) {
                no_op.incremental.reusable.size() == 2,
            "a fresh compatible index produces a no-op plan");
 
+    const auto forced =
+        scalps::make_index_update_plan(prior, database, fresh, true);
+    expect(forced.kind == scalps::IndexUpdateKind::full_rebuild &&
+               forced.full_rebuild_reasons ==
+                   std::vector<scalps::FullRebuildReason>{
+                       scalps::FullRebuildReason::forced} &&
+               forced.incremental.reusable.empty(),
+           "a forced plan ignores reusable translation-unit artifacts");
+
     auto shared_input_changed = fresh;
     shared_input_changed.freshness = scalps::IndexFreshness::stale;
     shared_input_changed.affected_translation_units = {
