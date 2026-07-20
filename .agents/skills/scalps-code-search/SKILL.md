@@ -18,7 +18,13 @@ Prefer behavior-oriented queries, such as:
 - `replace definition index`
 - `find text in target`
 
-Inspect the exact source ranges reported for the strongest candidates.
+After selecting a result, print its indexed definition with the qualified name reported by search:
+
+```sh
+scalps context "<qualified name>"
+```
+
+Use `--before 1` or `--after 1` when whole neighboring definitions help explain the target. If an overloaded name is ambiguous, use the reported `--file` and `--line` selectors to choose the intended definition. If context reports stale source, reindex before retrying.
 
 If the first search is weak, refine it once by using a more precise operation,
 adding the affected object or concern, or trying a likely identifier-shaped
