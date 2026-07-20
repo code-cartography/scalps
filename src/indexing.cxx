@@ -248,6 +248,24 @@ std::string compilation_command_hash(const CompilationCommand &command) {
     return finish_hash(hash);
 }
 
+bool has_unsupported_dependency_inputs(const CompilationCommand &command) {
+    constexpr std::array<std::string_view, 8> unsupported{
+        "-include-pch", "-include-pth", "-fmodules", "-fmodules-ts",
+        "-fcxx-modules", "-fmodule-file", "-fmodule-map-file",
+        "-fprebuilt-module-path"};
+    return std::any_of(command.arguments.begin(), command.arguments.end(),
+                       [&](const auto &argument) {
+                           return std::any_of(
+                               unsupported.begin(), unsupported.end(),
+                               [&](const auto prefix) {
+                                   return argument == prefix ||
+                                          (argument.size() > prefix.size() &&
+                                           argument.rfind(prefix, 0) == 0 &&
+                                           argument[prefix.size()] == '=');
+                               });
+                       });
+}
+
 IndexInputManifest make_input_manifest(
     const LoadedCompilationDatabase &database,
     const ExtractionResult &extraction) {
@@ -327,6 +345,7 @@ FreshnessResult check_index_freshness(
         }
         if (kind != InvalidationReasonKind::dependency_unreadable &&
             kind != InvalidationReasonKind::current_inputs_incomplete &&
+            kind != InvalidationReasonKind::unsupported_dependency_inputs &&
             kind != InvalidationReasonKind::manifest_unavailable &&
             kind != InvalidationReasonKind::manifest_incompatible) {
             stale = true;
@@ -370,6 +389,13 @@ FreshnessResult check_index_freshness(
     for (const auto &command : database.commands) {
         current_commands.push_back(
             {command.project_file, compilation_command_hash(command), false});
+        if (has_unsupported_dependency_inputs(command)) {
+            unknown = true;
+            add_reason(
+                InvalidationReasonKind::unsupported_dependency_inputs,
+                command.project_file, command.project_file,
+                "precompiled-header or module inputs cannot be checked");
+        }
     }
 
     for (const auto &stored : manifest.translation_units) {

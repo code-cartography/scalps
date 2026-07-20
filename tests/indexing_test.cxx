@@ -250,6 +250,18 @@ void test_freshness_check(const fs::path &directory) {
                missing.reasons.front().kind ==
                    scalps::InvalidationReasonKind::dependency_missing,
            "a removed dependency makes its translation unit stale");
+
+    write_file(header, "struct Editor {};\n");
+    auto module_database = database;
+    module_database.commands.front().arguments.push_back("-fmodules");
+    const auto module_manifest = scalps::make_input_manifest(
+        module_database, extraction);
+    const auto unsupported = scalps::check_index_freshness(
+        identity, module_manifest, module_database);
+    expect(unsupported.freshness == scalps::IndexFreshness::unknown &&
+               unsupported.reasons.front().kind ==
+                   scalps::InvalidationReasonKind::unsupported_dependency_inputs,
+           "module inputs prevent an unreliable fresh result");
 }
 
 void test_identity(const fs::path &directory) {

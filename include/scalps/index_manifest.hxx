@@ -63,6 +63,7 @@ enum class InvalidationReasonKind {
     dependency_unreadable,
     extractor_changed,
     current_inputs_incomplete,
+    unsupported_dependency_inputs,
     manifest_unavailable,
     manifest_incompatible,
 };
