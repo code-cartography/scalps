@@ -360,6 +360,7 @@ void test_freshness_check(const fs::path &directory) {
         scalps::check_index_freshness(ranking_identity, manifest, database);
     expect(
         ranking_changed.freshness == scalps::IndexFreshness::stale &&
+            ranking_changed.affected_translation_units.empty() &&
             ranking_changed.reasons.front().kind ==
                 scalps::InvalidationReasonKind::ranking_configuration_changed,
         "a ranking configuration change requires reindexing");
@@ -512,20 +513,39 @@ void test_distinct_commands_for_one_source(const fs::path &directory) {
     const auto old_changed = test_command(directory, "same.cxx", "-DSECOND");
     const auto new_changed = test_command(directory, "same.cxx", "-DTHIRD");
     scalps::IndexInputManifest manifest;
-    for (const auto *command : {&retained, &old_changed}) {
+    for (const auto *command : {&old_changed, &retained}) {
         const auto identity = command_identity(*command);
         manifest.translation_units.push_back(
             {identity.project_file, identity.command_hash, {}});
     }
     scalps::LoadedCompilationDatabase database;
-    database.commands = {new_changed, retained};
+    database.commands = {retained, new_changed};
 
+    scalps::IndexIdentity identity;
+    identity.compilation_database_hash = "sha256:test";
+    const auto freshness =
+        scalps::check_index_freshness(identity, manifest, database);
+    expect(freshness.freshness == scalps::IndexFreshness::stale &&
+               freshness.affected_translation_units ==
+                   std::vector<scalps::AffectedTranslationUnit>{
+                       command_identity(new_changed)} &&
+               freshness.reasons.size() == 1 &&
+               freshness.reasons.front().kind ==
+                   scalps::InvalidationReasonKind::command_changed,
+           "freshness retains an exact same-source command before pairing "
+           "the replacement");
+
+    scalps::PriorIndexPlanningInput prior;
+    prior.state = scalps::PriorIndexState::ready;
+    prior.identity = identity;
+    prior.manifest = manifest;
     const auto plan =
-        scalps::classify_incremental_update(manifest, database, {});
-    expect(plan.reusable ==
+        scalps::make_index_update_plan(prior, database, freshness);
+    expect(plan.kind == scalps::IndexUpdateKind::incremental &&
+               plan.incremental.reusable ==
                std::vector<scalps::TranslationUnitIdentity>{
                    command_identity(retained)} &&
-               plan.changed ==
+               plan.incremental.changed ==
                    std::vector<scalps::ChangedTranslationUnit>{
                        {command_identity(old_changed),
                         command_identity(new_changed)}},
@@ -599,11 +619,8 @@ void test_update_decisions(const fs::path &directory) {
 
     auto ranking_prior = prior;
     ++ranking_prior.identity.ranking_configuration_version;
-    auto ranking_freshness = fresh;
-    ranking_freshness.freshness = scalps::IndexFreshness::stale;
-    ranking_freshness.reasons.push_back(
-        {scalps::InvalidationReasonKind::ranking_configuration_changed, {},
-         {}, "ranking configuration changed"});
+    const auto ranking_freshness = scalps::check_index_freshness(
+        ranking_prior.identity, ranking_prior.manifest, database);
     const auto ranking_update = scalps::make_index_update_plan(
         ranking_prior, database, ranking_freshness);
     expect(ranking_update.kind == scalps::IndexUpdateKind::incremental &&
@@ -611,6 +628,38 @@ void test_update_decisions(const fs::path &directory) {
                ranking_update.incremental.reusable.size() == 2 &&
                ranking_update.incremental.reextract.empty(),
            "a ranking change rebuilds derived rows without extraction");
+
+    const auto reusable = test_command(directory, "reusable.cxx", "-DONE");
+    const auto old_changed =
+        test_command(directory, "changed.cxx", "-DOLD");
+    const auto new_changed =
+        test_command(directory, "changed.cxx", "-DNEW");
+    const auto removed = test_command(directory, "removed.cxx", "-DONE");
+    const auto added = test_command(directory, "added.cxx", "-DONE");
+    const auto mixed_prior =
+        ready_prior({reusable, old_changed, removed});
+    auto mixed_database = database;
+    mixed_database.commands = {reusable, new_changed, added};
+    const auto mixed_freshness = scalps::check_index_freshness(
+        mixed_prior.identity, mixed_prior.manifest, mixed_database);
+    const auto mixed_update = scalps::make_index_update_plan(
+        mixed_prior, mixed_database, mixed_freshness);
+    expect(mixed_update.kind == scalps::IndexUpdateKind::incremental &&
+               mixed_update.incremental.reusable ==
+                   std::vector<scalps::TranslationUnitIdentity>{
+                       command_identity(reusable)} &&
+               mixed_update.incremental.changed ==
+                   std::vector<scalps::ChangedTranslationUnit>{
+                       {command_identity(old_changed),
+                        command_identity(new_changed)}} &&
+               mixed_update.incremental.removed ==
+                   std::vector<scalps::TranslationUnitIdentity>{
+                       command_identity(removed)} &&
+               mixed_update.incremental.added ==
+                   std::vector<scalps::TranslationUnitIdentity>{
+                       command_identity(added)},
+           "the planner carries mixed command changes into an incremental "
+           "update");
 }
 
 void test_full_rebuild_fallbacks(const fs::path &directory) {

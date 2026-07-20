@@ -67,7 +67,7 @@ scalps search --index /tmp/scalpel-editor.sqlite --limit 5 "set line wrap mode"
 
 `--compile-commands` accepts either a `compile_commands.json` file or the directory containing it.
 
-Use `scalps index --full` to explicitly request a clean rebuild that ignores reusable translation-unit artifacts. This is the comparison and recovery path for automatic incremental indexing.
+`scalps index --full` is the stable comparison and recovery switch for automatic incremental planning: it explicitly requests a clean rebuild that ignores reusable translation-unit artifacts. Today every index run still performs a clean rebuild, so plain `scalps index` and `scalps index --full` do the same extraction work until the incremental pipeline is connected.
 
 ## Reading a result
 

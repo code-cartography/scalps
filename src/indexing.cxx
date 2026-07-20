@@ -408,26 +408,78 @@ std::vector<ExtractedDefinition> appearances_from_translation_unit_artifacts(
     return appearances;
 }
 
-IncrementalUpdatePlan classify_incremental_update(
-    const IndexInputManifest &manifest,
-    const LoadedCompilationDatabase &database,
-    const std::vector<AffectedTranslationUnit> &affected_translation_units) {
-    using Identity = std::pair<std::string, std::string>;
-    struct CurrentCommand {
-        TranslationUnitIdentity identity;
-        bool matched = false;
-    };
+namespace {
 
-    std::vector<CurrentCommand> current_commands;
+struct CommandMatches {
+    std::vector<TranslationUnitIdentity> current;
+    std::vector<std::optional<std::size_t>> stored_to_current;
+    std::vector<bool> exact;
+    std::vector<bool> current_matched;
+};
+
+CommandMatches match_translation_unit_commands(
+    const IndexInputManifest &manifest,
+    const LoadedCompilationDatabase &database) {
+    using Identity = std::pair<std::string, std::string>;
+    CommandMatches matches;
     std::set<Identity> seen_current;
     for (const auto &command : database.commands) {
         TranslationUnitIdentity identity{command.project_file,
                                          compilation_command_hash(command)};
         if (seen_current.emplace(identity.project_file, identity.command_hash)
                 .second) {
-            current_commands.push_back({std::move(identity), false});
+            matches.current.push_back(std::move(identity));
         }
     }
+    matches.stored_to_current.resize(manifest.translation_units.size());
+    matches.exact.resize(manifest.translation_units.size(), false);
+    matches.current_matched.resize(matches.current.size(), false);
+
+    for (std::size_t stored_index = 0;
+         stored_index < manifest.translation_units.size(); ++stored_index) {
+        const auto &stored = manifest.translation_units[stored_index];
+        for (std::size_t current_index = 0;
+             current_index < matches.current.size(); ++current_index) {
+            const auto &current = matches.current[current_index];
+            if (!matches.current_matched[current_index] &&
+                current.project_file == stored.project_file &&
+                current.command_hash == stored.command_hash) {
+                matches.stored_to_current[stored_index] = current_index;
+                matches.exact[stored_index] = true;
+                matches.current_matched[current_index] = true;
+                break;
+            }
+        }
+    }
+
+    for (std::size_t stored_index = 0;
+         stored_index < manifest.translation_units.size(); ++stored_index) {
+        if (matches.stored_to_current[stored_index]) {
+            continue;
+        }
+        const auto &stored = manifest.translation_units[stored_index];
+        for (std::size_t current_index = 0;
+             current_index < matches.current.size(); ++current_index) {
+            if (!matches.current_matched[current_index] &&
+                matches.current[current_index].project_file ==
+                    stored.project_file) {
+                matches.stored_to_current[stored_index] = current_index;
+                matches.current_matched[current_index] = true;
+                break;
+            }
+        }
+    }
+    return matches;
+}
+
+} // namespace
+
+IncrementalUpdatePlan classify_incremental_update(
+    const IndexInputManifest &manifest,
+    const LoadedCompilationDatabase &database,
+    const std::vector<AffectedTranslationUnit> &affected_translation_units) {
+    using Identity = std::pair<std::string, std::string>;
+    const auto matches = match_translation_unit_commands(manifest, database);
 
     std::set<Identity> affected;
     for (const auto &identity : affected_translation_units) {
@@ -435,49 +487,32 @@ IncrementalUpdatePlan classify_incremental_update(
     }
 
     IncrementalUpdatePlan plan;
-    std::vector<const TranslationUnitInput *> unmatched_stored;
-    for (const auto &stored : manifest.translation_units) {
-        const auto exact = std::find_if(
-            current_commands.begin(), current_commands.end(),
-            [&stored](const auto &current) {
-                return !current.matched &&
-                       current.identity.project_file == stored.project_file &&
-                       current.identity.command_hash == stored.command_hash;
-            });
-        if (exact == current_commands.end()) {
-            unmatched_stored.push_back(&stored);
-            continue;
-        }
-        exact->matched = true;
-        const auto key =
-            Identity{stored.project_file, stored.command_hash};
-        if (affected.count(key) != 0) {
-            plan.reextract.push_back(exact->identity);
-        } else {
-            plan.reusable.push_back(exact->identity);
-        }
-    }
-
-    for (const auto *stored : unmatched_stored) {
-        const auto changed = std::find_if(
-            current_commands.begin(), current_commands.end(),
-            [stored](const auto &current) {
-                return !current.matched &&
-                       current.identity.project_file == stored->project_file;
-            });
-        const TranslationUnitIdentity stored_identity{stored->project_file,
-                                                      stored->command_hash};
-        if (changed == current_commands.end()) {
+    for (std::size_t stored_index = 0;
+         stored_index < manifest.translation_units.size(); ++stored_index) {
+        const auto &stored = manifest.translation_units[stored_index];
+        const TranslationUnitIdentity stored_identity{stored.project_file,
+                                                      stored.command_hash};
+        if (!matches.stored_to_current[stored_index]) {
             plan.removed.push_back(stored_identity);
             continue;
         }
-        changed->matched = true;
-        plan.changed.push_back({stored_identity, changed->identity});
+        const auto &current = matches.current.at(
+            *matches.stored_to_current[stored_index]);
+        if (!matches.exact[stored_index]) {
+            plan.changed.push_back({stored_identity, current});
+        } else if (affected.count(
+                       Identity{stored.project_file, stored.command_hash}) !=
+                   0) {
+            plan.reextract.push_back(current);
+        } else {
+            plan.reusable.push_back(current);
+        }
     }
 
-    for (const auto &current : current_commands) {
-        if (!current.matched) {
-            plan.added.push_back(current.identity);
+    for (std::size_t current_index = 0;
+         current_index < matches.current.size(); ++current_index) {
+        if (!matches.current_matched[current_index]) {
+            plan.added.push_back(matches.current[current_index]);
         }
     }
     return plan;
@@ -488,6 +523,10 @@ IndexUpdatePlan make_index_update_plan(
     const LoadedCompilationDatabase &database,
     const FreshnessResult &freshness, bool force_full) {
     IndexUpdatePlan plan;
+    if (force_full) {
+        plan.full_rebuild_reasons.push_back(FullRebuildReason::forced);
+        return plan;
+    }
     const auto require_full_rebuild = [&](FullRebuildReason reason) {
         if (std::find(plan.full_rebuild_reasons.begin(),
                       plan.full_rebuild_reasons.end(),
@@ -495,10 +534,6 @@ IndexUpdatePlan make_index_update_plan(
             plan.full_rebuild_reasons.push_back(reason);
         }
     };
-
-    if (force_full) {
-        require_full_rebuild(FullRebuildReason::forced);
-    }
 
     switch (prior.state) {
     case PriorIndexState::ready:
@@ -659,64 +694,46 @@ FreshnessResult check_index_freshness(
                    "project inputs");
     }
 
-    struct CurrentCommand {
-        std::string project_file;
-        std::string hash;
-        bool matched = false;
-    };
     struct DependencyState {
         enum class Kind { hash, missing, unreadable } kind;
         std::string value;
     };
-    std::vector<CurrentCommand> current_commands;
+    const auto matches = match_translation_unit_commands(manifest, database);
     std::set<std::pair<std::string, std::string>> seen_current_commands;
     std::map<std::string, DependencyState> dependency_states;
-    current_commands.reserve(database.commands.size());
     for (const auto &command : database.commands) {
         const auto hash = compilation_command_hash(command);
         if (!seen_current_commands.emplace(command.project_file, hash).second) {
             continue;
         }
-        current_commands.push_back({command.project_file, hash, false});
         if (has_unsupported_dependency_inputs(command)) {
             unknown = true;
             add_reason(InvalidationReasonKind::unsupported_dependency_inputs,
                        command.project_file, command.project_file,
                        "precompiled-header or module inputs cannot be checked");
-            mark_affected(command.project_file, current_commands.back().hash);
+            mark_affected(command.project_file, hash);
         }
     }
 
-    for (const auto &stored : manifest.translation_units) {
-        auto exact = std::find_if(
-            current_commands.begin(), current_commands.end(),
-            [&stored](const auto &current) {
-                return !current.matched &&
-                       current.project_file == stored.project_file &&
-                       current.hash == stored.command_hash;
-            });
-        if (exact == current_commands.end()) {
-            auto changed = std::find_if(
-                current_commands.begin(), current_commands.end(),
-                [&stored](const auto &current) {
-                    return !current.matched &&
-                           current.project_file == stored.project_file;
-                });
-            if (changed != current_commands.end()) {
-                changed->matched = true;
-                add_reason(InvalidationReasonKind::command_changed,
-                           stored.project_file, stored.project_file,
-                           "compilation command changed");
-                mark_affected(changed->project_file, changed->hash);
-            } else {
-                add_reason(InvalidationReasonKind::command_removed,
-                           stored.project_file, stored.project_file,
-                           "compilation command was removed");
-                mark_affected(stored.project_file, stored.command_hash);
-            }
+    for (std::size_t stored_index = 0;
+         stored_index < manifest.translation_units.size(); ++stored_index) {
+        const auto &stored = manifest.translation_units[stored_index];
+        if (!matches.stored_to_current[stored_index]) {
+            add_reason(InvalidationReasonKind::command_removed,
+                       stored.project_file, stored.project_file,
+                       "compilation command was removed");
+            mark_affected(stored.project_file, stored.command_hash);
             continue;
         }
-        exact->matched = true;
+        const auto &current = matches.current.at(
+            *matches.stored_to_current[stored_index]);
+        if (!matches.exact[stored_index]) {
+            add_reason(InvalidationReasonKind::command_changed,
+                       stored.project_file, stored.project_file,
+                       "compilation command changed");
+            mark_affected(current.project_file, current.command_hash);
+            continue;
+        }
 
         for (const auto &dependency : stored.dependencies) {
             const fs::path path = dependency.path_kind == InputPathKind::project
@@ -770,12 +787,14 @@ FreshnessResult check_index_freshness(
         }
     }
 
-    for (const auto &current : current_commands) {
-        if (!current.matched) {
+    for (std::size_t current_index = 0;
+         current_index < matches.current.size(); ++current_index) {
+        const auto &current = matches.current[current_index];
+        if (!matches.current_matched[current_index]) {
             add_reason(InvalidationReasonKind::command_added,
                        current.project_file, current.project_file,
                        "compilation command was added");
-            mark_affected(current.project_file, current.hash);
+            mark_affected(current.project_file, current.command_hash);
         }
     }
 

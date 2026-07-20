@@ -456,6 +456,7 @@ int run_index(const std::vector<std::string_view> &arguments,
         std::string(default_compile_commands)};
     std::filesystem::path index{std::string(default_index)};
     std::filesystem::path project_root = working_directory;
+    [[maybe_unused]] bool force_full = false;
 
     for (std::size_t position = 0; position < arguments.size(); ++position) {
         const auto argument = arguments[position];
@@ -464,9 +465,7 @@ int run_index(const std::vector<std::string_view> &arguments,
             return complete_status;
         }
         if (argument == "--full") {
-            // Indexing still uses the clean rebuild path. Once incremental
-            // execution is connected, this option will select that same path
-            // explicitly and bypass reusable artifacts.
+            force_full = true;
             continue;
         }
         if (argument == "--compile-commands") {
@@ -491,6 +490,9 @@ int run_index(const std::vector<std::string_view> &arguments,
         return report_error(error, "unknown index option '" +
                                        std::string(argument) + "'");
     }
+
+    // Session 7 must pass force_full to make_index_update_plan when automatic
+    // planning replaces the clean rebuild path below.
 
     std::filesystem::path index_path;
     try {
