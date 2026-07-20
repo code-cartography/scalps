@@ -15,6 +15,7 @@ file(REMOVE_RECURSE "${TEST_DIRECTORY}")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}/build")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}/configured")
+file(MAKE_DIRECTORY "${TEST_DIRECTORY}/duplicate")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}/malformed")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}/.git/refs/heads")
 set(revision "0123456789abcdef0123456789abcdef01234567")
@@ -72,6 +73,8 @@ file(WRITE "${TEST_DIRECTORY}/build/compile_commands.json"
     "[${compile_command},${second_compile_command}]")
 file(WRITE "${TEST_DIRECTORY}/configured/compile_commands.json"
     "[${compile_command},{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"missing.cxx\",\"arguments\":[\"clang++\",\"-c\"]}]")
+file(WRITE "${TEST_DIRECTORY}/duplicate/compile_commands.json"
+    "[${compile_command},${compile_command}]")
 file(WRITE "${TEST_DIRECTORY}/malformed/compile_commands.json"
     "[${malformed_compile_command}]")
 
@@ -258,6 +261,31 @@ require_equal("${output}" "" "missing status index stdout")
 if(NOT error MATCHES "index does not exist")
     message(FATAL_ERROR "missing status index error:\n${error}")
 endif()
+
+run_scalps(result output error index
+    --compile-commands duplicate
+    --index duplicate.sqlite)
+require_equal("${result}" "0" "exact-duplicate indexing exit status")
+if(NOT output MATCHES "Index written: ${TEST_DIRECTORY}/duplicate.sqlite")
+    message(FATAL_ERROR "exact-duplicate indexing output:\n${output}")
+endif()
+if(error MATCHES "storage|duplicated")
+    message(FATAL_ERROR "exact-duplicate indexing diagnostic:\n${error}")
+endif()
+run_scalps(result output error status
+    --compile-commands duplicate
+    --index duplicate.sqlite)
+require_equal("${result}" "0" "exact-duplicate status exit status")
+require_equal("${output}" "Index is fresh.\n" "exact-duplicate status output")
+require_equal("${error}" "" "exact-duplicate status stderr")
+run_scalps(result output error search
+    --index duplicate.sqlite
+    --limit 1 fixture::source)
+require_equal("${result}" "0" "exact-duplicate search exit status")
+if(NOT output MATCHES "^1\\. fixture::source ")
+    message(FATAL_ERROR "exact-duplicate search output:\n${output}")
+endif()
+require_equal("${error}" "" "exact-duplicate search stderr")
 
 run_scalps(result output error index
     --compile-commands configured

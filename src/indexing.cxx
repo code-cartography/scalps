@@ -272,6 +272,7 @@ IndexInputManifest make_input_manifest(
     const ExtractionResult &extraction) {
     IndexInputManifest manifest;
     std::map<std::string, std::string> content_hashes;
+    std::set<std::pair<std::string, std::string>> seen_commands;
     manifest.translation_units.reserve(extraction.dependencies.size());
     for (const auto &extracted : extraction.dependencies) {
         if (extracted.command_index >= database.commands.size()) {
@@ -282,6 +283,10 @@ IndexInputManifest make_input_manifest(
         TranslationUnitInput input;
         input.project_file = command.project_file;
         input.command_hash = compilation_command_hash(command);
+        if (!seen_commands.emplace(input.project_file, input.command_hash)
+                 .second) {
+            continue;
+        }
 
         auto files = extracted.files;
         for (const auto &argument : command.arguments) {
@@ -416,11 +421,15 @@ FreshnessResult check_index_freshness(
         std::string value;
     };
     std::vector<CurrentCommand> current_commands;
+    std::set<std::pair<std::string, std::string>> seen_current_commands;
     std::map<std::string, DependencyState> dependency_states;
     current_commands.reserve(database.commands.size());
     for (const auto &command : database.commands) {
-        current_commands.push_back(
-            {command.project_file, compilation_command_hash(command), false});
+        const auto hash = compilation_command_hash(command);
+        if (!seen_current_commands.emplace(command.project_file, hash).second) {
+            continue;
+        }
+        current_commands.push_back({command.project_file, hash, false});
         if (has_unsupported_dependency_inputs(command)) {
             unknown = true;
             add_reason(InvalidationReasonKind::unsupported_dependency_inputs,

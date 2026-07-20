@@ -149,12 +149,14 @@ void test_make_input_manifest(const fs::path &directory) {
          "editor.cxx",
          {"clang++", "@arguments.rsp", "-Iinclude", "-c", source.string()},
          {}});
+    database.commands.push_back(database.commands.front());
     scalps::ExtractionResult extraction;
     extraction.dependencies.push_back({0, {source, header}});
+    extraction.dependencies.push_back({1, {source, header}});
 
     const auto manifest = scalps::make_input_manifest(database, extraction);
     expect(manifest.translation_units.size() == 1,
-           "a successful command produces one manifest entry");
+           "an exact duplicate command produces one manifest entry");
     const auto &input = manifest.translation_units.front();
     expect(input.project_file == "editor.cxx" &&
                input.command_hash ==
@@ -171,6 +173,11 @@ void test_make_input_manifest(const fs::path &directory) {
 
     scalps::IndexIdentity identity;
     identity.compilation_database_hash = "sha256:test";
+    const auto fresh =
+        scalps::check_index_freshness(identity, manifest, database);
+    expect(fresh.freshness == scalps::IndexFreshness::fresh &&
+               fresh.reasons.empty(),
+           "an exact duplicate current command matches one stored identity");
     write_file(response, "-DEDITOR_MODE=2\n");
     const auto stale =
         scalps::check_index_freshness(identity, manifest, database);
