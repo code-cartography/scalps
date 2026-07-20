@@ -193,6 +193,34 @@ require_equal("${result}" "0" "fresh status exit status")
 require_equal("${output}" "Index is fresh.\n" "fresh status output")
 require_equal("${error}" "" "fresh status stderr")
 
+run_scalps(result output error index)
+require_equal("${result}" "0" "no-op indexing exit status")
+if(NOT output MATCHES "reused translation units: 2" OR
+   NOT output MATCHES "re-extracted translation units: 0" OR
+   NOT output MATCHES "Index unchanged:")
+    message(FATAL_ERROR "no-op indexing summary:\n${output}")
+endif()
+require_equal("${error}" "" "no-op indexing stderr")
+
+file(APPEND "${TEST_DIRECTORY}/source.cxx" "// changed source input\n")
+run_scalps(result output error index)
+require_equal("${result}" "0" "incremental source indexing exit status")
+if(NOT output MATCHES "reused translation units: 1" OR
+   NOT output MATCHES "re-extracted translation units: 1" OR
+   NOT output MATCHES "added translation units: 0" OR
+   NOT output MATCHES "removed translation units: 0" OR
+   NOT output MATCHES "translation units: 1 successful, 0 failed of 1")
+    message(FATAL_ERROR "incremental source indexing summary:\n${output}")
+endif()
+if(NOT error MATCHES "^Indexing 1/1: source.cxx\n" OR
+   error MATCHES "source_second.cxx")
+    message(FATAL_ERROR "incremental source extraction progress:\n${error}")
+endif()
+run_scalps(result output error status)
+require_equal("${result}" "0" "post-incremental status exit status")
+require_equal("${output}" "Index is fresh.\n" "post-incremental status output")
+require_equal("${error}" "" "post-incremental status stderr")
+
 file(READ "${TEST_DIRECTORY}/shared.hxx" shared_contents)
 file(APPEND "${TEST_DIRECTORY}/shared.hxx" "// changed after indexing\n")
 run_scalps(result output error status)

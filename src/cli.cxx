@@ -14,7 +14,9 @@
 #include <cmath>
 #include <filesystem>
 #include <locale>
+#include <map>
 #include <ostream>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -203,6 +205,126 @@ void print_index_summary(std::ostream &output,
            << "  merged definitions: " << merge.definitions.size() << "\n"
            << "  elapsed time: " << format_index_duration(duration)
            << " seconds\n";
+}
+
+void print_incremental_work_summary(std::ostream &output,
+                                    const IncrementalUpdatePlan &plan) {
+    output << "Incremental work:\n"
+           << "  reused translation units: " << plan.reusable.size() << '\n'
+           << "  re-extracted translation units: "
+           << plan.reextract.size() + plan.changed.size() << '\n'
+           << "  added translation units: " << plan.added.size() << '\n'
+           << "  removed translation units: " << plan.removed.size() << '\n';
+}
+
+PriorIndexPlanningInput load_prior_index_planning_input(
+    const std::filesystem::path &index) {
+    std::error_code error;
+    if (!std::filesystem::exists(index, error)) {
+        if (error) {
+            throw std::runtime_error("cannot inspect prior index '" +
+                                     index.string() + "': " +
+                                     error.message());
+        }
+        return {};
+    }
+
+    PriorIndexPlanningInput prior;
+    try {
+        DefinitionStorage storage(index, StorageOpenMode::read_only);
+        const auto identity = storage.index_identity();
+        if (!identity) {
+            prior.state = PriorIndexState::suspect;
+            return prior;
+        }
+        prior.identity = *identity;
+        prior.manifest = storage.input_manifest();
+        try {
+            (void)storage.translation_unit_artifacts();
+        } catch (const StorageError &) {
+            prior.state = PriorIndexState::artifacts_incompatible;
+            return prior;
+        }
+        prior.state = PriorIndexState::ready;
+        return prior;
+    } catch (const UnsupportedStorageSchemaError &) {
+        prior.state = PriorIndexState::schema_incompatible;
+        return prior;
+    } catch (const StorageError &) {
+        prior.state = PriorIndexState::suspect;
+        return prior;
+    }
+}
+
+std::vector<TranslationUnitIdentity> current_translation_unit_order(
+    const LoadedCompilationDatabase &database) {
+    std::vector<TranslationUnitIdentity> order;
+    std::set<std::pair<std::string, std::string>> seen;
+    for (const auto &command : database.commands) {
+        TranslationUnitIdentity identity{command.project_file,
+                                         compilation_command_hash(command)};
+        if (seen.emplace(identity.project_file, identity.command_hash).second) {
+            order.push_back(std::move(identity));
+        }
+    }
+    return order;
+}
+
+struct IncrementalExtraction {
+    LoadedCompilationDatabase database;
+    ExtractionResult result;
+    std::vector<TranslationUnitReplacement> replacements;
+};
+
+IncrementalExtraction extract_incremental_replacements(
+    const LoadedCompilationDatabase &database,
+    const IncrementalUpdatePlan &plan, std::ostream &error) {
+    using CommandIdentity = std::pair<std::string, std::string>;
+    std::set<CommandIdentity> requested;
+    for (const auto &identity : plan.reextract) {
+        requested.emplace(identity.project_file, identity.command_hash);
+    }
+    for (const auto &changed : plan.changed) {
+        requested.emplace(changed.current.project_file,
+                          changed.current.command_hash);
+    }
+    for (const auto &identity : plan.added) {
+        requested.emplace(identity.project_file, identity.command_hash);
+    }
+
+    IncrementalExtraction extracted;
+    extracted.database.database_file = database.database_file;
+    extracted.database.project_root = database.project_root;
+    std::set<CommandIdentity> selected;
+    for (const auto &command : database.commands) {
+        const CommandIdentity identity{command.project_file,
+                                       compilation_command_hash(command)};
+        if (requested.count(identity) != 0 && selected.insert(identity).second) {
+            extracted.database.commands.push_back(command);
+        }
+    }
+    extracted.database.total_command_count = extracted.database.commands.size();
+
+    std::vector<TranslationUnitExtractionResult> unit_results;
+    unit_results.reserve(extracted.database.commands.size());
+    for (std::size_t position = 0;
+         position < extracted.database.commands.size(); ++position) {
+        const auto &command = extracted.database.commands[position];
+        report_extraction_progress(
+            error, {position + 1, extracted.database.commands.size(),
+                    command.project_file});
+        unit_results.push_back(extract_translation_unit(database, command));
+    }
+    extracted.result = compose_extraction_results(std::move(unit_results));
+    const auto manifest =
+        make_input_manifest(extracted.database, extracted.result);
+    const auto artifacts = make_translation_unit_artifacts(
+        extracted.database, extracted.result, manifest);
+    for (std::size_t position = 0; position < artifacts.size(); ++position) {
+        extracted.replacements.push_back(
+            {manifest.translation_units[position], artifacts[position]});
+    }
+    return extracted;
 }
 
 std::filesystem::path resolve_index_path(
@@ -456,7 +578,7 @@ int run_index(const std::vector<std::string_view> &arguments,
         std::string(default_compile_commands)};
     std::filesystem::path index{std::string(default_index)};
     std::filesystem::path project_root = working_directory;
-    [[maybe_unused]] bool force_full = false;
+    bool force_full = false;
 
     for (std::size_t position = 0; position < arguments.size(); ++position) {
         const auto argument = arguments[position];
@@ -491,9 +613,6 @@ int run_index(const std::vector<std::string_view> &arguments,
                                        std::string(argument) + "'");
     }
 
-    // Session 7 must pass force_full to make_index_update_plan when automatic
-    // planning replaces the clean rebuild path below.
-
     std::filesystem::path index_path;
     try {
         index_path = resolve_index_path(index, working_directory);
@@ -514,6 +633,69 @@ int run_index(const std::vector<std::string_view> &arguments,
 
     report_compilation_command_diagnostics(error, database.diagnostics);
     try {
+        const auto prior = load_prior_index_planning_input(index_path);
+        FreshnessResult freshness;
+        if (prior.state == PriorIndexState::ready) {
+            freshness =
+                check_index_freshness(prior.identity, prior.manifest, database);
+        }
+        const auto update_plan =
+            make_index_update_plan(prior, database, freshness, force_full);
+        if (update_plan.kind == IndexUpdateKind::no_op) {
+            print_incremental_work_summary(output, update_plan.incremental);
+            output << "Index unchanged: " << index_path.string() << "\n";
+            return complete_status;
+        }
+        if (update_plan.kind == IndexUpdateKind::incremental) {
+            auto extracted = extract_incremental_replacements(
+                database, update_plan.incremental, error);
+            report_extraction_diagnostics(error,
+                                          extracted.result.diagnostics);
+            report_extraction_exclusions(error, extracted.result.exclusions);
+            if (extracted.result.failed_translation_units != 0) {
+                auto extracted_merge =
+                    merge_definitions(extracted.result.appearances);
+                report_merge_diagnostics(error, extracted_merge.diagnostics);
+                print_incremental_work_summary(output,
+                                               update_plan.incremental);
+                print_index_summary(output, extracted.database,
+                                    extracted.result, extracted_merge,
+                                    std::chrono::steady_clock::now() -
+                                        indexing_started);
+                error << "scalps: error: indexing was incomplete; no index "
+                         "was written\n";
+                return incomplete_status;
+            }
+
+            auto staged =
+                StagedIndex::clone(index_path, index_path, prior.identity);
+            staged.apply_translation_unit_replacements(
+                update_plan.incremental,
+                current_translation_unit_order(database),
+                extracted.replacements);
+            auto merge = staged.rebuild_searchable_records();
+            report_merge_diagnostics(error, merge.diagnostics);
+            print_incremental_work_summary(output, update_plan.incremental);
+            print_index_summary(output, extracted.database, extracted.result,
+                                merge, std::chrono::steady_clock::now() -
+                                           indexing_started);
+            if (merge.conflicting_definitions != 0) {
+                error << "scalps: error: indexing was incomplete; no index "
+                         "was written\n";
+                return incomplete_status;
+            }
+
+            const CompleteIndexGeneration generation{
+                make_index_identity(database.database_file,
+                                    database.project_root),
+                staged.storage().input_manifest(),
+                staged.storage().translation_unit_artifacts(),
+                staged.storage().definitions()};
+            write_complete_index(index_path, generation);
+            output << "Index written: " << index_path.string() << "\n";
+            return complete_status;
+        }
+
         auto extraction =
             extract_definitions(database, [&error](const auto &progress) {
                 report_extraction_progress(error, progress);
