@@ -1,6 +1,6 @@
 # scalps
 
-scalps is a local C++ definition search tool. It indexes functions and methods with Clang, then ranks whole definitions for short queries such as `set line wrap mode` or `show an autocomplete list`.
+scalps is a local C++ definition search tool. It incrementally indexes functions and methods with Clang, then ranks whole definitions for short queries such as `set line wrap mode` or `show an autocomplete list`.
 
 ## Why use it?
 
@@ -67,7 +67,9 @@ scalps search --index /tmp/scalpel-editor.sqlite --limit 5 "set line wrap mode"
 
 `--compile-commands` accepts either a `compile_commands.json` file or the directory containing it.
 
-`scalps index --full` is the stable comparison and recovery switch for automatic incremental planning: it explicitly requests a clean rebuild that ignores reusable translation-unit artifacts. Today every index run still performs a clean rebuild, so plain `scalps index` and `scalps index --full` do the same extraction work until the incremental pipeline is connected.
+`scalps index` plans the update automatically. It reports `Index unchanged` when every input is current, otherwise it reuses unaffected translation units and extracts only added, changed, or otherwise affected units. The summary reports reused, re-extracted, added, and removed translation units, followed by extraction work and the complete generation totals.
+
+`scalps index --full` is the stable comparison and recovery switch. It requests a clean rebuild and ignores reusable translation-unit artifacts. A normal run also falls back to a clean rebuild when reuse cannot be proved safe, including a missing prior index, incompatible storage or artifact data, missing or incompatible manifest data, incomplete current commands, unreadable dependencies, and precompiled-header or module command modes whose complete inputs cannot yet be tracked.
 
 ## Reading a result
 
@@ -106,7 +108,7 @@ At a high level, scalps turns each written C++ function or method definition int
 
 The indexer reads the project's real compile commands and runs Clang with those options. It records definitions written inside the project root, including their Clang identity, names, identifier tokens, signature, leading documentation, body, exact source range, direct calls, referenced fields, and referenced types.
 
-Repeated appearances of the same header definition are merged. A completed index replaces the prior index atomically; an incomplete extraction, parse failure, or merge conflict leaves the previous usable index untouched. Fully macro-generated functions are intentionally excluded because they do not have one contiguous written C++ definition range.
+Repeated appearances of the same header definition are merged. A stable definition identity is derived from the Clang identity, project-relative path, and written begin offset; it does not depend on an internal SQLite row number. A completed index replaces the prior index atomically; an incomplete extraction, parse failure, merge conflict, or handled update failure leaves the previous usable index untouched. Temporary databases are created beside the destination for atomic installation and are removed after handled failures. Fully macro-generated functions are intentionally excluded because they do not have one contiguous written C++ definition range.
 
 Each completed index also records a content hash for every translation-unit source, included header, system header, and response file observed while Clang processes it. `scalps status` compares those records with the current compilation database and files, reporting the affected compile commands when the index is stale.
 
@@ -126,7 +128,7 @@ Equal totals are ordered by stable definition identity, so the same index and qu
 
 ## Indexing outcomes
 
-`scalps index` returns 0 only after writing a complete replacement index. It returns 1 when project command problems, failed translation units, skipped eligible definitions, or merge conflicts make the run incomplete. It returns 2 for command-line, loading, and storage failures.
+`scalps index` returns 0 when a complete index is available, whether newly written or unchanged. It returns 1 when project command problems, failed translation units, skipped eligible definitions, or merge conflicts make the run incomplete. It returns 2 for command-line, loading, storage, or other indexing-operation failures. A nonzero result never publishes a partial replacement.
 
 Commands for source files deliberately outside the project root are reported but do not make the index incomplete. Intentional exclusions, such as fully macro-generated test definitions, are also reported separately from unexpected skips.
 
@@ -136,7 +138,6 @@ Use `scalps --help` for the complete command syntax and exit-status summary.
 
 - Only C++ function and method definitions are indexed.
 - The project must provide usable compile commands, and relevant translation units must compile far enough for Clang extraction.
-- Indexing always rebuilds the complete project index; incremental indexing is not implemented.
 - Freshness is unknown for compilation commands that use precompiled-header or module options because those inputs are not completely tracked yet.
 - Fully macro-generated definitions are excluded.
 - Output is human-readable only; there is no stable machine-readable format yet.

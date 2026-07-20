@@ -4,7 +4,7 @@ This document describes how scalps chooses project definitions, builds a complet
 
 ## Inputs and defaults
 
-`scalps index` reads a compilation database, runs Clang over its accepted translation units, merges repeated definitions, and replaces the SQLite index only when the complete run succeeds.
+`scalps index` reads a compilation database, plans work against the prior complete generation, runs Clang only where required, merges repeated definitions across retained and newly extracted translation units, and replaces the SQLite index only when the complete run succeeds.
 
 ```text
 scalps index [--compile-commands <path>] [--project-root <path>] [--index <path>] [--full]
@@ -13,9 +13,21 @@ scalps status [--compile-commands <path>] [--project-root <path>] [--index <path
 
 The compilation database defaults to `build/compile_commands.json`. `--compile-commands` accepts either that JSON file or its containing directory. The project root defaults to the current working directory, and the output index defaults to `.scalps/index.sqlite` below that directory.
 
-`--full` explicitly selects a clean rebuild and does not reuse translation-unit artifacts from an existing index. It provides a stable comparison and recovery path as automatic incremental indexing is introduced. The current indexing pipeline still performs a clean rebuild without this option; later sessions will connect safe update plans to selective extraction.
+`--full` explicitly selects a clean rebuild and does not reuse translation-unit artifacts from an existing index. It is the stable comparison and recovery path for automatic incremental indexing.
 
 Each compilation-database source path is resolved from its compile-command working directory. Missing files, invalid command entries, and project source files outside the selected project root are diagnosed rather than silently accepted.
+
+## Automatic update planning
+
+A normal indexing run matches current and stored commands by project-relative source path and normalized command hash. It then chooses one of three paths:
+
+- If commands and recorded inputs are current, no extraction or replacement occurs and the command reports `Index unchanged`.
+- If reuse is safe, unchanged translation-unit artifacts are retained; added commands and commands affected by source, header, response-file, or compile-command changes are extracted. Removed commands and their artifacts are dropped.
+- If reuse cannot be proved safe, every accepted current command is extracted into a clean generation.
+
+A clean rebuild is selected for `--full`, an absent or suspect prior index, incompatible storage or artifact data, unavailable or incompatible manifest data, incomplete current compilation commands, unreadable dependencies, or freshness results that cannot support safe reuse. Precompiled-header and module options also require a clean rebuild because their complete dependency inputs are not yet recorded. An extractor-version change re-extracts every current command. A ranking-configuration-only change retains compatible raw artifacts and rebuilds the derived searchable rows.
+
+The `Incremental work` summary reports counts for reusable, re-extracted, added, and removed translation units. Re-extracted counts cover matching commands whose command or recorded inputs changed; added commands are reported separately even though they also require extraction. When extraction runs, the summary reports its attempts and appearances. The final `Indexing summary` describes the complete candidate generation, including retained work, and its elapsed time is diagnostic rather than a performance guarantee.
 
 ## Project boundary
 
@@ -48,6 +60,8 @@ The same inline or template definition may appear through many translation units
 
 Appearances that claim the same identity but disagree on definition content are merge conflicts. scalps reports the conflicting translation units and refuses to replace the prior index rather than choosing one record silently.
 
+Definition identity is stable across full and incremental rebuilds: it is based on the Clang USR, normalized project-relative file, and written begin byte offset. SQLite row numbers are storage details and can change when a generation is rebuilt. Consumers comparing definitions or search tie-breaks must use `DefinitionIdentity`, not internal row numbers.
+
 ## Intentional exclusions
 
 Compiler-generated declarations without a written project definition and function or member-template instantiations are outside the current index scope. They are counted separately and do not make a complete index fail.
@@ -58,21 +72,21 @@ A normal written function that uses macros is still eligible. Macro-expanded typ
 
 `skipped project definitions` has a narrower meaning: an otherwise eligible ordinary definition unexpectedly failed identity or source-range validation. Such skips are errors and prevent index replacement.
 
-## Complete replacement
+## Staging and complete replacement
 
-Indexing collects and validates all records before starting replacement. Definitions, FTS rows, relationship tables, and index identity metadata are then written in one transaction. Stale rows are removed only as part of that successful transaction.
+Full indexing collects and validates all records before starting replacement. Incremental indexing clones the prior complete database with SQLite's snapshot operation into a temporary database beside the destination, replaces affected translation-unit artifacts there, and derives all merged definitions, tokens, relationships, and FTS rows again from the complete staged appearance set. Stale rows are removed only in this staged generation.
 
 The same transaction stores an input manifest for each accepted translation unit. Each entry contains the normalized compilation-command identity and content hashes for the main source, headers reported by Clang's preprocessor, system and generated headers, and response files named by the command. Project inputs use project-relative paths; inputs outside the project use normalized absolute paths.
 
-Parse failures, invalid project commands, skipped eligible definitions, merge conflicts, or storage errors do not leave a partial index visible. If a prior usable index exists, it remains in place after an incomplete run or failed replacement.
+Parse failures, invalid project commands, skipped eligible definitions, merge conflicts, storage errors, and handled interruptions do not leave a partial index visible. The staged database is installed with a same-directory atomic rename only after all accepted translation units and derived records pass validation. Until that rename, readers continue to see the prior complete generation. Temporary databases are removed when a handled failure unwinds; an abandoned temporary file after process termination is never used as the searchable index and a later invocation can proceed normally.
 
 ## Exit statuses
 
-- `0`: every accepted translation unit succeeded, all eligible project definitions were represented consistently, and a complete replacement index was committed.
+- `0`: a complete index is available, either newly written or found unchanged.
 - `1`: the run was incomplete because of invalid or missing project commands, translation-unit failures, skipped eligible definitions, or merge conflicts; no replacement index was committed.
 - `2`: command-line parsing, compilation-database loading, index opening, schema validation, or another indexing operation failed.
 
-Diagnostics and progress go to standard error. The indexing summary and successful index path go to standard output. The summary's elapsed time uses a monotonic clock and covers compilation-database loading through the completed index write. For an incomplete run, it covers work through extraction and merging before scalps decides not to write an index.
+Diagnostics and progress go to standard error. Work summaries, the successful index path, and `Index unchanged` go to standard output. The summary's elapsed time uses a monotonic clock and covers compilation-database loading through the completed index write. For an incomplete run, it covers work through extraction and merging before scalps decides not to write an index.
 
 While extracting definitions, scalps writes the translation unit it is about to process to standard error and flushes the line immediately. The one-based position and total command count show overall progress, while the path identifies a translation unit if Clang takes unusually long to process it:
 
@@ -85,9 +99,9 @@ Indexing 2/2: src/parser.cxx
 
 The metadata stored with a complete index includes the schema version, extractor version, ranking-configuration version, compilation-database hash, and source revision when the project is in a readable Git checkout.
 
-The current versions are schema 5, extractor 4, and ranking configuration 3. A version change can make existing stored records or scores incompatible with the current executable. Search rejects an incompatible index with the found and expected versions; rebuild the index with the current executable to continue.
+The current versions are schema 5, extractor 4, and ranking configuration 3. A version change can make existing stored records or scores incompatible with the current executable. Search rejects an incompatible index with the found and expected versions; rerun indexing with the current executable to continue. Indexing chooses clean rebuilding or compatible artifact reuse according to which version changed.
 
-The compilation-database hash and source revision describe what was indexed. Search does not run a freshness check automatically. Run `scalps status` after relevant source or compile-command changes, then rerun `scalps index` when it reports a stale index.
+The compilation-database hash and source revision describe what was indexed. Search does not run a freshness check automatically. Run `scalps status` after relevant source or compile-command changes, then rerun `scalps index` when it reports a stale index. Running `scalps index` directly performs the same freshness planning itself.
 
 ## Freshness status
 
@@ -97,7 +111,7 @@ The command returns 0 when every command and recorded input matches, 1 when the 
 
 Freshness is unknown when current compilation-database inputs are invalid or unreadable, or when the stored input-manifest version is missing or incompatible. It is also unknown for commands using precompiled-header or module options because the current Clang include callbacks do not provide a complete input list for those modes. A full rebuild remains the safe fallback.
 
-The command is intentionally separate from search because hashing all recorded dependencies has a cost. Incremental indexing can later consume the same affected-translation-unit result without changing this check.
+The command is intentionally separate from search because hashing all recorded dependencies has a cost. Incremental indexing consumes the same affected-translation-unit result during its automatic plan.
 
 ## Example completion summary
 
@@ -118,3 +132,21 @@ Index written: /work/project/.scalps/index.sqlite
 ```
 
 The counts distinguish repeated appearances and intentional exclusions from unexpected loss. A high repeated-appearance count is normal for definitions in commonly included headers.
+
+An incremental run first reports its selected work:
+
+```text
+Incremental work:
+  reused translation units: 7
+  re-extracted translation units: 1
+  added translation units: 0
+  removed translation units: 0
+  extraction attempts: 1 successful, 0 failed of 1
+  appearances extracted this run: 5
+  ignored compiler-generated project definitions this run: 0
+  ignored project template instantiations this run: 0
+  excluded macro-generated definitions this run: 0
+  skipped project definitions this run: 0
+```
+
+The following completion summary counts the full generation rather than only the extracted subset. A no-op prints the four planning counts followed by `Index unchanged` and does not print extraction attempts.
