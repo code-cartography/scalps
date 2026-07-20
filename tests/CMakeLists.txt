@@ -144,6 +144,11 @@ add_executable(scalps_cli_index_prepare
 )
 target_link_libraries(scalps_cli_index_prepare PRIVATE scalps_core)
 
+add_executable(scalps_cli_index_compare
+    cli_index_compare.cxx
+)
+target_link_libraries(scalps_cli_index_compare PRIVATE scalps_core)
+
 add_test(
     NAME scalps_cli
     COMMAND ${CMAKE_COMMAND}
@@ -159,6 +164,7 @@ add_test(
     NAME scalps_incremental_cli_mutations
     COMMAND ${CMAKE_COMMAND}
         -DSCALPS_EXECUTABLE=$<TARGET_FILE:scalps>
+        -DSCALPS_INDEX_COMPARE=$<TARGET_FILE:scalps_cli_index_compare>
         -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/incremental-cli-mutations
         -P ${CMAKE_CURRENT_SOURCE_DIR}/incremental_cli_mutations_test.cmake
 )

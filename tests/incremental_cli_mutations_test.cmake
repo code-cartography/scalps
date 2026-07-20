@@ -1,6 +1,9 @@
 if(NOT DEFINED SCALPS_EXECUTABLE)
     message(FATAL_ERROR "SCALPS_EXECUTABLE is required")
 endif()
+if(NOT DEFINED SCALPS_INDEX_COMPARE)
+    message(FATAL_ERROR "SCALPS_INDEX_COMPARE is required")
+endif()
 
 function(require_equal actual expected description)
     if(NOT "${actual}" STREQUAL "${expected}")
@@ -86,6 +89,21 @@ function(require_incremental_counts output reused reextracted added removed desc
     endforeach()
 endfunction()
 
+function(compare_with_full description)
+    set(full_index "${project_directory}/.scalps/clean.sqlite")
+    run_scalps(result output error index --full --project-root .
+        --index "${full_index}")
+    require_equal("${result}" "0" "${description} clean index status")
+    execute_process(
+        COMMAND "${SCALPS_INDEX_COMPARE}"
+            "${project_directory}/.scalps/index.sqlite" "${full_index}" ${ARGN}
+        RESULT_VARIABLE compare_result
+        ERROR_VARIABLE compare_error
+    )
+    require_equal("${compare_result}" "0" "${description} index equivalence")
+    require_equal("${compare_error}" "" "${description} comparison stderr")
+endfunction()
+
 file(REMOVE_RECURSE "${TEST_DIRECTORY}")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}")
 
@@ -107,6 +125,7 @@ require_equal("${result}" "0" "source edit search status")
 if(NOT output MATCHES "fixture::sourceEdit")
     message(FATAL_ERROR "source edit search result:\n${output}")
 endif()
+compare_with_full("source edit" sourceEdit sharedValue)
 
 set(scenario "shared project header edit")
 reset_fixture(shared_header)
@@ -121,6 +140,7 @@ if(NOT error MATCHES "Indexing 1/2: first.cxx" OR
    NOT error MATCHES "Indexing 2/2: second.cxx")
     message(FATAL_ERROR "shared header extraction set:\n${error}")
 endif()
+compare_with_full("shared header edit" sharedAdded firstValue)
 
 foreach(input_kind IN ITEMS generated external)
     set(scenario "${input_kind} input edit")
@@ -140,6 +160,7 @@ foreach(input_kind IN ITEMS generated external)
        error MATCHES "second.cxx")
         message(FATAL_ERROR "${input_kind} extraction set:\n${error}")
     endif()
+    compare_with_full("${input_kind} input edit" firstValue ${input_kind}Value)
 endforeach()
 
 set(scenario "response file edit")
@@ -152,6 +173,7 @@ file(APPEND "${project_directory}/options.rsp" "-DRESPONSE_CHANGED=1\n")
 run_scalps(result output error index --project-root .)
 require_equal("${result}" "0" "response file edit exit status")
 require_incremental_counts("${output}" 1 1 0 0 "response file edit")
+compare_with_full("response file edit" firstValue generatedValue)
 
 set(scenario "compile option change")
 reset_fixture(compile_option)
@@ -165,6 +187,7 @@ write_commands(
 run_scalps(result output error index --project-root .)
 require_equal("${result}" "0" "compile option change exit status")
 require_incremental_counts("${output}" 1 1 0 0 "compile option change")
+compare_with_full("compile option change" firstValue sharedValue)
 
 set(scenario "new and removed commands")
 reset_fixture(command_list)
@@ -189,6 +212,7 @@ run_scalps(result output error search --limit 1 thirdValue)
 if(NOT output MATCHES "fixture::thirdValue")
     message(FATAL_ERROR "new file search result:\n${output}")
 endif()
+compare_with_full("new command" thirdValue firstValue)
 file(WRITE "${project_directory}/build/compile_commands.json"
     "[${first},${third}]")
 file(REMOVE "${project_directory}/second.cxx")
@@ -199,6 +223,7 @@ run_scalps(result output error search --limit 1 secondValue)
 if(output MATCHES "fixture::secondValue")
     message(FATAL_ERROR "deleted file definition remains:\n${output}")
 endif()
+compare_with_full("removed command" thirdValue secondValue)
 
 set(scenario "multiple commands for one source")
 reset_fixture(multiple_commands)
@@ -240,3 +265,4 @@ if(output MATCHES "fixture::firstModeOne")
 endif()
 run_scalps(result output error search --limit 1 firstModeTwo)
 require_equal("${result}" "0" "retained duplicate command definition status")
+compare_with_full("multiple commands for one source" firstModeOne firstModeTwo)
