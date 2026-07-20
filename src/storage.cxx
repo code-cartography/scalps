@@ -2311,7 +2311,8 @@ MergeResult StagedIndex::rebuild_searchable_records() {
 }
 
 void StagedIndex::publish(const std::filesystem::path &destination,
-                          const IndexIdentity &identity) {
+                          const IndexIdentity &identity,
+                          const std::function<void()> &before_install) {
     if (path_.parent_path() != destination.parent_path()) {
         throw std::runtime_error(
             "cannot install staged index atomically: destination is not in "
@@ -2337,6 +2338,9 @@ void StagedIndex::publish(const std::filesystem::path &destination,
     transaction.commit();
 
     storage_.reset();
+    if (before_install) {
+        before_install();
+    }
     std::error_code error;
     std::filesystem::rename(path_, destination, error);
     if (error) {

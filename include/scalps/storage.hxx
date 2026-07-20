@@ -7,6 +7,7 @@
 #include "scalps/text_analysis.hxx"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -195,7 +196,8 @@ public:
     // replaces destination with it. The staging path must be beside the
     // destination so readers see either the old file or the complete new one.
     void publish(const std::filesystem::path &destination,
-                 const IndexIdentity &identity);
+                 const IndexIdentity &identity,
+                 const std::function<void()> &before_install = {});
 
 private:
     explicit StagedIndex(std::filesystem::path path);

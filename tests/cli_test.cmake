@@ -91,6 +91,22 @@ function(run_scalps result_variable output_variable error_variable)
     set(${error_variable} "${error}" PARENT_SCOPE)
 endfunction()
 
+function(run_scalps_with_fault fault result_variable output_variable
+         error_variable)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E env
+            "SCALPS_TEST_INDEX_FAULT=${fault}"
+            "${SCALPS_EXECUTABLE}" ${ARGN}
+        WORKING_DIRECTORY "${TEST_DIRECTORY}"
+        RESULT_VARIABLE result
+        OUTPUT_VARIABLE output
+        ERROR_VARIABLE error
+    )
+    set(${result_variable} "${result}" PARENT_SCOPE)
+    set(${output_variable} "${output}" PARENT_SCOPE)
+    set(${error_variable} "${error}" PARENT_SCOPE)
+endfunction()
+
 function(prepare_index mode)
     execute_process(
         COMMAND "${SCALPS_INDEX_PREPARE}"
@@ -227,6 +243,49 @@ if(abandoned_incremental_indexes)
     message(FATAL_ERROR
         "incremental temporary indexes remain: ${abandoned_incremental_indexes}")
 endif()
+
+set(fault_number 0)
+foreach(fault IN ITEMS
+        after-staging
+        after-unit-replacement
+        after-derived-row-rebuild
+        before-installation)
+    math(EXPR fault_number "${fault_number} + 1")
+    file(APPEND "${TEST_DIRECTORY}/source.cxx"
+        "// fault boundary mutation ${fault_number}\n")
+    run_scalps_with_fault("${fault}" result output error index)
+    require_equal("${result}" "2" "${fault} injected failure exit status")
+    if(NOT error MATCHES "injected indexing failure at ${fault}")
+        message(FATAL_ERROR "${fault} injected failure diagnostic:\n${error}")
+    endif()
+
+    run_scalps(result output error status)
+    require_equal("${result}" "1" "${fault} preserves stale index status")
+    if(NOT output MATCHES "^Index is stale\\.\n")
+        message(FATAL_ERROR "${fault} preserved index status:\n${output}")
+    endif()
+    run_scalps(result output error search --limit 1 fixture::source)
+    require_equal("${result}" "0" "${fault} preserved index search status")
+    if(NOT output MATCHES "^1\\. fixture::source ")
+        message(FATAL_ERROR "${fault} preserved index search:\n${output}")
+    endif()
+    require_equal("${error}" "" "${fault} preserved index search stderr")
+
+    file(GLOB abandoned_fault_indexes
+        "${TEST_DIRECTORY}/.scalps/index.sqlite.stage-*"
+        "${TEST_DIRECTORY}/.scalps/index.sqlite.tmp-*")
+    if(abandoned_fault_indexes)
+        message(FATAL_ERROR
+            "${fault} temporary indexes remain: ${abandoned_fault_indexes}")
+    endif()
+
+    run_scalps(result output error index)
+    require_equal("${result}" "0" "${fault} retry exit status")
+    run_scalps(result output error status)
+    require_equal("${result}" "0" "${fault} retry freshness")
+    require_equal("${output}" "Index is fresh.\n" "${fault} retry status")
+    require_equal("${error}" "" "${fault} retry status stderr")
+endforeach()
 
 file(READ "${TEST_DIRECTORY}/shared.hxx" shared_contents)
 file(APPEND "${TEST_DIRECTORY}/shared.hxx" "// changed after indexing\n")

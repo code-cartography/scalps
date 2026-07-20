@@ -12,6 +12,7 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <locale>
 #include <map>
@@ -450,6 +451,14 @@ private:
     std::filesystem::path path_;
 };
 
+void inject_index_fault(std::string_view boundary) {
+    const auto *requested = std::getenv("SCALPS_TEST_INDEX_FAULT");
+    if (requested != nullptr && requested == boundary) {
+        throw std::runtime_error("injected indexing failure at " +
+                                 std::string(boundary));
+    }
+}
+
 void write_complete_index(const std::filesystem::path &index,
                           const CompleteIndexGeneration &generation) {
     TemporaryIndex temporary(index);
@@ -457,6 +466,7 @@ void write_complete_index(const std::filesystem::path &index,
         DefinitionStorage storage(temporary.path());
         storage.replace_index(generation);
     }
+    inject_index_fault("before-installation");
     temporary.install(index);
 }
 
@@ -655,11 +665,14 @@ int run_index(const std::vector<std::string_view> &arguments,
 
             auto staged =
                 StagedIndex::clone(index_path, index_path, prior.identity);
+            inject_index_fault("after-staging");
             staged.apply_translation_unit_replacements(
                 update_plan.incremental,
                 current_translation_unit_order(database),
                 extracted.replacements);
+            inject_index_fault("after-unit-replacement");
             auto merge = staged.rebuild_searchable_records();
+            inject_index_fault("after-derived-row-rebuild");
             report_merge_diagnostics(error, merge.diagnostics);
             print_incremental_work_summary(output, update_plan.incremental);
             print_index_summary(output, extracted.database, extracted.result,
@@ -671,9 +684,11 @@ int run_index(const std::vector<std::string_view> &arguments,
                 return incomplete_status;
             }
 
-            staged.publish(index_path,
-                           make_index_identity(database.database_file,
-                                               database.project_root));
+            const auto identity = make_index_identity(database.database_file,
+                                                      database.project_root);
+            staged.publish(index_path, identity, [] {
+                inject_index_fault("before-installation");
+            });
             output << "Index written: " << index_path.string() << "\n";
             return complete_status;
         }
