@@ -139,13 +139,15 @@ class DependencyCallbacks : public clang::PPCallbacks {
 public:
     explicit DependencyCallbacks(std::set<fs::path> &files) : files_(files) {}
 
-    void InclusionDirective(
-        clang::SourceLocation, const clang::Token &, llvm::StringRef, bool,
-        clang::CharSourceRange, clang::OptionalFileEntryRef file,
-        llvm::StringRef, llvm::StringRef, const clang::Module *, bool,
-        clang::SrcMgr::CharacteristicKind) override {
+    void InclusionDirective(clang::SourceLocation, const clang::Token &,
+                            llvm::StringRef, bool, clang::CharSourceRange,
+                            clang::OptionalFileEntryRef file, llvm::StringRef,
+                            llvm::StringRef, const clang::Module *, bool,
+                            clang::SrcMgr::CharacteristicKind) override {
         if (file) {
-            files_.emplace(file->getName().str());
+            const auto real_path = file->getFileEntry().tryGetRealPathName();
+            files_.emplace(real_path.empty() ? file->getName().str()
+                                             : real_path.str());
         }
     }
 
@@ -812,10 +814,9 @@ ExtractionResult extract_definitions(
         tool.setDiagnosticConsumer(&clang_diagnostics);
         tool.setPrintErrorMessage(false);
         DependencyCapture dependency_capture(dependency_files);
-        const auto status = tool.run(
-            clang::tooling::newFrontendActionFactory(&finder,
-                                                     &dependency_capture)
-                .get());
+        const auto status = tool.run(clang::tooling::newFrontendActionFactory(
+                                         &finder, &dependency_capture)
+                                         .get());
 
         auto parse_diagnostics = clang_diagnostics.take_diagnostics();
         const bool failed = status != 0 || clang_diagnostics.had_error();
