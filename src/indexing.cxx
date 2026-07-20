@@ -10,6 +10,7 @@
 #include <cctype>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -250,9 +251,9 @@ std::string compilation_command_hash(const CompilationCommand &command) {
 
 bool has_unsupported_dependency_inputs(const CompilationCommand &command) {
     constexpr std::array<std::string_view, 8> unsupported{
-        "-include-pch", "-include-pth", "-fmodules", "-fmodules-ts",
-        "-fcxx-modules", "-fmodule-file", "-fmodule-map-file",
-        "-fprebuilt-module-path"};
+        "-include-pch",      "-include-pth",          "-fmodules",
+        "-fmodules-ts",      "-fcxx-modules",         "-fmodule-file",
+        "-fmodule-map-file", "-fprebuilt-module-path"};
     return std::any_of(command.arguments.begin(), command.arguments.end(),
                        [&](const auto &argument) {
                            return std::any_of(
@@ -270,6 +271,7 @@ IndexInputManifest make_input_manifest(
     const LoadedCompilationDatabase &database,
     const ExtractionResult &extraction) {
     IndexInputManifest manifest;
+    std::map<std::string, std::string> content_hashes;
     manifest.translation_units.reserve(extraction.dependencies.size());
     for (const auto &extracted : extraction.dependencies) {
         if (extracted.command_index >= database.commands.size()) {
@@ -301,8 +303,8 @@ IndexInputManifest make_input_manifest(
             const auto normalized = fs::weakly_canonical(file, error);
             if (error) {
                 throw std::runtime_error("cannot normalize index input '" +
-                                         file.string() + "': " +
-                                         error.message());
+                                         file.string() +
+                                         "': " + error.message());
             }
             InputFileIdentity dependency;
             if (const auto relative =
@@ -316,7 +318,14 @@ IndexInputManifest make_input_manifest(
             if (!seen.emplace(dependency.path_kind, dependency.path).second) {
                 continue;
             }
-            dependency.content_hash = file_content_hash(normalized);
+            const auto cache_key = normalized.generic_string();
+            const auto cached = content_hashes.find(cache_key);
+            if (cached != content_hashes.end()) {
+                dependency.content_hash = cached->second;
+            } else {
+                dependency.content_hash = file_content_hash(normalized);
+                content_hashes.emplace(cache_key, dependency.content_hash);
+            }
             input.dependencies.push_back(std::move(dependency));
         }
         std::sort(input.dependencies.begin(), input.dependencies.end(),
@@ -333,16 +342,13 @@ FreshnessResult check_index_freshness(
     const IndexIdentity &identity, const IndexInputManifest &manifest,
     const LoadedCompilationDatabase &database) {
     FreshnessResult result;
-    std::set<std::string> affected;
+    std::set<std::pair<std::string, std::string>> affected;
     bool unknown = false;
     bool stale = false;
 
     const auto add_reason = [&](InvalidationReasonKind kind,
-                                std::string translation_unit,
-                                std::string path, std::string detail) {
-        if (!translation_unit.empty()) {
-            affected.insert(translation_unit);
-        }
+                                std::string translation_unit, std::string path,
+                                std::string detail) {
         if (kind != InvalidationReasonKind::dependency_unreadable &&
             kind != InvalidationReasonKind::current_inputs_incomplete &&
             kind != InvalidationReasonKind::unsupported_dependency_inputs &&
@@ -354,7 +360,16 @@ FreshnessResult check_index_freshness(
                                   std::move(path), std::move(detail)});
     };
 
-    if (manifest.version != current_input_manifest_version) {
+    const auto mark_affected = [&](std::string_view project_file,
+                                   std::string_view command_hash) {
+        affected.emplace(project_file, command_hash);
+    };
+
+    if (manifest.version == 0) {
+        unknown = true;
+        add_reason(InvalidationReasonKind::manifest_unavailable, {}, {},
+                   "stored input manifest version is missing");
+    } else if (manifest.version != current_input_manifest_version) {
         unknown = true;
         add_reason(InvalidationReasonKind::manifest_incompatible, {}, {},
                    "stored input manifest version " +
@@ -368,7 +383,19 @@ FreshnessResult check_index_freshness(
                        ", expected " +
                        std::to_string(current_extractor_version));
         for (const auto &input : manifest.translation_units) {
-            affected.insert(input.project_file);
+            mark_affected(input.project_file, input.command_hash);
+        }
+    }
+    if (identity.ranking_configuration_version !=
+        current_ranking_configuration_version) {
+        add_reason(InvalidationReasonKind::ranking_configuration_changed, {},
+                   {},
+                   "stored ranking configuration version " +
+                       std::to_string(identity.ranking_configuration_version) +
+                       ", expected " +
+                       std::to_string(current_ranking_configuration_version));
+        for (const auto &input : manifest.translation_units) {
+            mark_affected(input.project_file, input.command_hash);
         }
     }
     if (database.invalid_command_count != 0 ||
@@ -384,17 +411,22 @@ FreshnessResult check_index_freshness(
         std::string hash;
         bool matched = false;
     };
+    struct DependencyState {
+        enum class Kind { hash, missing, unreadable } kind;
+        std::string value;
+    };
     std::vector<CurrentCommand> current_commands;
+    std::map<std::string, DependencyState> dependency_states;
     current_commands.reserve(database.commands.size());
     for (const auto &command : database.commands) {
         current_commands.push_back(
             {command.project_file, compilation_command_hash(command), false});
         if (has_unsupported_dependency_inputs(command)) {
             unknown = true;
-            add_reason(
-                InvalidationReasonKind::unsupported_dependency_inputs,
-                command.project_file, command.project_file,
-                "precompiled-header or module inputs cannot be checked");
+            add_reason(InvalidationReasonKind::unsupported_dependency_inputs,
+                       command.project_file, command.project_file,
+                       "precompiled-header or module inputs cannot be checked");
+            mark_affected(command.project_file, current_commands.back().hash);
         }
     }
 
@@ -418,45 +450,65 @@ FreshnessResult check_index_freshness(
                 add_reason(InvalidationReasonKind::command_changed,
                            stored.project_file, stored.project_file,
                            "compilation command changed");
+                mark_affected(changed->project_file, changed->hash);
             } else {
                 add_reason(InvalidationReasonKind::command_removed,
                            stored.project_file, stored.project_file,
                            "compilation command was removed");
+                mark_affected(stored.project_file, stored.command_hash);
             }
             continue;
         }
         exact->matched = true;
 
         for (const auto &dependency : stored.dependencies) {
-            const fs::path path =
-                dependency.path_kind == InputPathKind::project
-                    ? database.project_root / dependency.path
-                    : fs::path(dependency.path);
-            std::error_code error;
-            const bool exists = fs::exists(path, error);
-            if (error) {
+            const fs::path path = dependency.path_kind == InputPathKind::project
+                                      ? database.project_root / dependency.path
+                                      : fs::path(dependency.path);
+            const auto cache_key = path.lexically_normal().generic_string();
+            auto state = dependency_states.find(cache_key);
+            if (state == dependency_states.end()) {
+                DependencyState loaded;
+                std::error_code error;
+                const bool exists = fs::exists(path, error);
+                if (error) {
+                    loaded = {DependencyState::Kind::unreadable,
+                              "cannot inspect input: " + error.message()};
+                } else if (!exists) {
+                    loaded = {DependencyState::Kind::missing,
+                              "input no longer exists"};
+                } else {
+                    try {
+                        loaded = {DependencyState::Kind::hash,
+                                  file_content_hash(path)};
+                    } catch (const std::exception &error) {
+                        loaded = {DependencyState::Kind::unreadable,
+                                  error.what()};
+                    }
+                }
+                state = dependency_states.emplace(cache_key, std::move(loaded))
+                            .first;
+            }
+            if (state->second.kind == DependencyState::Kind::unreadable) {
                 unknown = true;
                 add_reason(InvalidationReasonKind::dependency_unreadable,
                            stored.project_file, dependency.path,
-                           "cannot inspect input: " + error.message());
+                           state->second.value);
+                mark_affected(stored.project_file, stored.command_hash);
                 continue;
             }
-            if (!exists) {
+            if (state->second.kind == DependencyState::Kind::missing) {
                 add_reason(InvalidationReasonKind::dependency_missing,
                            stored.project_file, dependency.path,
-                           "input no longer exists");
+                           state->second.value);
+                mark_affected(stored.project_file, stored.command_hash);
                 continue;
             }
-            try {
-                if (file_content_hash(path) != dependency.content_hash) {
-                    add_reason(InvalidationReasonKind::dependency_changed,
-                               stored.project_file, dependency.path,
-                               "input content changed");
-                }
-            } catch (const std::exception &error) {
-                unknown = true;
-                add_reason(InvalidationReasonKind::dependency_unreadable,
-                           stored.project_file, dependency.path, error.what());
+            if (state->second.value != dependency.content_hash) {
+                add_reason(InvalidationReasonKind::dependency_changed,
+                           stored.project_file, dependency.path,
+                           "input content changed");
+                mark_affected(stored.project_file, stored.command_hash);
             }
         }
     }
@@ -466,10 +518,14 @@ FreshnessResult check_index_freshness(
             add_reason(InvalidationReasonKind::command_added,
                        current.project_file, current.project_file,
                        "compilation command was added");
+            mark_affected(current.project_file, current.hash);
         }
     }
 
-    result.affected_translation_units.assign(affected.begin(), affected.end());
+    for (const auto &[project_file, command_hash] : affected) {
+        result.affected_translation_units.push_back(
+            {project_file, command_hash});
+    }
     if (stale) {
         result.freshness = IndexFreshness::stale;
     } else if (unknown) {

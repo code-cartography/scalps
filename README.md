@@ -106,7 +106,7 @@ The indexer reads the project's real compile commands and runs Clang with those 
 
 Repeated appearances of the same header definition are merged. A completed index replaces the prior index atomically; an incomplete extraction, parse failure, or merge conflict leaves the previous usable index untouched. Fully macro-generated functions are intentionally excluded because they do not have one contiguous written C++ definition range.
 
-Each completed index also records a content hash for every translation-unit source, included header, system header, and response file observed while Clang processes it. `scalps status` compares those records with the current compilation database and files, reporting the affected translation units when the index is stale.
+Each completed index also records a content hash for every translation-unit source, included header, system header, and response file observed while Clang processes it. `scalps status` compares those records with the current compilation database and files, reporting the affected compile commands when the index is stale.
 
 See [Indexing and index lifecycle](docs/indexing.md) for project boundaries, exclusions, diagnostics, exit statuses, and index compatibility.
 

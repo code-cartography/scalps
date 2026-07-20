@@ -62,6 +62,7 @@ enum class InvalidationReasonKind {
     dependency_missing,
     dependency_unreadable,
     extractor_changed,
+    ranking_configuration_changed,
     current_inputs_incomplete,
     unsupported_dependency_inputs,
     manifest_unavailable,
@@ -69,8 +70,7 @@ enum class InvalidationReasonKind {
 };
 
 struct InvalidationReason {
-    InvalidationReasonKind kind =
-        InvalidationReasonKind::manifest_unavailable;
+    InvalidationReasonKind kind = InvalidationReasonKind::manifest_unavailable;
     std::string translation_unit;
     std::string path;
     std::string detail;
@@ -83,9 +83,20 @@ struct InvalidationReason {
     }
 };
 
+struct AffectedTranslationUnit {
+    std::string project_file;
+    std::string command_hash;
+
+    friend bool operator==(const AffectedTranslationUnit &left,
+                           const AffectedTranslationUnit &right) {
+        return left.project_file == right.project_file &&
+               left.command_hash == right.command_hash;
+    }
+};
+
 struct FreshnessResult {
     IndexFreshness freshness = IndexFreshness::unknown;
-    std::vector<std::string> affected_translation_units;
+    std::vector<AffectedTranslationUnit> affected_translation_units;
     std::vector<InvalidationReason> reasons;
 };
 

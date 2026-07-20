@@ -1,6 +1,7 @@
-#include "scalps/indexing.hxx"
 #include "scalps/index_manifest.hxx"
+#include "scalps/indexing.hxx"
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -135,8 +136,10 @@ void test_make_input_manifest(const fs::path &directory) {
     fs::create_directories(directory / "include");
     const auto source = directory / "editor.cxx";
     const auto header = directory / "include/editor.hxx";
+    const auto response = directory / "arguments.rsp";
     write_file(source, "#include \"include/editor.hxx\"\n");
     write_file(header, "struct Editor {};\n");
+    write_file(response, "-DEDITOR_MODE=1\n");
 
     scalps::LoadedCompilationDatabase database;
     database.project_root = directory;
@@ -144,7 +147,7 @@ void test_make_input_manifest(const fs::path &directory) {
         {directory,
          source,
          "editor.cxx",
-         {"clang++", "-Iinclude", "-c", source.string()},
+         {"clang++", "@arguments.rsp", "-Iinclude", "-c", source.string()},
          {}});
     scalps::ExtractionResult extraction;
     extraction.dependencies.push_back({0, {source, header}});
@@ -157,12 +160,29 @@ void test_make_input_manifest(const fs::path &directory) {
                input.command_hash ==
                    scalps::compilation_command_hash(database.commands.front()),
            "the manifest identifies the normalized compilation command");
-    expect(input.dependencies.size() == 2 &&
-               input.dependencies[0].path == "editor.cxx" &&
-               input.dependencies[1].path == "include/editor.hxx",
-           "the manifest hashes sorted project-relative dependencies");
+    expect(input.dependencies.size() == 3 &&
+               std::any_of(input.dependencies.begin(), input.dependencies.end(),
+                           [](const auto &entry) {
+                               return entry.path == "arguments.rsp";
+                           }),
+           "the manifest includes response files with project dependencies");
     expect(input.dependencies[0].content_hash.rfind("sha256:", 0) == 0,
            "dependency identities use content hashes");
+
+    scalps::IndexIdentity identity;
+    identity.compilation_database_hash = "sha256:test";
+    write_file(response, "-DEDITOR_MODE=2\n");
+    const auto stale =
+        scalps::check_index_freshness(identity, manifest, database);
+    expect(stale.freshness == scalps::IndexFreshness::stale &&
+               std::any_of(stale.reasons.begin(), stale.reasons.end(),
+                           [](const auto &reason) {
+                               return reason.kind ==
+                                          scalps::InvalidationReasonKind::
+                                              dependency_changed &&
+                                      reason.path == "arguments.rsp";
+                           }),
+           "changed response-file content makes the command stale");
 }
 
 void test_freshness_check(const fs::path &directory) {
@@ -197,7 +217,9 @@ void test_freshness_check(const fs::path &directory) {
         scalps::check_index_freshness(identity, manifest, database);
     expect(stale.freshness == scalps::IndexFreshness::stale &&
                stale.affected_translation_units ==
-                   std::vector<std::string>{"editor.cxx"} &&
+                   std::vector<scalps::AffectedTranslationUnit>{
+                       {"editor.cxx",
+                        manifest.translation_units.front().command_hash}} &&
                stale.reasons.size() == 1 &&
                stale.reasons.front().kind ==
                    scalps::InvalidationReasonKind::dependency_changed,
@@ -219,6 +241,25 @@ void test_freshness_check(const fs::path &directory) {
         scalps::check_index_freshness(identity, incompatible, database);
     expect(unknown.freshness == scalps::IndexFreshness::unknown,
            "an incompatible manifest has unknown freshness");
+
+    auto unavailable = manifest;
+    unavailable.version = 0;
+    const auto unavailable_result =
+        scalps::check_index_freshness(identity, unavailable, database);
+    expect(unavailable_result.freshness == scalps::IndexFreshness::unknown &&
+               unavailable_result.reasons.front().kind ==
+                   scalps::InvalidationReasonKind::manifest_unavailable,
+           "a missing manifest version has unknown freshness");
+
+    auto ranking_identity = identity;
+    ++ranking_identity.ranking_configuration_version;
+    const auto ranking_changed =
+        scalps::check_index_freshness(ranking_identity, manifest, database);
+    expect(
+        ranking_changed.freshness == scalps::IndexFreshness::stale &&
+            ranking_changed.reasons.front().kind ==
+                scalps::InvalidationReasonKind::ranking_configuration_changed,
+        "a ranking configuration change requires reindexing");
 
     auto added_database = database;
     auto added_command = database.commands.front();
@@ -254,14 +295,55 @@ void test_freshness_check(const fs::path &directory) {
     write_file(header, "struct Editor {};\n");
     auto module_database = database;
     module_database.commands.front().arguments.push_back("-fmodules");
-    const auto module_manifest = scalps::make_input_manifest(
-        module_database, extraction);
+    const auto module_manifest =
+        scalps::make_input_manifest(module_database, extraction);
     const auto unsupported = scalps::check_index_freshness(
         identity, module_manifest, module_database);
-    expect(unsupported.freshness == scalps::IndexFreshness::unknown &&
-               unsupported.reasons.front().kind ==
-                   scalps::InvalidationReasonKind::unsupported_dependency_inputs,
-           "module inputs prevent an unreliable fresh result");
+    expect(
+        unsupported.freshness == scalps::IndexFreshness::unknown &&
+            unsupported.reasons.front().kind ==
+                scalps::InvalidationReasonKind::unsupported_dependency_inputs,
+        "module inputs prevent an unreliable fresh result");
+}
+
+void test_duplicate_translation_unit_commands(const fs::path &directory) {
+    fs::create_directories(directory / "include");
+    const auto source = directory / "duplicate.cxx";
+    const auto header = directory / "include/duplicate.hxx";
+    write_file(source, "#include \"include/duplicate.hxx\"\n");
+    write_file(header, "struct Duplicate {};\n");
+
+    scalps::LoadedCompilationDatabase database;
+    database.project_root = directory;
+    database.commands.push_back({directory,
+                                 source,
+                                 "duplicate.cxx",
+                                 {"clang++", "-DFIRST", "-c", source.string()},
+                                 {}});
+    database.commands.push_back({directory,
+                                 source,
+                                 "duplicate.cxx",
+                                 {"clang++", "-DSECOND", "-c", source.string()},
+                                 {}});
+    scalps::ExtractionResult extraction;
+    extraction.dependencies.push_back({0, {source, header}});
+    extraction.dependencies.push_back({1, {source, header}});
+    const auto manifest = scalps::make_input_manifest(database, extraction);
+    scalps::IndexIdentity identity;
+    identity.compilation_database_hash = "sha256:test";
+
+    write_file(header, "struct Duplicate { int value; };\n");
+    const auto stale =
+        scalps::check_index_freshness(identity, manifest, database);
+    expect(stale.freshness == scalps::IndexFreshness::stale &&
+               stale.affected_translation_units.size() == 2 &&
+               stale.affected_translation_units[0].project_file ==
+                   "duplicate.cxx" &&
+               stale.affected_translation_units[1].project_file ==
+                   "duplicate.cxx" &&
+               stale.affected_translation_units[0].command_hash !=
+                   stale.affected_translation_units[1].command_hash,
+           "duplicate source commands remain distinct affected units");
 }
 
 void test_identity(const fs::path &directory) {
@@ -312,5 +394,6 @@ int main(int argc, char **argv) {
     test_input_manifest_records_command_and_file_identity();
     test_make_input_manifest(fs::absolute(argv[1]));
     test_freshness_check(fs::absolute(argv[1]));
+    test_duplicate_translation_unit_commands(fs::absolute(argv[1]));
     test_identity(fs::absolute(argv[1]));
 }

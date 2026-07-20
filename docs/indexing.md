@@ -89,11 +89,11 @@ The compilation-database hash and source revision describe what was indexed. Sea
 
 ## Freshness status
 
-`scalps status` loads the current compilation database and compares its normalized commands with the stored per-translation-unit input manifest. Commands or files that were added, removed, or changed make the index stale. Changed shared headers identify every affected translation unit. The check hashes file contents rather than treating unchanged modification times as proof that a file is unchanged.
+`scalps status` loads the current compilation database and compares its normalized commands with the stored per-translation-unit input manifest. Commands or files that were added, removed, or changed make the index stale. Extractor or ranking-configuration changes also make the index stale because the current executable must rebuild it before search can use it. Changed shared headers identify every affected compile command, including distinct commands for the same source path. The check hashes file contents rather than treating unchanged modification times as proof that a file is unchanged.
 
 The command returns 0 when every command and recorded input matches, 1 when the index is definitely stale, and 2 when freshness is unknown or the check fails. A definite stale finding takes priority over an unrelated input that cannot be checked.
 
-Freshness is unknown when current compilation-database inputs are invalid or unreadable. It is also unknown for commands using precompiled-header or module options because the current Clang include callbacks do not provide a complete input list for those modes. A full rebuild remains the safe fallback.
+Freshness is unknown when current compilation-database inputs are invalid or unreadable, or when the stored input-manifest version is missing or incompatible. It is also unknown for commands using precompiled-header or module options because the current Clang include callbacks do not provide a complete input list for those modes. A full rebuild remains the safe fallback.
 
 The command is intentionally separate from search because hashing all recorded dependencies has a cost. Incremental indexing can later consume the same affected-translation-unit result without changing this check.
 
