@@ -33,6 +33,7 @@ set(license "${prefix}/${INSTALL_DOCDIR}/LICENSE")
 set(readme "${prefix}/${INSTALL_DOCDIR}/README.md")
 set(output_specification
     "${prefix}/${INSTALL_DOCDIR}/machine-readable-output.md")
+set(context_document "${prefix}/${INSTALL_DOCDIR}/context.md")
 set(consumer_fixture
     "${prefix}/${INSTALL_DOCDIR}/fixtures/search-response-v1.json")
 if(NOT EXISTS "${executable}")
@@ -41,7 +42,8 @@ endif()
 if(NOT EXISTS "${license}")
     message(FATAL_ERROR "installed license does not exist: ${license}")
 endif()
-foreach(document IN ITEMS "${readme}" "${output_specification}"
+foreach(document IN ITEMS "${readme}" "${context_document}"
+                          "${output_specification}"
                           "${consumer_fixture}")
     if(NOT EXISTS "${document}")
         message(FATAL_ERROR "installed documentation does not exist: ${document}")
@@ -83,7 +85,7 @@ endif()
 
 set(source "${project}/fixture.cxx")
 file(WRITE "${source}"
-    "#include <stddef.h>\nint installedFixture(size_t value) { return static_cast<int>(value); }\n")
+    "#include <stddef.h>\n/// Convert an installed fixture value.\nint installedFixture(size_t value) { return static_cast<int>(value); }\n")
 file(WRITE "${project}/compile_commands.json"
     "[{\"directory\":\"${project}\",\"file\":\"${source}\",\"arguments\":[\"${CXX_COMPILER}\",\"-std=c++17\",\"-c\",\"${source}\"]}]\n")
 
@@ -112,6 +114,22 @@ execute_process(
 if(NOT search_result EQUAL 0 OR NOT search_output MATCHES "installedFixture")
     message(FATAL_ERROR
         "installed executable could not search its index:\n${search_output}${search_error}")
+endif()
+
+execute_process(
+    COMMAND "${executable}" context --index "${index}"
+        --project-root "${project}" installedFixture
+    WORKING_DIRECTORY "${project}"
+    RESULT_VARIABLE context_result
+    OUTPUT_VARIABLE context_output
+    ERROR_VARIABLE context_error
+)
+if(NOT context_result EQUAL 0 OR NOT context_error STREQUAL "" OR
+   NOT context_output MATCHES "^target: installedFixture" OR
+   NOT context_output MATCHES "/// Convert an installed fixture value" OR
+   NOT context_output MATCHES "int installedFixture")
+    message(FATAL_ERROR
+        "installed executable could not print context:\n${context_output}${context_error}")
 endif()
 
 execute_process(

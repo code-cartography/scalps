@@ -34,6 +34,7 @@ definitions using deterministic structural and lexical ranking.
 %files
 %license %{_docdir}/%{name}/LICENSE
 %doc %{_docdir}/%{name}/README.md
+%doc %{_docdir}/%{name}/context.md
 %doc %{_docdir}/%{name}/machine-readable-output.md
 %doc %{_docdir}/%{name}/fixtures/search-response-v1.json
 %{_bindir}/scalps

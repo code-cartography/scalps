@@ -152,7 +152,7 @@ install(
     COMPONENT Runtime
 )
 install(
-    FILES LICENSE README.md docs/machine-readable-output.md
+    FILES LICENSE README.md docs/context.md docs/machine-readable-output.md
     DESTINATION "${CMAKE_INSTALL_DOCDIR}"
     COMPONENT Runtime
 )

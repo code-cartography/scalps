@@ -174,6 +174,12 @@ Acceptance: the schema is documented independently of the SQLite schema; output 
 
 ## Integrations and broader retrieval
 
-After machine-readable output is stable, evaluate editor integration, additional definition kinds, performance work, interactive use, and learned retrieval from observed workflows. Learned or fuzzy retrieval should add candidates without overriding strong literal and structural evidence.
+### Definition-aware source context — complete
+
+Definition-aware context was completed in July 2026. `scalps context` resolves an exact qualified name, reports overload ambiguity, optionally selects by project-relative file and starting line, and prints whole neighboring definitions from the same file. Attached documentation ranges survive incremental artifacts and merged storage, while current source bytes must match the stored input hash before any output is written.
+
+Automated coverage includes comment and no-comment extraction, storage round trips, exact-name and neighbor ordering, overload selection, source preservation, shared-header hashes, stale and missing files, invalid ranges, incompatible indexes, CLI failures without partial output, and the installed executable.
+
+Future work can evaluate editor integration, additional definition kinds, performance work, interactive use, and learned retrieval from observed workflows. Learned or fuzzy retrieval should add candidates without overriding strong literal and structural evidence.
 
 Acceptance criteria for this stage should be based on recorded user searches and measured indexing or query costs rather than assumed needs.

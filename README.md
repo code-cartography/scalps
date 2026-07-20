@@ -55,6 +55,7 @@ Run these commands from the C++ project you want to search:
 scalps index
 scalps status
 scalps search "set line wrap mode"
+scalps context Scintilla::Internal::Editor::SetWrapMode
 ```
 
 By default, indexing reads `build/compile_commands.json`, treats the current directory as the project root, and writes `.scalps/index.sqlite`. `scalps status` checks whether the compilation commands or files used by that index have changed. Search reads the index and displays at most 10 definitions.
@@ -92,6 +93,22 @@ contribution:
 
 The explanation makes it possible to see whether a result won through its name,
 operation, signature, documentation, relationships, body, or path.
+
+## Reading definition context
+
+Use the qualified name from a search result to print its exact written definition and attached documentation comment:
+
+```sh
+scalps context Scintilla::Internal::Editor::SetWrapMode
+```
+
+Add whole neighboring definitions from the same file when they are useful:
+
+```sh
+scalps context --before 1 --after 1 Scintilla::Internal::Editor::SetWrapMode
+```
+
+Overloaded names produce an ambiguity diagnostic instead of an arbitrary choice. Use `--file` and `--line` to select one location. Context checks the current source against the indexed content hash before printing, so changed source must be reindexed. See [Definition-aware source context](docs/context.md) for the full command, output, and failure contract.
 
 ## Machine-readable search output
 
@@ -167,6 +184,7 @@ Machine-readable output and other project gaps are staged in the [roadmap](docs/
 ## Documentation
 
 - [Indexing and index lifecycle](docs/indexing.md)
+- [Definition-aware source context](docs/context.md)
 - [Machine-readable search output](docs/machine-readable-output.md)
 - [Ranking](docs/ranking.md)
 - [Evaluation](docs/evaluation.md)
