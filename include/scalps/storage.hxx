@@ -54,9 +54,9 @@ struct TranslationUnitArtifact {
     }
 };
 
-// Every part of one complete, searchable generation. Storage validates and
-// replaces these values together so raw reusable inputs cannot disagree with
-// the derived search records or identity metadata.
+// Every part of one complete, searchable generation. Storage validates each
+// part and replaces them together in one transaction. The indexing layer is
+// responsible for deriving definitions from the raw reusable inputs.
 struct CompleteIndexGeneration {
     IndexIdentity identity;
     IndexInputManifest manifest;

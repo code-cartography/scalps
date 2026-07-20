@@ -359,13 +359,17 @@ std::vector<TranslationUnitArtifact> make_translation_unit_artifacts(
     }
 
     std::map<CommandIdentity, std::size_t> first_command_indexes;
-    for (std::size_t command_index = 0;
-         command_index < database.commands.size(); ++command_index) {
-        const auto &command = database.commands[command_index];
+    for (const auto &extracted : extraction.dependencies) {
+        if (extracted.command_index >= database.commands.size()) {
+            throw std::runtime_error(
+                "cannot build translation-unit artifacts: command index is "
+                "invalid");
+        }
+        const auto &command = database.commands[extracted.command_index];
         first_command_indexes.emplace(
             CommandIdentity{command.project_file,
                             compilation_command_hash(command)},
-            command_index);
+            extracted.command_index);
     }
     for (const auto &appearance : extraction.appearances) {
         if (appearance.command_index >= database.commands.size()) {

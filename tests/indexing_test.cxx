@@ -238,6 +238,56 @@ void test_make_translation_unit_artifacts(const fs::path &directory) {
            "stored-form appearances recover merge inputs in command order");
 }
 
+void test_exact_duplicate_translation_unit_artifacts(
+    const fs::path &directory) {
+    scalps::LoadedCompilationDatabase database;
+    database.project_root = directory;
+    database.commands.push_back(
+        {directory,
+         directory / "editor.cxx",
+         "editor.cxx",
+         {"clang++", "-c", "editor.cxx"},
+         {}});
+    database.commands.push_back(database.commands.front());
+
+    auto definition = make_definition("fixture::duplicate", "duplicate");
+    definition.usr = "usr-duplicate";
+    definition.source_range.file = "editor.cxx";
+
+    scalps::ExtractionResult extraction;
+    extraction.dependencies = {{0, {}}, {1, {}}};
+    extraction.appearances = {
+        {"editor.cxx", definition, 0},
+        {"editor.cxx", definition, 1},
+    };
+    const auto manifest = scalps::make_input_manifest(database, extraction);
+    const auto artifacts = scalps::make_translation_unit_artifacts(
+        database, extraction, manifest);
+    expect(artifacts.size() == 1 &&
+               artifacts.front().appearances ==
+                   std::vector<scalps::DefinitionRecord>{definition},
+           "exact duplicate commands store the first successful result once");
+
+    auto full_merge = scalps::merge_definitions(extraction.appearances);
+    auto stored_merge = scalps::merge_definitions(
+        scalps::appearances_from_translation_unit_artifacts(artifacts));
+    scalps::populate_identifier_tokens(full_merge.definitions);
+    scalps::populate_identifier_tokens(stored_merge.definitions);
+    expect(full_merge.definitions == stored_merge.definitions,
+           "collapsed exact duplicate artifacts reproduce the full merge");
+
+    extraction.dependencies = {{1, {}}};
+    extraction.appearances = {{"editor.cxx", definition, 1}};
+    const auto later_manifest =
+        scalps::make_input_manifest(database, extraction);
+    const auto later_artifacts = scalps::make_translation_unit_artifacts(
+        database, extraction, later_manifest);
+    expect(later_artifacts.size() == 1 &&
+               later_artifacts.front().appearances ==
+                   std::vector<scalps::DefinitionRecord>{definition},
+           "a successful later duplicate retains its raw appearances");
+}
+
 void test_freshness_check(const fs::path &directory) {
     fs::create_directories(directory / "include");
     const auto source = directory / "editor.cxx";
@@ -447,6 +497,7 @@ int main(int argc, char **argv) {
     test_input_manifest_records_command_and_file_identity();
     test_make_input_manifest(fs::absolute(argv[1]));
     test_make_translation_unit_artifacts(fs::absolute(argv[1]));
+    test_exact_duplicate_translation_unit_artifacts(fs::absolute(argv[1]));
     test_freshness_check(fs::absolute(argv[1]));
     test_duplicate_translation_unit_commands(fs::absolute(argv[1]));
     test_identity(fs::absolute(argv[1]));
