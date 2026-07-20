@@ -47,8 +47,8 @@ scalps::IndexIdentity make_identity(std::string hash = "sha256:old-hash") {
     return identity;
 }
 
-scalps::IndexInputManifest make_manifest(std::string command_hash =
-                                             "sha256:command") {
+scalps::IndexInputManifest make_manifest(
+    std::string command_hash = "sha256:command") {
     scalps::IndexInputManifest manifest;
     manifest.translation_units.push_back(
         {"src/editor.cxx",
@@ -160,7 +160,7 @@ void test_field_aware_fts(const std::filesystem::path &path) {
     record.source_range.file = "fixtures/pathbeacon.cxx";
 
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({record}, make_identity());
+    storage.replace_index({record}, make_identity(), {});
 
     const std::vector<std::pair<std::string_view, std::string_view>> fields{
         {"names", "namebeacon"},
@@ -195,7 +195,7 @@ void test_empty_fts_fields(const std::filesystem::path &path) {
     record.body.clear();
 
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({record}, make_identity());
+    storage.replace_index({record}, make_identity(), {});
 
     for (const auto field : {"documentation", "signature", "direct_calls",
                              "referenced_fields", "referenced_types", "body"}) {
@@ -286,8 +286,7 @@ void test_complete_index_replacement(const std::filesystem::path &path) {
            "replacement definitions survive reopening");
     expect(reopened.index_identity() == new_identity,
            "replacement identity survives reopening");
-    expect(reopened.input_manifest() ==
-               make_manifest("sha256:new-command"),
+    expect(reopened.input_manifest() == make_manifest("sha256:new-command"),
            "replacement input manifest survives reopening");
 }
 
@@ -295,11 +294,11 @@ void test_empty_replacement_and_optional_revision(
     const std::filesystem::path &path) {
     remove_database(path);
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({make_record()}, make_identity());
+    storage.replace_index({make_record()}, make_identity(), {});
 
     auto identity = make_identity("sha256:empty-index");
     identity.source_revision.reset();
-    storage.replace_index({}, identity);
+    storage.replace_index({}, identity, {});
 
     expect(storage.definitions().empty(),
            "an empty replacement removes every stale definition");
@@ -315,13 +314,13 @@ void test_failed_replacement_preserves_previous_index(
     scalps::DefinitionStorage storage(path);
     const auto old_record = make_record("usr-old");
     const auto old_identity = make_identity();
-    storage.replace_index({old_record}, old_identity);
+    storage.replace_index({old_record}, old_identity, {});
 
     const auto duplicate = make_record("usr-duplicate");
     bool rejected_duplicate = false;
     try {
         storage.replace_index({duplicate, duplicate},
-                              make_identity("sha256:duplicate"));
+                              make_identity("sha256:duplicate"), {});
     } catch (const scalps::StorageError &error) {
         rejected_duplicate = error.primary_code() == SQLITE_CONSTRAINT;
     }
@@ -342,7 +341,7 @@ void test_failed_replacement_preserves_previous_index(
     bool rejected_evidence = false;
     try {
         storage.replace_index({invalid_evidence},
-                              make_identity("sha256:invalid"));
+                              make_identity("sha256:invalid"), {});
     } catch (const scalps::StorageError &error) {
         rejected_evidence = error.code() == SQLITE_MISMATCH;
     }
@@ -362,13 +361,13 @@ void test_invalid_identity_preserves_previous_index(
     scalps::DefinitionStorage storage(path);
     const auto old_record = make_record("usr-old");
     const auto old_identity = make_identity();
-    storage.replace_index({old_record}, old_identity);
+    storage.replace_index({old_record}, old_identity, {});
 
     auto invalid = make_identity();
     invalid.compilation_database_hash.clear();
     bool rejected = false;
     try {
-        storage.replace_index({}, invalid);
+        storage.replace_index({}, invalid, {});
     } catch (const scalps::StorageError &error) {
         rejected = error.code() == SQLITE_MISMATCH;
     }
@@ -529,6 +528,43 @@ void execute_sql(const std::filesystem::path &path, const char *sql,
            "metadata test database closes cleanly");
 }
 
+void test_manifest_version_loading(const std::filesystem::path &path) {
+    remove_database(path);
+    {
+        scalps::DefinitionStorage storage(path);
+        storage.replace_index({}, make_identity(), make_manifest());
+        auto incompatible = make_manifest();
+        ++incompatible.version;
+        bool rejected = false;
+        try {
+            storage.replace_index({}, make_identity(), incompatible);
+        } catch (const scalps::StorageError &error) {
+            rejected = error.primary_code() == SQLITE_MISMATCH;
+        }
+        expect(rejected,
+               "replacement rejects an incompatible manifest version");
+    }
+
+    execute_sql(path,
+                "UPDATE metadata SET value = '2' "
+                "WHERE key = 'input_manifest_version'",
+                "test can change the stored manifest version");
+    {
+        scalps::DefinitionStorage storage(path,
+                                          scalps::StorageOpenMode::read_only);
+        expect(storage.input_manifest().version == 2,
+               "reading preserves an incompatible manifest version");
+    }
+
+    execute_sql(path,
+                "DELETE FROM metadata "
+                "WHERE key = 'input_manifest_version'",
+                "test can remove the stored manifest version");
+    scalps::DefinitionStorage storage(path, scalps::StorageOpenMode::read_only);
+    expect(storage.input_manifest().version == 0,
+           "reading represents a missing manifest version explicitly");
+}
+
 void expect_open_rejected(const std::filesystem::path &path,
                           std::string_view message) {
     bool rejected = false;
@@ -566,7 +602,7 @@ void test_incomplete_and_malformed_identity_is_rejected(
     remove_database(path);
     {
         scalps::DefinitionStorage storage(path);
-        storage.replace_index({}, make_identity());
+        storage.replace_index({}, make_identity(), {});
     }
     execute_sql(path,
                 "UPDATE metadata SET value = 'not-an-integer' "
@@ -597,8 +633,11 @@ void test_unsupported_and_malformed_versions(
     bool unsupported = false;
     try {
         scalps::DefinitionStorage storage(path);
-    } catch (const scalps::StorageError &error) {
-        unsupported = error.code() == SQLITE_SCHEMA;
+    } catch (const scalps::UnsupportedStorageSchemaError &error) {
+        unsupported =
+            error.code() == SQLITE_SCHEMA &&
+            error.actual_version() == scalps::storage_schema_version - 1 &&
+            error.expected_version() == scalps::storage_schema_version;
     }
     expect(unsupported, "unsupported schema versions are rejected");
 
@@ -751,7 +790,7 @@ void test_read_only_open_requires_existing_index(
     remove_database(path);
     {
         scalps::DefinitionStorage storage(path);
-        storage.replace_index({make_record()}, make_identity());
+        storage.replace_index({make_record()}, make_identity(), {});
     }
     scalps::DefinitionStorage storage(path, scalps::StorageOpenMode::read_only);
     expect(storage.definitions().size() == 1,
@@ -778,7 +817,7 @@ void test_read_only_open_requires_existing_index(
         [&] { storage.insert(make_record("usr-read-only")); },
         "read-only storage rejects inserts at the API boundary");
     expect_read_only_rejection(
-        [&] { storage.replace_index({}, make_identity()); },
+        [&] { storage.replace_index({}, make_identity(), {}); },
         "read-only storage rejects replacement at the API boundary");
     expect(storage.definitions().size() == 1,
            "rejected read-only writes leave the index unchanged");
@@ -808,6 +847,7 @@ int main(int argc, char **argv) {
     test_failure_rolls_back_complete_record(path);
     test_embedded_nul_is_rejected(path);
     test_unsupported_and_malformed_versions(path);
+    test_manifest_version_loading(path);
     test_incomplete_and_malformed_identity_is_rejected(path);
     test_incomplete_schema_is_rejected(path);
     test_concurrent_schema_creation(path);

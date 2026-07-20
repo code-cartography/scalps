@@ -339,11 +339,7 @@ void write_complete_index(const std::filesystem::path &index,
             DefinitionStorage storage(index);
             storage.replace_index(definitions, identity, manifest);
             return;
-        } catch (const StorageError &storage_error) {
-            const std::string_view message{storage_error.what()};
-            if (message.rfind("unsupported storage schema version ", 0) != 0) {
-                throw;
-            }
+        } catch (const UnsupportedStorageSchemaError &) {
         }
     }
 
@@ -508,8 +504,8 @@ int run_index(const std::vector<std::string_view> &arguments,
 
     report_compilation_command_diagnostics(error, database.diagnostics);
     try {
-        auto extraction = extract_definitions(
-            database, [&error](const auto &progress) {
+        auto extraction =
+            extract_definitions(database, [&error](const auto &progress) {
                 report_extraction_progress(error, progress);
             });
         report_extraction_diagnostics(error, extraction.diagnostics);
@@ -703,9 +699,8 @@ int run_status(const std::vector<std::string_view> &arguments,
             output << "Affected translation units: "
                    << freshness.affected_translation_units.size() << '\n';
         }
-        return freshness.freshness == IndexFreshness::stale
-                   ? incomplete_status
-                   : failure_status;
+        return freshness.freshness == IndexFreshness::stale ? incomplete_status
+                                                            : failure_status;
     } catch (const CompilationDatabaseError &load_error) {
         report_compilation_command_diagnostics(error, load_error.diagnostics());
         return report_failure(error, load_error.what());

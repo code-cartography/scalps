@@ -445,8 +445,7 @@ std::optional<IndexIdentity> read_index_identity(sqlite3 *database) {
         if (key != extractor_version_key &&
             key != compilation_database_hash_key &&
             key != ranking_configuration_version_key &&
-            key != source_revision_key &&
-            key != input_manifest_version_key) {
+            key != source_revision_key && key != input_manifest_version_key) {
             throw StorageError(SQLITE_SCHEMA,
                                "read index identity failed: unknown metadata "
                                "key '" +
@@ -519,27 +518,33 @@ void validate_index_identity(const IndexIdentity &identity) {
     }
 }
 
-void validate_input_manifest(const IndexInputManifest &manifest) {
+void validate_input_manifest_entries(const IndexInputManifest &manifest,
+                                     std::string_view operation) {
+    const auto failure = [&](std::string_view detail) {
+        throw StorageError(SQLITE_MISMATCH,
+                           std::string(operation) +
+                               " failed: " + std::string(detail));
+    };
+    for (const auto &translation_unit : manifest.translation_units) {
+        if (translation_unit.project_file.empty() ||
+            translation_unit.command_hash.empty()) {
+            failure("translation-unit input is incomplete");
+        }
+        for (const auto &dependency : translation_unit.dependencies) {
+            if (dependency.path.empty() || dependency.content_hash.empty()) {
+                failure("dependency input is incomplete");
+            }
+        }
+    }
+}
+
+void validate_input_manifest_for_write(const IndexInputManifest &manifest) {
     if (manifest.version != current_input_manifest_version) {
         throw StorageError(
             SQLITE_MISMATCH,
             "replace index failed: input manifest version is incompatible");
     }
-    for (const auto &translation_unit : manifest.translation_units) {
-        if (translation_unit.project_file.empty() ||
-            translation_unit.command_hash.empty()) {
-            throw StorageError(
-                SQLITE_MISMATCH,
-                "replace index failed: translation-unit input is incomplete");
-        }
-        for (const auto &dependency : translation_unit.dependencies) {
-            if (dependency.path.empty() || dependency.content_hash.empty()) {
-                throw StorageError(
-                    SQLITE_MISMATCH,
-                    "replace index failed: dependency input is incomplete");
-            }
-        }
-    }
+    validate_input_manifest_entries(manifest, "replace index");
 }
 
 void insert_metadata(sqlite3 *database, std::string_view key,
@@ -586,17 +591,17 @@ void validate_schema(sqlite3 *database) {
 
 void insert_input_manifest(sqlite3 *database,
                            const IndexInputManifest &manifest) {
-    auto insert_translation_unit = prepare(
-        database,
-        "INSERT INTO translation_units "
-        "(ordinal, project_file, command_hash) VALUES (?, ?, ?)",
-        "prepare translation-unit input insertion");
-    auto insert_dependency = prepare(
-        database,
-        "INSERT INTO translation_unit_dependencies "
-        "(translation_unit_id, ordinal, path_kind, path, content_hash) "
-        "VALUES (?, ?, ?, ?, ?)",
-        "prepare dependency input insertion");
+    auto insert_translation_unit =
+        prepare(database,
+                "INSERT INTO translation_units "
+                "(ordinal, project_file, command_hash) VALUES (?, ?, ?)",
+                "prepare translation-unit input insertion");
+    auto insert_dependency =
+        prepare(database,
+                "INSERT INTO translation_unit_dependencies "
+                "(translation_unit_id, ordinal, path_kind, path, content_hash) "
+                "VALUES (?, ?, ?, ?, ?)",
+                "prepare dependency input insertion");
 
     for (std::size_t unit_index = 0;
          unit_index < manifest.translation_units.size(); ++unit_index) {
@@ -625,8 +630,8 @@ void insert_input_manifest(sqlite3 *database,
             check(database, "bind dependency translation unit",
                   sqlite3_bind_int64(insert_dependency.get(), 1,
                                      translation_unit_id));
-            bind_integer(database, insert_dependency.get(), 2,
-                         dependency_index, "bind dependency ordinal");
+            bind_integer(database, insert_dependency.get(), 2, dependency_index,
+                         "bind dependency ordinal");
             bind_text(database, insert_dependency.get(), 3,
                       dependency.path_kind == InputPathKind::project
                           ? "project"
@@ -635,8 +640,7 @@ void insert_input_manifest(sqlite3 *database,
             bind_text(database, insert_dependency.get(), 4, dependency.path,
                       "bind dependency path");
             bind_text(database, insert_dependency.get(), 5,
-                      dependency.content_hash,
-                      "bind dependency content hash");
+                      dependency.content_hash, "bind dependency content hash");
             expect_done(database, insert_dependency.get(),
                         "insert dependency input");
         }
@@ -644,24 +648,23 @@ void insert_input_manifest(sqlite3 *database,
 }
 
 IndexInputManifest read_input_manifest(sqlite3 *database) {
-    auto version_statement = prepare(
-        database, "SELECT value FROM metadata WHERE key = ?",
-        "read input manifest version");
-    bind_text(database, version_statement.get(), 1,
-              input_manifest_version_key, "bind input manifest version key");
+    auto version_statement =
+        prepare(database, "SELECT value FROM metadata WHERE key = ?",
+                "read input manifest version");
+    bind_text(database, version_statement.get(), 1, input_manifest_version_key,
+              "bind input manifest version key");
     const auto version_code = sqlite3_step(version_statement.get());
-    if (version_code != SQLITE_ROW) {
-        if (version_code == SQLITE_DONE) {
-            throw StorageError(SQLITE_SCHEMA,
-                               "read input manifest failed: version is missing");
-        }
+    IndexInputManifest manifest;
+    if (version_code == SQLITE_ROW) {
+        const auto version_text = column_text(database, version_statement.get(),
+                                              0, "read input manifest version");
+        manifest.version =
+            parse_metadata_integer(input_manifest_version_key, version_text);
+    } else if (version_code == SQLITE_DONE) {
+        manifest.version = 0;
+    } else {
         throw_error(database, "read input manifest version", version_code);
     }
-    const auto version_text = column_text(
-        database, version_statement.get(), 0, "read input manifest version");
-    IndexInputManifest manifest;
-    manifest.version = parse_metadata_integer(input_manifest_version_key,
-                                              version_text);
 
     auto units = prepare(database,
                          "SELECT id, project_file, command_hash "
@@ -681,12 +684,12 @@ IndexInputManifest read_input_manifest(sqlite3 *database) {
                                         "read translation-unit project file");
         unit.command_hash = column_text(database, units.get(), 2,
                                         "read translation-unit command hash");
-        auto dependencies = prepare(
-            database,
-            "SELECT path_kind, path, content_hash "
-            "FROM translation_unit_dependencies "
-            "WHERE translation_unit_id = ? ORDER BY ordinal",
-            "read dependency inputs");
+        auto dependencies =
+            prepare(database,
+                    "SELECT path_kind, path, content_hash "
+                    "FROM translation_unit_dependencies "
+                    "WHERE translation_unit_id = ? ORDER BY ordinal",
+                    "read dependency inputs");
         check(database, "bind dependency translation unit",
               sqlite3_bind_int64(dependencies.get(), 1, unit_id));
         for (;;) {
@@ -698,8 +701,8 @@ IndexInputManifest read_input_manifest(sqlite3 *database) {
                 throw_error(database, "read dependency inputs",
                             dependency_code);
             }
-            const auto path_kind = column_text(
-                database, dependencies.get(), 0, "read dependency path kind");
+            const auto path_kind = column_text(database, dependencies.get(), 0,
+                                               "read dependency path kind");
             InputFileIdentity dependency;
             if (path_kind == "project") {
                 dependency.path_kind = InputPathKind::project;
@@ -713,13 +716,13 @@ IndexInputManifest read_input_manifest(sqlite3 *database) {
             }
             dependency.path = column_text(database, dependencies.get(), 1,
                                           "read dependency path");
-            dependency.content_hash = column_text(
-                database, dependencies.get(), 2, "read dependency hash");
+            dependency.content_hash = column_text(database, dependencies.get(),
+                                                  2, "read dependency hash");
             unit.dependencies.push_back(std::move(dependency));
         }
         manifest.translation_units.push_back(std::move(unit));
     }
-    validate_input_manifest(manifest);
+    validate_input_manifest_entries(manifest, "read input manifest");
     return manifest;
 }
 
@@ -1236,6 +1239,14 @@ void retrieve_fts(sqlite3 *database, const std::vector<std::string> &tokens,
 StorageError::StorageError(int code, const std::string &message)
     : std::runtime_error(message), code_(code) {}
 
+UnsupportedStorageSchemaError::UnsupportedStorageSchemaError(
+    int actual_version, int expected_version)
+    : StorageError(SQLITE_SCHEMA, "unsupported storage schema version " +
+                                      std::to_string(actual_version) +
+                                      "; expected " +
+                                      std::to_string(expected_version)),
+      actual_version_(actual_version), expected_version_(expected_version) {}
+
 class DefinitionStorage::Implementation {
 public:
     Implementation(const std::filesystem::path &path, StorageOpenMode mode)
@@ -1276,10 +1287,8 @@ public:
         }
         const auto version = read_schema_version(database_.get());
         if (version != storage_schema_version) {
-            throw StorageError(SQLITE_SCHEMA,
-                               "unsupported storage schema version " +
-                                   std::to_string(version) + "; expected " +
-                                   std::to_string(storage_schema_version));
+            throw UnsupportedStorageSchemaError(version,
+                                                storage_schema_version);
         }
         validate_schema(database_.get());
         (void)read_index_identity(database_.get());
@@ -1382,11 +1391,11 @@ void DefinitionStorage::insert(const DefinitionRecord &record) {
 }
 
 void DefinitionStorage::replace_index(
-    const std::vector<DefinitionRecord> &records,
-    const IndexIdentity &identity, const IndexInputManifest &manifest) {
+    const std::vector<DefinitionRecord> &records, const IndexIdentity &identity,
+    const IndexInputManifest &manifest) {
     implementation_->require_writable("replace index");
     validate_index_identity(identity);
-    validate_input_manifest(manifest);
+    validate_input_manifest_for_write(manifest);
 
     auto transaction = begin_transaction();
     auto *database = implementation_->database();

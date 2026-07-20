@@ -51,6 +51,18 @@ private:
     int code_;
 };
 
+class UnsupportedStorageSchemaError : public StorageError {
+public:
+    UnsupportedStorageSchemaError(int actual_version, int expected_version);
+
+    int actual_version() const noexcept { return actual_version_; }
+    int expected_version() const noexcept { return expected_version_; }
+
+private:
+    int actual_version_;
+    int expected_version_;
+};
+
 class StorageTransaction;
 
 enum class StorageOpenMode {
@@ -84,7 +96,7 @@ public:
     // must finish extraction and merging before invoking this operation.
     void replace_index(const std::vector<DefinitionRecord> &records,
                        const IndexIdentity &identity,
-                       const IndexInputManifest &manifest = {});
+                       const IndexInputManifest &manifest);
     std::vector<DefinitionRecord> definitions() const;
     // Returns the deterministic union of exact-name, identifier-token, and
     // field-aware FTS matches. Each source may contribute up to max_candidates

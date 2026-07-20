@@ -65,7 +65,7 @@ void test_exact_names_and_deduplication(const std::filesystem::path &path) {
                               {"fixture", "editor", "set", "wrap", "mode"}, 10);
     record.documentation = "SetWrapMode";
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({record}, identity());
+    storage.replace_index({record}, identity(), {});
 
     const auto qualified = storage.candidates(
         scalps::analyze_query("  fixture::editor::SetWrapMode  "), 10);
@@ -95,7 +95,7 @@ void test_identifier_multiset_and_identifier_only(
     auto normalized =
         make_record("usr-normalized", "WrappingThing", {"wrap", "thing"}, 20);
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({repeated, normalized}, identity());
+    storage.replace_index({repeated, normalized}, identity(), {});
 
     const auto repeated_results =
         storage.candidates(scalps::analyze_query("set set set"), 10);
@@ -124,7 +124,7 @@ void test_merged_candidates_receive_complete_evidence(
         make_record("usr-c", "SetWrapMode", {"set", "wrap", "mode"}, 30);
     later.documentation = "set wrap mode set wrap mode";
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({first, second, later}, identity());
+    storage.replace_index({first, second, later}, identity(), {});
 
     const auto results =
         storage.candidates(scalps::analyze_query("SetWrapMode"), 2);
@@ -149,7 +149,7 @@ void test_field_match_values(const std::filesystem::path &path) {
     record.body = "bodybeacon";
     record.source_range.file = "pathbeacon.cxx";
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({record}, identity());
+    storage.replace_index({record}, identity(), {});
 
     struct FieldCase {
         std::string_view query;
@@ -183,7 +183,7 @@ void test_query_punctuation_is_not_fts_syntax(
     auto record = make_record("usr-punctuation", "Other", {"other"}, 10);
     record.documentation = "bodybeacon operator";
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({record}, identity());
+    storage.replace_index({record}, identity(), {});
 
     const auto punctuation =
         storage.candidates(scalps::analyze_query("bodybeacon\" OR NOT ("), 10);
@@ -206,7 +206,7 @@ void test_pool_boundary_and_stable_order(const std::filesystem::path &path) {
     auto lexical = make_record("usr-a", "Other", {"other"}, 10);
     lexical.documentation = "wrap";
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({lexical, exact, identifier}, identity());
+    storage.replace_index({lexical, exact, identifier}, identity(), {});
 
     const auto none = storage.candidates(scalps::analyze_query("wrap"), 0);
     expect(none.empty(), "a zero candidate limit returns an empty pool");
@@ -228,7 +228,7 @@ void test_pool_boundary_and_stable_order(const std::filesystem::path &path) {
 
     remove_database(path.string() + ".second");
     scalps::DefinitionStorage second(path.string() + ".second");
-    second.replace_index({identifier, exact, lexical}, identity());
+    second.replace_index({identifier, exact, lexical}, identity(), {});
     const auto repeated = second.candidates(scalps::analyze_query("wrap"), 3);
     for (std::size_t index = 0; index < three.size(); ++index) {
         expect(three[index].definition.identity() ==

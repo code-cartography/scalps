@@ -94,19 +94,20 @@ void expect_score_equal(const scalps::DefinitionScore &left,
 
 void test_final_ranking_and_display_limit(const std::filesystem::path &path) {
     remove_database(path);
-    auto extra_tokens = make_record(
-        "usr-a",
-        "WrapModeWithManyUnsupportedExtraIdentifierTokensBeyondTheQueryMoreNoise",
-        {"fixture", "editor", "wrap", "mode", "with", "many", "unsupported",
-         "extra", "identifier", "tokens", "beyond", "the", "query", "more",
-         "noise"},
-        10);
+    auto extra_tokens =
+        make_record("usr-a",
+                    "WrapModeWithManyUnsupportedExtraIdentifierTokensBeyondTheQ"
+                    "ueryMoreNoise",
+                    {"fixture", "editor", "wrap", "mode", "with", "many",
+                     "unsupported", "extra", "identifier", "tokens", "beyond",
+                     "the", "query", "more", "noise"},
+                    10);
     auto documentation = make_record(
         "usr-b", "WrapOpaque", {"fixture", "editor", "wrap", "opaque"}, 20);
     documentation.documentation = "wrap mode wrap mode wrap mode";
 
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({extra_tokens, documentation}, identity());
+    storage.replace_index({extra_tokens, documentation}, identity(), {});
 
     const auto candidates =
         storage.candidates(scalps::analyze_query("wrap mode"), 2);
@@ -130,9 +131,9 @@ void test_stable_ties_and_repeated_scores(
     const auto second = make_record("usr-b", "Wrap", {"wrap"}, 20);
 
     scalps::DefinitionStorage first_storage(first_path);
-    first_storage.replace_index({second, first}, identity());
+    first_storage.replace_index({second, first}, identity(), {});
     scalps::DefinitionStorage second_storage(second_path);
-    second_storage.replace_index({first, second}, identity());
+    second_storage.replace_index({first, second}, identity(), {});
 
     const auto first_results =
         scalps::search_definitions(first_storage, "wrap", 10);
@@ -159,7 +160,7 @@ void test_stable_ties_and_repeated_scores(
 void test_query_and_limit_validation(const std::filesystem::path &path) {
     remove_database(path);
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({}, identity());
+    storage.replace_index({}, identity(), {});
 
     for (const auto query : {"", "   ", "::( )"}) {
         expect_search_error(
@@ -187,7 +188,7 @@ void test_index_identity_validation(const std::filesystem::path &directory) {
     scalps::DefinitionStorage extractor(extractor_path);
     auto extractor_identity = identity();
     --extractor_identity.extractor_version;
-    extractor.replace_index({}, extractor_identity);
+    extractor.replace_index({}, extractor_identity, {});
     expect_search_error(
         [&] { (void)scalps::search_definitions(extractor, "wrap", 10); },
         "extractor version is incompatible",
@@ -198,7 +199,7 @@ void test_index_identity_validation(const std::filesystem::path &directory) {
     scalps::DefinitionStorage ranking(ranking_path);
     auto ranking_identity = identity();
     ++ranking_identity.ranking_configuration_version;
-    ranking.replace_index({}, ranking_identity);
+    ranking.replace_index({}, ranking_identity, {});
     expect_search_error(
         [&] { (void)scalps::search_definitions(ranking, "wrap", 10); },
         "ranking configuration version is incompatible",

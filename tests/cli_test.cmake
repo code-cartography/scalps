@@ -88,6 +88,17 @@ function(run_scalps result_variable output_variable error_variable)
     set(${error_variable} "${error}" PARENT_SCOPE)
 endfunction()
 
+function(prepare_index mode)
+    execute_process(
+        COMMAND "${SCALPS_INDEX_PREPARE}"
+            "${TEST_DIRECTORY}/.scalps/index.sqlite" "${mode}"
+        RESULT_VARIABLE result
+        ERROR_VARIABLE error
+    )
+    require_equal("${result}" "0" "prepare ${mode} index")
+    require_equal("${error}" "" "prepare ${mode} stderr")
+endfunction()
+
 function(require_equal actual expected description)
     if(NOT "${actual}" STREQUAL "${expected}")
         message(FATAL_ERROR
@@ -177,14 +188,59 @@ endif()
 require_equal("${error}" "" "stale status stderr")
 file(WRITE "${TEST_DIRECTORY}/shared.hxx" "${shared_contents}")
 
-execute_process(
-    COMMAND "${SCALPS_INDEX_PREPARE}"
-        "${TEST_DIRECTORY}/.scalps/index.sqlite" previous-schema
-    RESULT_VARIABLE prepare_result
-    ERROR_VARIABLE prepare_error
-)
-require_equal("${prepare_result}" "0" "prepare previous-schema index")
-require_equal("${prepare_error}" "" "prepare previous-schema stderr")
+prepare_index(extractor)
+run_scalps(result output error status)
+require_equal("${result}" "1" "extractor-incompatible status exit status")
+if(NOT output MATCHES "^Index is stale\\.\n" OR
+   NOT output MATCHES "stored extractor version" OR
+   NOT output MATCHES "Affected translation units: 2")
+    message(FATAL_ERROR "extractor-incompatible status output:\n${output}")
+endif()
+require_equal("${error}" "" "extractor-incompatible status stderr")
+run_scalps(result output error index)
+require_equal("${result}" "0" "post-extractor indexing exit status")
+
+prepare_index(ranking)
+run_scalps(result output error status)
+require_equal("${result}" "1" "ranking-incompatible status exit status")
+if(NOT output MATCHES "^Index is stale\\.\n" OR
+   NOT output MATCHES "stored ranking configuration version" OR
+   NOT output MATCHES "Affected translation units: 2")
+    message(FATAL_ERROR "ranking-incompatible status output:\n${output}")
+endif()
+require_equal("${error}" "" "ranking-incompatible status stderr")
+run_scalps(result output error index)
+require_equal("${result}" "0" "post-ranking indexing exit status")
+
+prepare_index(missing-manifest)
+run_scalps(result output error status)
+require_equal("${result}" "2" "missing-manifest status exit status")
+if(NOT output MATCHES "^Index freshness is unknown\\.\n" OR
+   NOT output MATCHES "stored input manifest version is missing")
+    message(FATAL_ERROR "missing-manifest status output:\n${output}")
+endif()
+require_equal("${error}" "" "missing-manifest status stderr")
+run_scalps(result output error index)
+require_equal("${result}" "0" "post-missing-manifest indexing exit status")
+
+prepare_index(incompatible-manifest)
+run_scalps(result output error status)
+require_equal("${result}" "2" "incompatible-manifest status exit status")
+if(NOT output MATCHES "^Index freshness is unknown\\.\n" OR
+   NOT output MATCHES "stored input manifest version 2, expected 1")
+    message(FATAL_ERROR "incompatible-manifest status output:\n${output}")
+endif()
+require_equal("${error}" "" "incompatible-manifest status stderr")
+run_scalps(result output error index)
+require_equal("${result}" "0" "post-incompatible-manifest indexing exit status")
+
+prepare_index(previous-schema)
+run_scalps(result output error status)
+require_equal("${result}" "2" "unsupported-schema status exit status")
+require_equal("${output}" "" "unsupported-schema status stdout")
+if(NOT error MATCHES "unsupported storage schema version")
+    message(FATAL_ERROR "unsupported-schema status stderr:\n${error}")
+endif()
 run_scalps(result output error index)
 require_equal("${result}" "0" "schema upgrade indexing exit status")
 if(NOT output MATCHES

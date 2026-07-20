@@ -15,42 +15,61 @@ int main(int argc, char **argv) {
     const std::filesystem::path path = argv[1];
     std::filesystem::create_directories(path.parent_path());
     const std::string_view mode = argv[2];
-    {
+    if (mode == "incomplete") {
         scalps::DefinitionStorage storage(path);
-        if (mode == "incomplete") {
-            return 0;
-        }
-
+        return 0;
+    }
+    if (!std::filesystem::exists(path) &&
+        (mode == "extractor" || mode == "ranking")) {
+        scalps::DefinitionStorage storage(path);
         scalps::IndexIdentity identity;
         identity.compilation_database_hash = "sha256:cli-test";
         if (mode == "extractor") {
             --identity.extractor_version;
-        } else if (mode == "ranking") {
+        } else {
             ++identity.ranking_configuration_version;
-        } else if (mode != "previous-schema") {
-            std::cerr << "unknown index mode: " << mode << '\n';
-            return 2;
         }
-        storage.replace_index({}, identity);
+        storage.replace_index({}, identity, {});
+        return 0;
     }
 
+    std::string sql;
     if (mode == "previous-schema") {
-        sqlite3 *database = nullptr;
-        if (sqlite3_open(path.string().c_str(), &database) != SQLITE_OK) {
-            std::cerr << "cannot open index to change its schema version\n";
-            sqlite3_close(database);
-            return 2;
-        }
         const auto previous =
             std::to_string(scalps::storage_schema_version - 1);
-        const auto sql = "UPDATE metadata SET value = '" + previous +
-                         "' WHERE key = 'schema_version'";
-        const auto update =
-            sqlite3_exec(database, sql.c_str(), nullptr, nullptr, nullptr);
-        const auto close = sqlite3_close(database);
-        if (update != SQLITE_OK || close != SQLITE_OK) {
-            std::cerr << "cannot change index schema version\n";
-            return 2;
-        }
+        sql = "UPDATE metadata SET value = '" + previous +
+              "' WHERE key = 'schema_version'";
+    } else if (mode == "extractor") {
+        sql = "UPDATE metadata SET value = '" +
+              std::to_string(scalps::current_extractor_version - 1) +
+              "' WHERE key = 'extractor_version'";
+    } else if (mode == "ranking") {
+        sql =
+            "UPDATE metadata SET value = '" +
+            std::to_string(scalps::current_ranking_configuration_version + 1) +
+            "' WHERE key = 'ranking_configuration_version'";
+    } else if (mode == "missing-manifest") {
+        sql = "DELETE FROM metadata WHERE key = 'input_manifest_version'";
+    } else if (mode == "incompatible-manifest") {
+        sql = "UPDATE metadata SET value = '" +
+              std::to_string(scalps::current_input_manifest_version + 1) +
+              "' WHERE key = 'input_manifest_version'";
+    } else {
+        std::cerr << "unknown index mode: " << mode << '\n';
+        return 2;
+    }
+
+    sqlite3 *database = nullptr;
+    if (sqlite3_open(path.string().c_str(), &database) != SQLITE_OK) {
+        std::cerr << "cannot open index to change metadata\n";
+        sqlite3_close(database);
+        return 2;
+    }
+    const auto update =
+        sqlite3_exec(database, sql.c_str(), nullptr, nullptr, nullptr);
+    const auto close = sqlite3_close(database);
+    if (update != SQLITE_OK || close != SQLITE_OK) {
+        std::cerr << "cannot change index metadata\n";
+        return 2;
     }
 }
