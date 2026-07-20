@@ -1,5 +1,6 @@
 foreach(required_variable IN ITEMS BUILD_DIRECTORY INSTALL_BINDIR INSTALL_DOCDIR
-                                   CXX_COMPILER PROJECT_VERSION TEST_DIRECTORY)
+                                   OBJDUMP CXX_COMPILER PROJECT_VERSION
+                                   TEST_DIRECTORY)
     if(NOT DEFINED ${required_variable})
         message(FATAL_ERROR "${required_variable} is required")
     endif()
@@ -48,6 +49,26 @@ foreach(document IN ITEMS "${readme}" "${output_specification}"
 endforeach()
 
 execute_process(
+    COMMAND "${OBJDUMP}" -p "${executable}"
+    RESULT_VARIABLE dependencies_result
+    OUTPUT_VARIABLE dependencies_output
+    ERROR_VARIABLE dependencies_error
+)
+if(NOT dependencies_result EQUAL 0 OR
+   NOT dependencies_output MATCHES "NEEDED[ \t]+libjsoncpp\\.so")
+    message(FATAL_ERROR
+        "installed executable does not declare its JsonCpp runtime dependency:\n${dependencies_output}${dependencies_error}")
+endif()
+
+file(READ "${consumer_fixture}" fixture_document)
+string(JSON fixture_schema ERROR_VARIABLE fixture_error GET
+    "${fixture_document}" schema_version)
+if(NOT fixture_error STREQUAL "NOTFOUND" OR NOT fixture_schema EQUAL 1)
+    message(FATAL_ERROR
+        "installed consumer fixture is not a version 1 JSON document: ${fixture_error}")
+endif()
+
+execute_process(
     COMMAND "${executable}" --version
     RESULT_VARIABLE version_result
     OUTPUT_VARIABLE version_output
@@ -91,4 +112,24 @@ execute_process(
 if(NOT search_result EQUAL 0 OR NOT search_output MATCHES "installedFixture")
     message(FATAL_ERROR
         "installed executable could not search its index:\n${search_output}${search_error}")
+endif()
+
+execute_process(
+    COMMAND "${executable}" search --format json --index "${index}"
+        --limit 1 installedFixture
+    WORKING_DIRECTORY "${project}"
+    RESULT_VARIABLE json_search_result
+    OUTPUT_VARIABLE json_search_output
+    ERROR_VARIABLE json_search_error
+)
+string(JSON json_schema ERROR_VARIABLE json_parse_error GET
+    "${json_search_output}" schema_version)
+string(JSON json_result_name ERROR_VARIABLE json_name_error GET
+    "${json_search_output}" results 0 qualified_name)
+if(NOT json_search_result EQUAL 0 OR NOT json_search_error STREQUAL "" OR
+   NOT json_parse_error STREQUAL "NOTFOUND" OR NOT json_schema EQUAL 1 OR
+   NOT json_name_error STREQUAL "NOTFOUND" OR
+   NOT json_result_name STREQUAL "installedFixture")
+    message(FATAL_ERROR
+        "installed executable JSON search check failed:\n${json_search_output}${json_search_error}${json_parse_error}${json_name_error}")
 endif()
