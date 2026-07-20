@@ -1,3 +1,5 @@
+#include "scalps/indexing.hxx"
+#include "scalps/merge.hxx"
 #include "scalps/storage.hxx"
 #include "scalps/text_analysis.hxx"
 
@@ -66,6 +68,15 @@ int main(int argc, char **argv) {
     }
 
     const auto definitions = storage.definitions();
+    auto reopened_merge = scalps::merge_definitions(
+        scalps::appearances_from_translation_unit_artifacts(artifacts));
+    if (!reopened_merge.diagnostics.empty()) {
+        fail("reopened raw appearances do not merge cleanly");
+    }
+    scalps::populate_identifier_tokens(reopened_merge.definitions);
+    if (reopened_merge.definitions != definitions) {
+        fail("reopened raw appearances do not reproduce searchable records");
+    }
     const auto expected_count = static_cast<std::size_t>(std::stoul(argv[3]));
     if (definitions.size() != expected_count) {
         fail("definition count does not match");

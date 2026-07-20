@@ -231,6 +231,11 @@ void test_make_translation_unit_artifacts(const fs::path &directory) {
                artifacts[1].appearances ==
                    std::vector<scalps::DefinitionRecord>{second},
            "each raw appearance retains its compile-command owner");
+
+    const auto reopened =
+        scalps::appearances_from_translation_unit_artifacts(artifacts);
+    expect(reopened == extraction.appearances,
+           "stored-form appearances recover merge inputs in command order");
 }
 
 void test_freshness_check(const fs::path &directory) {

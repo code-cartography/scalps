@@ -390,6 +390,20 @@ std::vector<TranslationUnitArtifact> make_translation_unit_artifacts(
     return artifacts;
 }
 
+std::vector<ExtractedDefinition> appearances_from_translation_unit_artifacts(
+    const std::vector<TranslationUnitArtifact> &artifacts) {
+    std::vector<ExtractedDefinition> appearances;
+    for (std::size_t command_index = 0; command_index < artifacts.size();
+         ++command_index) {
+        const auto &artifact = artifacts[command_index];
+        for (const auto &definition : artifact.appearances) {
+            appearances.push_back(
+                {artifact.project_file, definition, command_index});
+        }
+    }
+    return appearances;
+}
+
 FreshnessResult check_index_freshness(
     const IndexIdentity &identity, const IndexInputManifest &manifest,
     const LoadedCompilationDatabase &database) {

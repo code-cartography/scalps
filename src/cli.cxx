@@ -521,16 +521,29 @@ int run_index(const std::vector<std::string_view> &arguments,
         }
 
         try {
-            populate_identifier_tokens(merge.definitions);
             const auto identity = make_index_identity(database.database_file,
                                                       database.project_root);
             const auto manifest = make_input_manifest(database, extraction);
             const auto artifacts = make_translation_unit_artifacts(
                 database, extraction, manifest);
+            auto stored_merge = merge_definitions(
+                appearances_from_translation_unit_artifacts(artifacts));
+            if (stored_merge.conflicting_definitions != 0) {
+                throw std::runtime_error(
+                    "stored translation-unit artifacts introduced a merge "
+                    "conflict");
+            }
+            populate_identifier_tokens(stored_merge.definitions);
+            populate_identifier_tokens(merge.definitions);
+            if (stored_merge.definitions != merge.definitions) {
+                throw std::runtime_error(
+                    "stored translation-unit artifacts changed merged "
+                    "definitions");
+            }
             create_index_directory(index_path);
             write_complete_index(index_path,
                                  {identity, manifest, artifacts,
-                                  merge.definitions});
+                                  stored_merge.definitions});
         } catch (...) {
             print_index_summary(output, database, extraction, merge,
                                 std::chrono::steady_clock::now() -
