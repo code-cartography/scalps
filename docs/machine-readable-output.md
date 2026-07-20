@@ -1,10 +1,35 @@
 # Machine-readable search output
 
-This document specifies version 1 of the JSON document produced by `scalps search --format json`. The command-line option will be added after the serialization boundary is complete. The output format is independent of the SQLite storage schema.
+This document specifies version 1 of the JSON document produced by `scalps search --format json`. The output format is independent of the SQLite storage schema.
 
-## Document shape
+## Compact document
 
 A successful search writes one compact JSON object followed by one newline to standard output:
+
+```json
+{
+  "schema_version": 1,
+  "query": "set line wrap mode",
+  "results": [
+    {
+      "rank": 1,
+      "qualified_name": "Scintilla::Internal::Editor::SetWrapMode",
+      "kind": "method",
+      "range": {
+        "file": "scintilla/src/EditorWrapping.cxx",
+        "begin": {"line": 48, "column": 1},
+        "end": {"line": 56, "column": 2}
+      }
+    }
+  ]
+}
+```
+
+The compact document is intended for ordinary editor and automation use. It contains the result order, display name, definition kind, and navigation range without ranking diagnostics or index implementation details.
+
+## Verbose document
+
+`scalps search --format json --verbose` and `scalps search --format json -v` add diagnostic fields while retaining every compact field:
 
 ```json
 {
@@ -23,11 +48,7 @@ A successful search writes one compact JSON object followed by one newline to st
       "qualified_name": "Scintilla::Internal::Editor::SetWrapMode",
       "unqualified_name": "SetWrapMode",
       "kind": "method",
-      "identity": {
-        "usr": "c:@N@Scintilla@N@Internal@S@Editor@F@SetWrapMode#I#",
-        "file": "scintilla/src/EditorWrapping.cxx",
-        "begin_byte_offset": 1836
-      },
+      "id": "definition:sha256:0123456789abcdef",
       "range": {
         "file": "scintilla/src/EditorWrapping.cxx",
         "begin": {"line": 48, "column": 1, "byte_offset": 1836},
@@ -62,9 +83,13 @@ A successful search writes one compact JSON object followed by one newline to st
 }
 ```
 
-The whitespace in this example is only for readability. Object field order and insignificant whitespace are not part of the format. Consumers must ignore fields they do not recognize.
+The opaque `id` is derived from the internal definition identity. Consumers may compare it for equality but must not parse it or infer information from its spelling. It remains the same while the internal identity components remain unchanged; source edits that move a definition can change it. Raw Clang identifiers are not part of the output format.
 
-A reusable version 1 document is checked in at [`fixtures/search-response-v1.json`](fixtures/search-response-v1.json). It is intended for editor and automation development. Its query, index identity values, definition names and identity, path, source positions, rank, and score values are illustrative; they vary with the indexed project, source revision, result set, and ranking configuration. The required fields, their types, the stable definition-kind spelling, the one-based rank, and the position and range conventions are version 1 format guarantees.
+The detailed index identity and scores are diagnostic data. Score values can change when the index, query, or ranking configuration changes and should not be displayed as user-facing measurements.
+
+The whitespace in these examples is only for readability. Object field order and insignificant whitespace are not part of the format. Consumers must ignore fields they do not recognize.
+
+A reusable compact version 1 document is checked in at [`fixtures/search-response-v1.json`](fixtures/search-response-v1.json). It is intended for editor and automation development. Its query, definition name, path, source positions, and rank are illustrative; they vary with the indexed project and result set. The required fields, their types, the stable definition-kind spelling, the one-based rank, and the position and range conventions are version 1 format guarantees.
 
 ## Required fields and types
 
@@ -72,23 +97,25 @@ Every version 1 document has these required top-level fields:
 
 - `schema_version` is the integer `1`. It identifies this output document format, not the index storage format.
 - `query` is the search query string exactly as supplied to the search operation.
-- `index` is the identity of the complete index used by the search.
 - `results` is an array in ranked order. A successful search with no matches uses an empty array; it does not omit the field or emit a special message.
 
-The `index` object contains the required integer fields `storage_schema_version`, `extractor_version`, and `ranking_configuration_version`; the required string field `compilation_database_hash`; and `source_revision`, which is either a string or JSON `null` when the project revision was unavailable.
-
-Each `results` entry has these required fields:
+Each compact `results` entry has these required fields:
 
 - `rank` is an unsigned integer starting at one.
-- `qualified_name` and `unqualified_name` are strings.
+- `qualified_name` is a string.
 - `kind` is one of `function`, `method`, `constructor`, `destructor`, or `conversion_function`. These underscore-separated spellings are stable.
-- `identity` contains the required strings `usr` and `file`, plus the unsigned integer `begin_byte_offset`. Together these fields are the stable definition identity.
-- `range` contains the required string `file` and the required `begin` and `end` position objects. Each position contains unsigned integer `line`, `column`, and `byte_offset` fields.
-- `score` contains the required finite number `total` and the required `structural` and `lexical` objects.
+- `range` contains the required string `file` and the required `begin` and `end` position objects. Each compact position contains unsigned integer `line` and `column` fields.
 
-The `structural` score object always contains the finite number fields `exact_qualified_name`, `exact_unqualified_name`, `name_prefix`, `identifier_coverage`, `qualifier_coverage`, `ordered_identifier_coverage`, `unsupported_identifier_tokens`, `operation_agreement`, and `operation_disagreement`. The `lexical` score object always contains the finite number fields `names`, `documentation`, `signature`, `direct_calls`, `referenced_fields`, `referenced_types`, `body`, and `path`. Zero and negative contributions are included. Scores retain the stored `double` precision and are not rounded to the human display precision.
+Verbose output adds these fields:
 
-All paths are normalized project-relative paths using forward slashes with no `.` or `..` components. Lines and columns are one-based and count bytes rather than Unicode characters. Byte offsets are zero-based and count bytes. The source range is half-open: `begin` identifies the first byte and `end` identifies the byte immediately after the definition's final token. All sizes and offsets are represented as unsigned 64-bit JSON integer values.
+- The top-level `index` object contains the integer fields `storage_schema_version`, `extractor_version`, and `ranking_configuration_version`; the string field `compilation_database_hash`; and `source_revision`, which is either a string or JSON `null` when the project revision was unavailable.
+- Each result contains the opaque string `id` and the string `unqualified_name`.
+- Each `range.begin` and `range.end` position adds the unsigned integer `byte_offset`.
+- Each result contains `score`, with the finite number `total` and the `structural` and `lexical` objects described below.
+
+The verbose `structural` score object always contains the finite number fields `exact_qualified_name`, `exact_unqualified_name`, `name_prefix`, `identifier_coverage`, `qualifier_coverage`, `ordered_identifier_coverage`, `unsupported_identifier_tokens`, `operation_agreement`, and `operation_disagreement`. The verbose `lexical` score object always contains the finite number fields `names`, `documentation`, `signature`, `direct_calls`, `referenced_fields`, `referenced_types`, `body`, and `path`. Zero and negative contributions are included. Scores retain the stored `double` precision and are not rounded to the human display precision.
+
+All paths are normalized project-relative paths using forward slashes with no `.` or `..` components. Lines and columns are one-based and count bytes rather than Unicode characters. Verbose byte offsets are zero-based and count bytes. The source range is half-open: `begin` identifies the first byte and `end` identifies the byte immediately after the definition's final token. All sizes and offsets are represented as unsigned 64-bit JSON integer values.
 
 ## Streams and errors
 
