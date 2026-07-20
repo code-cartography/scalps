@@ -220,6 +220,13 @@ run_scalps(result output error status)
 require_equal("${result}" "0" "post-incremental status exit status")
 require_equal("${output}" "Index is fresh.\n" "post-incremental status output")
 require_equal("${error}" "" "post-incremental status stderr")
+file(GLOB abandoned_incremental_indexes
+    "${TEST_DIRECTORY}/.scalps/index.sqlite.stage-*"
+    "${TEST_DIRECTORY}/.scalps/index.sqlite.tmp-*")
+if(abandoned_incremental_indexes)
+    message(FATAL_ERROR
+        "incremental temporary indexes remain: ${abandoned_incremental_indexes}")
+endif()
 
 file(READ "${TEST_DIRECTORY}/shared.hxx" shared_contents)
 file(APPEND "${TEST_DIRECTORY}/shared.hxx" "// changed after indexing\n")

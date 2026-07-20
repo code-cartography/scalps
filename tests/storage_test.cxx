@@ -379,6 +379,29 @@ void test_staged_index_snapshot(const std::filesystem::path &path) {
         expect(error.primary_code() == SQLITE_MISMATCH,
                "identity mismatch is reported as invalid staged input");
     }
+
+    const auto destination_identity = make_identity("sha256:destination");
+    {
+        scalps::DefinitionStorage storage(destination);
+        storage.replace_index(make_generation({}, destination_identity));
+    }
+    auto published_identity = make_identity("sha256:published");
+    auto staged = scalps::StagedIndex::clone(path, destination, identity);
+    const auto published_staging_path = staged.path();
+    staged.publish(destination, published_identity);
+    expect(staged.path().empty() &&
+               !std::filesystem::exists(published_staging_path),
+           "publishing consumes the staged database path");
+    scalps::DefinitionStorage published(
+        destination, scalps::StorageOpenMode::read_only);
+    expect(published.index_identity() == published_identity &&
+               published.definitions() ==
+                   std::vector<scalps::DefinitionRecord>{record},
+           "publishing atomically replaces the destination generation");
+    scalps::DefinitionStorage original(
+        path, scalps::StorageOpenMode::read_only);
+    expect(original.index_identity() == identity,
+           "publishing the snapshot leaves the source generation readable");
     remove_database(destination);
 }
 

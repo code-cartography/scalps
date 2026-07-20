@@ -191,6 +191,12 @@ public:
     // publication.
     MergeResult rebuild_searchable_records();
 
+    // Stores the new identity, closes the staged database, and atomically
+    // replaces destination with it. The staging path must be beside the
+    // destination so readers see either the old file or the complete new one.
+    void publish(const std::filesystem::path &destination,
+                 const IndexIdentity &identity);
+
 private:
     explicit StagedIndex(std::filesystem::path path);
 

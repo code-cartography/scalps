@@ -452,21 +452,6 @@ private:
 
 void write_complete_index(const std::filesystem::path &index,
                           const CompleteIndexGeneration &generation) {
-    std::error_code error;
-    const bool existed = std::filesystem::exists(index, error);
-    if (error) {
-        throw std::runtime_error("cannot inspect index path '" +
-                                 index.string() + "': " + error.message());
-    }
-    if (existed) {
-        try {
-            DefinitionStorage storage(index);
-            storage.replace_index(generation);
-            return;
-        } catch (const UnsupportedStorageSchemaError &) {
-        }
-    }
-
     TemporaryIndex temporary(index);
     {
         DefinitionStorage storage(temporary.path());
@@ -652,7 +637,8 @@ int run_index(const std::vector<std::string_view> &arguments,
             report_extraction_diagnostics(error,
                                           extracted.result.diagnostics);
             report_extraction_exclusions(error, extracted.result.exclusions);
-            if (extracted.result.failed_translation_units != 0) {
+            if (extracted.result.failed_translation_units != 0 ||
+                extracted.result.skipped_definitions != 0) {
                 auto extracted_merge =
                     merge_definitions(extracted.result.appearances);
                 report_merge_diagnostics(error, extracted_merge.diagnostics);
@@ -685,13 +671,9 @@ int run_index(const std::vector<std::string_view> &arguments,
                 return incomplete_status;
             }
 
-            const CompleteIndexGeneration generation{
-                make_index_identity(database.database_file,
-                                    database.project_root),
-                staged.storage().input_manifest(),
-                staged.storage().translation_unit_artifacts(),
-                staged.storage().definitions()};
-            write_complete_index(index_path, generation);
+            staged.publish(index_path,
+                           make_index_identity(database.database_file,
+                                               database.project_root));
             output << "Index written: " << index_path.string() << "\n";
             return complete_status;
         }

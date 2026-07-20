@@ -2310,6 +2310,43 @@ MergeResult StagedIndex::rebuild_searchable_records() {
     return merge;
 }
 
+void StagedIndex::publish(const std::filesystem::path &destination,
+                          const IndexIdentity &identity) {
+    if (path_.parent_path() != destination.parent_path()) {
+        throw std::runtime_error(
+            "cannot install staged index atomically: destination is not in "
+            "the staging directory");
+    }
+    validate_index_identity(identity);
+    auto transaction = storage().begin_transaction();
+    auto *database = storage().implementation_->database();
+    execute(database,
+            "DELETE FROM metadata WHERE key NOT IN "
+            "('schema_version', 'input_manifest_version')",
+            "remove prior staged index identity");
+    insert_metadata(database, extractor_version_key,
+                    std::to_string(identity.extractor_version));
+    insert_metadata(database, compilation_database_hash_key,
+                    identity.compilation_database_hash);
+    insert_metadata(database, ranking_configuration_version_key,
+                    std::to_string(identity.ranking_configuration_version));
+    if (identity.source_revision) {
+        insert_metadata(database, source_revision_key,
+                        *identity.source_revision);
+    }
+    transaction.commit();
+
+    storage_.reset();
+    std::error_code error;
+    std::filesystem::rename(path_, destination, error);
+    if (error) {
+        throw std::runtime_error("cannot install staged index '" +
+                                 destination.string() + "': " +
+                                 error.message());
+    }
+    path_.clear();
+}
+
 StorageTransaction::StorageTransaction(
     std::shared_ptr<DefinitionStorage::Implementation> storage)
     : storage_(std::move(storage)), active_(true) {
