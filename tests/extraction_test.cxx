@@ -444,6 +444,40 @@ void test_parse_failure(const scalps::CompilationCommand &valid_command,
            "parse errors include a location and message");
 }
 
+void test_response_file_failure(
+    const scalps::LoadedCompilationDatabase &fixture_database) {
+    auto database = fixture_database;
+    const auto response_file =
+        fs::current_path() / "scalps-recursive-response-test.rsp";
+    write_file(response_file, "@" + response_file.string() + "\n");
+    database.commands.front().arguments.insert(
+        database.commands.front().arguments.begin() + 1,
+        "@" + response_file.string());
+
+    const auto result = scalps::extract_definitions(database);
+    std::error_code ignored;
+    fs::remove(response_file, ignored);
+    expect(result.attempted_translation_units == 2 &&
+               result.successful_translation_units == 1 &&
+               result.failed_translation_units == 1,
+           "response-file expansion failure does not stop sibling units");
+    expect(result.dependencies.size() == 1 &&
+               result.dependencies.front().command_index == 1 &&
+               !result.appearances.empty(),
+           "only the successful sibling retains extracted records and inputs");
+    expect(std::any_of(result.diagnostics.begin(), result.diagnostics.end(),
+                       [](const auto &diagnostic) {
+                           return diagnostic.issue ==
+                                      scalps::ExtractionIssue::parse_failure &&
+                                  diagnostic.translation_unit ==
+                                      "tests/fixtures/definitions.cxx" &&
+                                  diagnostic.message.find(
+                                      "cannot expand response files") !=
+                                      std::string::npos;
+                       }),
+           "response-file expansion failure is a clear unit diagnostic");
+}
+
 void test_unrepresentable_project_definition(const fs::path &compiler,
                                              const fs::path &project_root) {
     const auto source = project_root / "tests/fixtures/unrepresentable.cxx";
@@ -542,6 +576,7 @@ int main(int argc, char **argv) {
            "repeated extraction returns dependencies in stable order");
 
     test_parse_failure(database.commands.front(), compiler, project_root);
+    test_response_file_failure(database);
     test_unrepresentable_project_definition(compiler, project_root);
     test_external_macro_prefix(compiler, project_root);
 }

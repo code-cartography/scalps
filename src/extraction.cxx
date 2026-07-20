@@ -69,10 +69,10 @@ expand_response_files(const CompilationCommand &command) {
 
 class SingleCommandDatabase : public clang::tooling::CompilationDatabase {
 public:
-    explicit SingleCommandDatabase(const CompilationCommand &command)
+    SingleCommandDatabase(const CompilationCommand &command,
+                          std::vector<std::string> arguments)
         : file_(command.file.string()),
-          command_(command.directory.string(), file_,
-                   expand_response_files(command),
+          command_(command.directory.string(), file_, std::move(arguments),
                    command.output) {}
 
     std::vector<clang::tooling::CompileCommand> getCompileCommands(
@@ -807,6 +807,15 @@ TranslationUnitExtractionResult extract_translation_unit(
     const CompilationCommand &command) {
     TranslationUnitExtractionResult result;
     result.translation_unit = command.project_file;
+    std::vector<std::string> arguments;
+    try {
+        arguments = expand_response_files(command);
+    } catch (const std::runtime_error &error) {
+        result.diagnostics.push_back(
+            {ExtractionIssue::parse_failure, command.project_file,
+             command.project_file, 0, 0, error.what()});
+        return result;
+    }
     std::vector<DefinitionRecord> definitions;
     std::vector<ExtractionDiagnostic> definition_diagnostics;
     std::vector<ExtractionExclusion> exclusions;
@@ -825,7 +834,7 @@ TranslationUnitExtractionResult extract_translation_unit(
                           .bind("definition"),
                       &callback);
 
-    SingleCommandDatabase database(command);
+    SingleCommandDatabase database(command, std::move(arguments));
     clang::tooling::ClangTool tool(database, {command.file.string()});
     tool.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
         {"-resource-dir=" SCALPS_CLANG_RESOURCE_DIRECTORY},

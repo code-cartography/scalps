@@ -83,7 +83,7 @@ function(require_incremental_counts output reused reextracted added removed desc
         string(REPLACE ":" ";" fields "${pair}")
         list(GET fields 0 label)
         list(GET fields 1 count)
-        if(NOT output MATCHES "${label}: ${count}")
+        if(NOT output MATCHES "${label}: ${count}([^0-9]|$)")
             message(FATAL_ERROR "${description} ${label}:\n${output}")
         endif()
     endforeach()

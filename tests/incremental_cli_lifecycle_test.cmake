@@ -138,15 +138,34 @@ if(NOT output MATCHES "re-extracted translation units: 2" OR
 endif()
 require_old_index_searchable("missing dependency preserves index")
 
+set(scenario "response file expansion failure")
+reset_fixture(response_file_failure)
+set(response_file "${project_directory}/options.rsp")
+file(WRITE "${response_file}" "-DRESPONSE_BASELINE=1\n")
+write_commands(",\"@${response_file}\"")
+build_baseline()
+file(WRITE "${response_file}" "@${response_file}\n")
+run_scalps(result output error index --project-root .)
+require_equal("${result}" "1" "response file expansion failure status")
+if(NOT output MATCHES "extraction attempts: 0 successful, 1 failed of 1" OR
+   NOT error MATCHES "cannot expand response files" OR
+   NOT error MATCHES "indexing was incomplete; no index was written")
+    message(FATAL_ERROR
+        "response file expansion failure result:\n${output}\n${error}")
+endif()
+require_old_index_searchable("response file failure preserves index")
+
 set(scenario "unreadable dependency")
 reset_fixture(unreadable_dependency)
 write_commands("")
 build_baseline()
-file(CHMOD "${project_directory}/shared.hxx" PERMISSIONS OWNER_WRITE)
+file(REMOVE "${project_directory}/shared.hxx")
+file(MAKE_DIRECTORY "${project_directory}/shared.hxx")
 run_scalps(result output error index --project-root .)
 require_equal("${result}" "1" "unreadable dependency status")
 if(output MATCHES "Incremental work:" OR
-   NOT error MATCHES "Permission denied")
+   NOT output MATCHES "translation units: 0 successful, 2 failed of 2" OR
+   NOT error MATCHES "indexing was incomplete; no index was written")
     message(FATAL_ERROR "unreadable dependency fallback:\n${output}\n${error}")
 endif()
 require_old_index_searchable("unreadable dependency preserves index")
@@ -161,7 +180,7 @@ foreach(mode IN ITEMS modules pch)
     else()
         execute_process(
             COMMAND "${CLANG_COMPILER}" -std=c++17 -x c++-header shared.hxx
-                -o shared.pch
+                -I "${project_directory}" -o shared.pch
             WORKING_DIRECTORY "${project_directory}"
             RESULT_VARIABLE pch_result
             ERROR_VARIABLE pch_error
@@ -212,4 +231,8 @@ endif()
 run_scalps(result output error search --limit 1 retrySucceeded)
 if(NOT output MATCHES "fixture::retrySucceeded")
     message(FATAL_ERROR "incremental retry search result:\n${output}")
+endif()
+run_scalps(result output error search --limit 10 firstValue)
+if(output MATCHES "fixture::firstValue")
+    message(FATAL_ERROR "incremental retry retained stale definition:\n${output}")
 endif()
