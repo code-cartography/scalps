@@ -599,13 +599,15 @@ void validate_input_manifest_entries(const IndexInputManifest &manifest,
     }
 }
 
-void validate_input_manifest_for_write(const IndexInputManifest &manifest) {
+void validate_input_manifest_for_write(const IndexInputManifest &manifest,
+                                       std::string_view operation) {
     if (manifest.version != current_input_manifest_version) {
-        throw StorageError(
-            SQLITE_MISMATCH,
-            "replace index failed: input manifest version is incompatible");
+        throw StorageError(SQLITE_MISMATCH,
+                           std::string(operation) +
+                               " failed: input manifest version is "
+                               "incompatible");
     }
-    validate_input_manifest_entries(manifest, "replace index");
+    validate_input_manifest_entries(manifest, operation);
 }
 
 void insert_metadata(sqlite3 *database, std::string_view key,
@@ -727,10 +729,10 @@ void insert_input_manifest(sqlite3 *database,
 
 void require_contiguous_ordinal(std::size_t actual, std::size_t expected,
                                 std::string_view operation);
-void validate_foreign_keys(sqlite3 *database);
+void validate_foreign_keys(sqlite3 *database, std::string_view operation);
 
 IndexInputManifest read_input_manifest(sqlite3 *database) {
-    validate_foreign_keys(database);
+    validate_foreign_keys(database, "read input manifest");
     auto version_statement =
         prepare(database, "SELECT value FROM metadata WHERE key = ?",
                 "read input manifest version");
@@ -869,17 +871,32 @@ void require_contiguous_ordinal(std::size_t actual, std::size_t expected,
     }
 }
 
-void validate_foreign_keys(sqlite3 *database) {
+void validate_foreign_keys(sqlite3 *database, std::string_view operation) {
+    const auto validation_operation =
+        std::string("validate foreign keys for ") + std::string(operation);
     auto statement = prepare(database, "PRAGMA foreign_key_check",
-                             "validate artifact foreign keys");
+                             validation_operation);
     const auto code = sqlite3_step(statement.get());
     if (code == SQLITE_ROW) {
-        throw StorageError(SQLITE_CONSTRAINT_FOREIGNKEY,
-                           "read translation-unit artifacts failed: a "
-                           "foreign-key owner is missing");
+        const auto table = column_text(database, statement.get(), 0,
+                                       "read foreign-key violation table");
+        const auto parent = column_text(database, statement.get(), 2,
+                                        "read foreign-key parent table");
+        std::string message = std::string(operation) +
+                              " failed: foreign-key violation in table '" +
+                              table + "'";
+        if (sqlite3_column_type(statement.get(), 1) == SQLITE_INTEGER) {
+            message += ", rowid " +
+                       std::to_string(sqlite3_column_int64(statement.get(), 1));
+        }
+        message += ", references table '" + parent + "', constraint " +
+                   std::to_string(column_size(
+                       statement.get(), 3,
+                       "read foreign-key constraint number"));
+        throw StorageError(SQLITE_CONSTRAINT_FOREIGNKEY, message);
     }
     if (code != SQLITE_DONE) {
-        throw_error(database, "validate artifact foreign keys", code);
+        throw_error(database, validation_operation, code);
     }
 }
 
@@ -913,7 +930,7 @@ std::vector<std::string> load_appearance_list(
 
 std::vector<TranslationUnitArtifact> load_translation_unit_artifacts(
     sqlite3 *database) {
-    validate_foreign_keys(database);
+    validate_foreign_keys(database, "read translation-unit artifacts");
     auto units = prepare(database,
                          "SELECT id, ordinal, project_file, command_hash "
                          "FROM translation_units ORDER BY ordinal",
@@ -1819,7 +1836,7 @@ void DefinitionStorage::replace_index(
     const IndexInputManifest &manifest) {
     implementation_->require_writable("replace index");
     validate_index_identity(identity);
-    validate_input_manifest_for_write(manifest);
+    validate_input_manifest_for_write(manifest, "replace index");
 
     auto transaction = begin_transaction();
     auto *database = implementation_->database();
@@ -1853,7 +1870,8 @@ void DefinitionStorage::replace_translation_unit_artifacts(
     const IndexInputManifest &manifest,
     const std::vector<TranslationUnitArtifact> &artifacts) {
     implementation_->require_writable("replace translation-unit artifacts");
-    validate_input_manifest_for_write(manifest);
+    validate_input_manifest_for_write(manifest,
+                                      "replace translation-unit artifacts");
     validate_translation_unit_artifacts(
         manifest, artifacts, "replace translation-unit artifacts");
 

@@ -446,6 +446,18 @@ void test_translation_unit_artifact_write_validation(
                       {incomplete_definition}}},
                     "incomplete raw definition identity is rejected");
 
+    auto incompatible = manifest;
+    ++incompatible.version;
+    try {
+        storage.replace_translation_unit_artifacts(incompatible, {});
+        expect(false, "incompatible artifact manifest version is rejected");
+    } catch (const scalps::StorageError &error) {
+        expect(std::string_view(error.what()).find(
+                   "replace translation-unit artifacts failed") !=
+                   std::string_view::npos,
+               "artifact manifest validation names the artifact operation");
+    }
+
     expect(storage.input_manifest() == make_manifest(),
            "failed artifact validation preserves the prior manifest");
 }
@@ -768,6 +780,29 @@ void test_artifact_read_validation(const std::filesystem::path &path) {
     remove_database(path);
     write_one_artifact();
     execute_sql(path,
+                "INSERT INTO translation_unit_dependencies "
+                "(translation_unit_id, ordinal, path_kind, path, "
+                "content_hash) VALUES (999, 0, 'project', 'orphan.hxx', "
+                "'sha256:orphan')",
+                "test can create an orphaned manifest dependency");
+    try {
+        scalps::DefinitionStorage storage(path,
+                                          scalps::StorageOpenMode::read_only);
+        (void)storage.input_manifest();
+        expect(false, "an orphaned manifest dependency is rejected");
+    } catch (const scalps::StorageError &error) {
+        const std::string_view message{error.what()};
+        expect(error.primary_code() == SQLITE_CONSTRAINT &&
+                   message.find("read input manifest failed") !=
+                       std::string_view::npos &&
+                   message.find("translation_unit_dependencies") !=
+                       std::string_view::npos,
+               "manifest foreign-key damage names its operation and table");
+    }
+
+    remove_database(path);
+    write_one_artifact();
+    execute_sql(path,
                 "INSERT INTO appearance_direct_calls "
                 "(appearance_id, ordinal, name) VALUES (999, 0, 'orphan')",
                 "test can create orphaned raw relationship evidence");
@@ -777,8 +812,13 @@ void test_artifact_read_validation(const std::filesystem::path &path) {
         (void)storage.translation_unit_artifacts();
         expect(false, "orphaned raw relationship evidence is rejected");
     } catch (const scalps::StorageError &error) {
-        expect(error.primary_code() == SQLITE_CONSTRAINT,
-               "foreign-key corruption is reported");
+        const std::string_view message{error.what()};
+        expect(error.primary_code() == SQLITE_CONSTRAINT &&
+                   message.find("read translation-unit artifacts failed") !=
+                       std::string_view::npos &&
+                   message.find("appearance_direct_calls") !=
+                       std::string_view::npos,
+               "artifact foreign-key damage names its operation and table");
     }
 }
 

@@ -83,7 +83,7 @@ Indexing 2/2: src/parser.cxx
 
 The metadata stored with a complete index includes the schema version, extractor version, ranking-configuration version, compilation-database hash, and source revision when the project is in a readable Git checkout.
 
-The current versions are schema 4, extractor 4, and ranking configuration 3. A version change can make existing stored records or scores incompatible with the current executable. Search rejects an incompatible index with the found and expected versions; rebuild the index with the current executable to continue.
+The current versions are schema 5, extractor 4, and ranking configuration 3. A version change can make existing stored records or scores incompatible with the current executable. Search rejects an incompatible index with the found and expected versions; rebuild the index with the current executable to continue.
 
 The compilation-database hash and source revision describe what was indexed. Search does not run a freshness check automatically. Run `scalps status` after relevant source or compile-command changes, then rerun `scalps index` when it reports a stale index.
 

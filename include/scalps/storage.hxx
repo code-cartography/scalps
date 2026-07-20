@@ -108,13 +108,17 @@ public:
     // without their identity metadata.
     StorageTransaction begin_transaction();
     void insert(const DefinitionRecord &record);
-    // Replaces definitions and index identity in one transaction. The caller
-    // must finish extraction and merging before invoking this operation.
+    // Replaces definitions, manifest, and index identity in one transaction.
+    // This Session 2 interface deletes any raw artifacts already stored; do
+    // not compose it with replace_translation_unit_artifacts(). Session 3
+    // replaces both interfaces with one complete-generation write.
     void replace_index(const std::vector<DefinitionRecord> &records,
                        const IndexIdentity &identity,
                        const IndexInputManifest &manifest);
     // Replaces the reusable command manifest and raw appearances together.
     // Artifacts must match manifest entries in compilation-database order.
+    // This Session 2 interface does not update merged definitions or index
+    // identity; do not compose it with replace_index().
     void replace_translation_unit_artifacts(
         const IndexInputManifest &manifest,
         const std::vector<TranslationUnitArtifact> &artifacts);
