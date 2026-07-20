@@ -54,6 +54,10 @@ int main(int argc, char **argv) {
         sql = "UPDATE metadata SET value = '" +
               std::to_string(scalps::current_input_manifest_version + 1) +
               "' WHERE key = 'input_manifest_version'";
+    } else if (mode == "corrupt-artifacts") {
+        sql = "UPDATE translation_unit_appearances SET ordinal = ordinal + 100 "
+              "WHERE id = (SELECT id FROM translation_unit_appearances "
+              "ORDER BY id LIMIT 1)";
     } else {
         std::cerr << "unknown index mode: " << mode << '\n';
         return 2;

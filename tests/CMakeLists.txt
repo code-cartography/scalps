@@ -164,6 +164,15 @@ add_test(
 )
 
 add_test(
+    NAME scalps_incremental_cli_lifecycle
+    COMMAND ${CMAKE_COMMAND}
+        -DSCALPS_EXECUTABLE=$<TARGET_FILE:scalps>
+        -DSCALPS_INDEX_PREPARE=$<TARGET_FILE:scalps_cli_index_prepare>
+        -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/incremental-cli-lifecycle
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/incremental_cli_lifecycle_test.cmake
+)
+
+add_test(
     NAME scalps_fixture_compilation_database
     COMMAND ${CMAKE_COMMAND}
         -DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json
