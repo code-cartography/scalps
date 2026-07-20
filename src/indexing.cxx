@@ -311,6 +311,149 @@ IndexInputManifest make_input_manifest(
     return manifest;
 }
 
+FreshnessResult check_index_freshness(
+    const IndexIdentity &identity, const IndexInputManifest &manifest,
+    const LoadedCompilationDatabase &database) {
+    FreshnessResult result;
+    std::set<std::string> affected;
+    bool unknown = false;
+    bool stale = false;
+
+    const auto add_reason = [&](InvalidationReasonKind kind,
+                                std::string translation_unit,
+                                std::string path, std::string detail) {
+        if (!translation_unit.empty()) {
+            affected.insert(translation_unit);
+        }
+        if (kind != InvalidationReasonKind::dependency_unreadable &&
+            kind != InvalidationReasonKind::current_inputs_incomplete &&
+            kind != InvalidationReasonKind::manifest_unavailable &&
+            kind != InvalidationReasonKind::manifest_incompatible) {
+            stale = true;
+        }
+        result.reasons.push_back({kind, std::move(translation_unit),
+                                  std::move(path), std::move(detail)});
+    };
+
+    if (manifest.version != current_input_manifest_version) {
+        unknown = true;
+        add_reason(InvalidationReasonKind::manifest_incompatible, {}, {},
+                   "stored input manifest version " +
+                       std::to_string(manifest.version) + ", expected " +
+                       std::to_string(current_input_manifest_version));
+    }
+    if (identity.extractor_version != current_extractor_version) {
+        add_reason(InvalidationReasonKind::extractor_changed, {}, {},
+                   "stored extractor version " +
+                       std::to_string(identity.extractor_version) +
+                       ", expected " +
+                       std::to_string(current_extractor_version));
+        for (const auto &input : manifest.translation_units) {
+            affected.insert(input.project_file);
+        }
+    }
+    if (database.invalid_command_count != 0 ||
+        database.missing_source_count != 0) {
+        unknown = true;
+        add_reason(InvalidationReasonKind::current_inputs_incomplete, {}, {},
+                   "current compilation database has invalid or missing "
+                   "project inputs");
+    }
+
+    struct CurrentCommand {
+        std::string project_file;
+        std::string hash;
+        bool matched = false;
+    };
+    std::vector<CurrentCommand> current_commands;
+    current_commands.reserve(database.commands.size());
+    for (const auto &command : database.commands) {
+        current_commands.push_back(
+            {command.project_file, compilation_command_hash(command), false});
+    }
+
+    for (const auto &stored : manifest.translation_units) {
+        auto exact = std::find_if(
+            current_commands.begin(), current_commands.end(),
+            [&stored](const auto &current) {
+                return !current.matched &&
+                       current.project_file == stored.project_file &&
+                       current.hash == stored.command_hash;
+            });
+        if (exact == current_commands.end()) {
+            auto changed = std::find_if(
+                current_commands.begin(), current_commands.end(),
+                [&stored](const auto &current) {
+                    return !current.matched &&
+                           current.project_file == stored.project_file;
+                });
+            if (changed != current_commands.end()) {
+                changed->matched = true;
+                add_reason(InvalidationReasonKind::command_changed,
+                           stored.project_file, stored.project_file,
+                           "compilation command changed");
+            } else {
+                add_reason(InvalidationReasonKind::command_removed,
+                           stored.project_file, stored.project_file,
+                           "compilation command was removed");
+            }
+            continue;
+        }
+        exact->matched = true;
+
+        for (const auto &dependency : stored.dependencies) {
+            const fs::path path =
+                dependency.path_kind == InputPathKind::project
+                    ? database.project_root / dependency.path
+                    : fs::path(dependency.path);
+            std::error_code error;
+            const bool exists = fs::exists(path, error);
+            if (error) {
+                unknown = true;
+                add_reason(InvalidationReasonKind::dependency_unreadable,
+                           stored.project_file, dependency.path,
+                           "cannot inspect input: " + error.message());
+                continue;
+            }
+            if (!exists) {
+                add_reason(InvalidationReasonKind::dependency_missing,
+                           stored.project_file, dependency.path,
+                           "input no longer exists");
+                continue;
+            }
+            try {
+                if (file_content_hash(path) != dependency.content_hash) {
+                    add_reason(InvalidationReasonKind::dependency_changed,
+                               stored.project_file, dependency.path,
+                               "input content changed");
+                }
+            } catch (const std::exception &error) {
+                unknown = true;
+                add_reason(InvalidationReasonKind::dependency_unreadable,
+                           stored.project_file, dependency.path, error.what());
+            }
+        }
+    }
+
+    for (const auto &current : current_commands) {
+        if (!current.matched) {
+            add_reason(InvalidationReasonKind::command_added,
+                       current.project_file, current.project_file,
+                       "compilation command was added");
+        }
+    }
+
+    result.affected_translation_units.assign(affected.begin(), affected.end());
+    if (stale) {
+        result.freshness = IndexFreshness::stale;
+    } else if (unknown) {
+        result.freshness = IndexFreshness::unknown;
+    } else {
+        result.freshness = IndexFreshness::fresh;
+    }
+    return result;
+}
+
 IndexIdentity make_index_identity(const fs::path &database_file,
                                   const fs::path &project_root) {
     IndexIdentity identity;

@@ -27,6 +27,9 @@ std::string compilation_command_hash(const CompilationCommand &command);
 IndexInputManifest make_input_manifest(
     const LoadedCompilationDatabase &database,
     const ExtractionResult &extraction);
+FreshnessResult check_index_freshness(
+    const IndexIdentity &identity, const IndexInputManifest &manifest,
+    const LoadedCompilationDatabase &database);
 
 // Builds the identity stored with a complete replacement. Failure to read the
 // compilation database is fatal; source revision discovery is best effort.

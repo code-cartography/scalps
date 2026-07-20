@@ -165,6 +165,93 @@ void test_make_input_manifest(const fs::path &directory) {
            "dependency identities use content hashes");
 }
 
+void test_freshness_check(const fs::path &directory) {
+    fs::create_directories(directory / "include");
+    const auto source = directory / "editor.cxx";
+    const auto header = directory / "include/editor.hxx";
+    write_file(source, "#include \"include/editor.hxx\"\n");
+    write_file(header, "struct Editor {};\n");
+
+    scalps::LoadedCompilationDatabase database;
+    database.project_root = directory;
+    database.commands.push_back(
+        {directory,
+         source,
+         "editor.cxx",
+         {"clang++", "-Iinclude", "-c", source.string()},
+         {}});
+    scalps::ExtractionResult extraction;
+    extraction.dependencies.push_back({0, {source, header}});
+    const auto manifest = scalps::make_input_manifest(database, extraction);
+    scalps::IndexIdentity identity;
+    identity.compilation_database_hash = "sha256:test";
+
+    const auto fresh =
+        scalps::check_index_freshness(identity, manifest, database);
+    expect(fresh.freshness == scalps::IndexFreshness::fresh &&
+               fresh.reasons.empty(),
+           "unchanged commands and dependencies are fresh");
+
+    write_file(header, "struct Editor { int mode; };\n");
+    const auto stale =
+        scalps::check_index_freshness(identity, manifest, database);
+    expect(stale.freshness == scalps::IndexFreshness::stale &&
+               stale.affected_translation_units ==
+                   std::vector<std::string>{"editor.cxx"} &&
+               stale.reasons.size() == 1 &&
+               stale.reasons.front().kind ==
+                   scalps::InvalidationReasonKind::dependency_changed,
+           "a changed header makes its translation unit stale");
+
+    auto changed_database = database;
+    changed_database.commands.front().arguments.push_back("-DCHANGED");
+    const auto changed_command =
+        scalps::check_index_freshness(identity, manifest, changed_database);
+    expect(changed_command.freshness == scalps::IndexFreshness::stale &&
+               changed_command.reasons.front().kind ==
+                   scalps::InvalidationReasonKind::command_changed,
+           "a changed compilation command makes its translation unit stale");
+
+    write_file(header, "struct Editor {};\n");
+    auto incompatible = manifest;
+    ++incompatible.version;
+    const auto unknown =
+        scalps::check_index_freshness(identity, incompatible, database);
+    expect(unknown.freshness == scalps::IndexFreshness::unknown,
+           "an incompatible manifest has unknown freshness");
+
+    auto added_database = database;
+    auto added_command = database.commands.front();
+    added_command.file = directory / "second.cxx";
+    added_command.project_file = "second.cxx";
+    added_command.arguments.back() = added_command.file.string();
+    write_file(added_command.file, "void second() {}\n");
+    added_database.commands.push_back(std::move(added_command));
+    const auto added =
+        scalps::check_index_freshness(identity, manifest, added_database);
+    expect(added.freshness == scalps::IndexFreshness::stale &&
+               added.reasons.back().kind ==
+                   scalps::InvalidationReasonKind::command_added,
+           "an added compilation command makes the index stale");
+
+    auto removed_database = database;
+    removed_database.commands.clear();
+    const auto removed =
+        scalps::check_index_freshness(identity, manifest, removed_database);
+    expect(removed.freshness == scalps::IndexFreshness::stale &&
+               removed.reasons.front().kind ==
+                   scalps::InvalidationReasonKind::command_removed,
+           "a removed compilation command makes the index stale");
+
+    fs::remove(header);
+    const auto missing =
+        scalps::check_index_freshness(identity, manifest, database);
+    expect(missing.freshness == scalps::IndexFreshness::stale &&
+               missing.reasons.front().kind ==
+                   scalps::InvalidationReasonKind::dependency_missing,
+           "a removed dependency makes its translation unit stale");
+}
+
 void test_identity(const fs::path &directory) {
     fs::remove_all(directory);
     fs::create_directories(directory / ".git/refs/heads");
@@ -212,5 +299,6 @@ int main(int argc, char **argv) {
     test_identifier_tokens();
     test_input_manifest_records_command_and_file_identity();
     test_make_input_manifest(fs::absolute(argv[1]));
+    test_freshness_check(fs::absolute(argv[1]));
     test_identity(fs::absolute(argv[1]));
 }
