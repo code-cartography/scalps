@@ -551,6 +551,107 @@ void test_staged_searchable_record_rebuild(
     remove_database(destination);
 }
 
+void test_staged_definition_identity_is_stable(
+    const std::filesystem::path &path) {
+    const auto first_path = path.string() + ".identity-first";
+    const auto second_path = path.string() + ".identity-second";
+    const auto destination = path.string() + ".identity-destination";
+    remove_database(first_path);
+    remove_database(second_path);
+    remove_database(destination);
+    const auto identity = make_identity();
+    const scalps::TranslationUnitInput first_input{
+        "src/first.cxx", "sha256:first", {}};
+    const scalps::TranslationUnitInput second_input{
+        "src/second.cxx", "sha256:second", {}};
+    const auto first_record = make_record("usr-z");
+    const auto second_record = make_record("usr-a");
+    {
+        scalps::DefinitionStorage storage(first_path);
+        storage.replace_index(
+            {identity,
+             {scalps::current_input_manifest_version,
+              {first_input, second_input}},
+             {{first_input.project_file, first_input.command_hash,
+               {first_record}},
+              {second_input.project_file, second_input.command_hash,
+               {second_record}}},
+             {}});
+    }
+    {
+        scalps::DefinitionStorage storage(second_path);
+        storage.replace_index(
+            {identity,
+             {scalps::current_input_manifest_version,
+              {second_input, first_input}},
+             {{second_input.project_file, second_input.command_hash,
+               {second_record}},
+              {first_input.project_file, first_input.command_hash,
+               {first_record}}},
+             {make_record("usr-old-row")}});
+    }
+
+    auto first = scalps::StagedIndex::clone(first_path, destination, identity);
+    auto second =
+        scalps::StagedIndex::clone(second_path, destination, identity);
+    const auto first_merge = first.rebuild_searchable_records();
+    const auto second_merge = second.rebuild_searchable_records();
+    expect(first_merge.definitions == second_merge.definitions &&
+               first_merge.definitions.size() == 2 &&
+               first_merge.definitions[0].identity() ==
+                   second_record.identity() &&
+               first_merge.definitions[1].identity() ==
+                   first_record.identity(),
+           "definition identities and order do not depend on artifact or row "
+           "insertion order");
+
+    remove_database(first_path);
+    remove_database(second_path);
+    remove_database(destination);
+}
+
+void test_staged_conflicts_reject_searchable_rebuild(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    const auto destination = path.string() + ".conflict-destination";
+    remove_database(destination);
+    const auto identity = make_identity();
+    auto expected = make_record("usr-previous");
+    auto first = make_record("usr-conflict");
+    auto second = first;
+    second.signature = "void fixture::Editor::setWrapMode(long mode)";
+    const scalps::IndexInputManifest manifest{
+        scalps::current_input_manifest_version,
+        {{"src/shared.cxx", "sha256:first", {}},
+         {"src/shared.cxx", "sha256:second", {}},
+         {"src/other.cxx", "sha256:other", {}}}};
+    const std::vector<scalps::TranslationUnitArtifact> artifacts{
+        {"src/shared.cxx", "sha256:first", {first}},
+        {"src/shared.cxx", "sha256:second", {second}},
+        {"src/other.cxx", "sha256:other", {first}},
+    };
+    {
+        scalps::DefinitionStorage storage(path);
+        storage.replace_index({identity, manifest, artifacts, {expected}});
+    }
+
+    auto staged = scalps::StagedIndex::clone(path, destination, identity);
+    const auto merge = staged.rebuild_searchable_records();
+    expect(merge.conflicting_definitions == 1 &&
+               merge.diagnostics.size() == 1 &&
+               merge.diagnostics[0].translation_units ==
+                   std::vector<std::string>(
+                       {"src/other.cxx",
+                        "src/shared.cxx [sha256:first]",
+                        "src/shared.cxx [sha256:second]"}),
+           "a staged conflict diagnoses every contributing command");
+    expect(staged.storage().definitions() ==
+               std::vector<scalps::DefinitionRecord>{expected},
+           "a staged conflict refuses to create publishable searchable rows");
+
+    remove_database(destination);
+}
+
 void test_translation_unit_artifact_tables(
     const std::filesystem::path &path) {
     remove_database(path);
@@ -1342,6 +1443,8 @@ int main(int argc, char **argv) {
     test_staged_index_snapshot(path);
     test_staged_translation_unit_replacements(path);
     test_staged_searchable_record_rebuild(path);
+    test_staged_definition_identity_is_stable(path);
+    test_staged_conflicts_reject_searchable_rebuild(path);
     test_translation_unit_artifact_tables(path);
     test_translation_unit_artifacts_round_trip(path);
     test_translation_unit_artifact_write_validation(path);

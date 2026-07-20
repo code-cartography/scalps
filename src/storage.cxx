@@ -2267,12 +2267,20 @@ void StagedIndex::apply_translation_unit_replacements(
 MergeResult StagedIndex::rebuild_searchable_records() {
     std::vector<ExtractedDefinition> appearances;
     const auto artifacts = storage().translation_unit_artifacts();
+    std::map<std::string, std::size_t> project_file_counts;
+    for (const auto &artifact : artifacts) {
+        ++project_file_counts[artifact.project_file];
+    }
     for (std::size_t command_index = 0; command_index < artifacts.size();
          ++command_index) {
         const auto &artifact = artifacts[command_index];
+        auto contributor = artifact.project_file;
+        if (project_file_counts.at(artifact.project_file) > 1) {
+            contributor += " [" + artifact.command_hash + "]";
+        }
         for (const auto &definition : artifact.appearances) {
             appearances.push_back(
-                {artifact.project_file, definition, command_index});
+                {contributor, definition, command_index});
         }
     }
 
