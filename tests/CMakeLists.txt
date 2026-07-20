@@ -123,6 +123,19 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/search-test
 )
 
+add_executable(scalps_output_format_test
+    output_format_test.cxx
+)
+target_link_libraries(scalps_output_format_test PRIVATE
+    scalps_core
+    PkgConfig::SCALPS_JSONCPP
+)
+
+add_test(
+    NAME scalps_output_format
+    COMMAND scalps_output_format_test
+)
+
 add_executable(scalps_indexing_test
     indexing_test.cxx
 )

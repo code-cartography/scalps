@@ -113,6 +113,7 @@ add_library(scalps_core STATIC
     src/extraction.cxx
     src/indexing.cxx
     src/merge.cxx
+    src/output_format.cxx
     src/search.cxx
     src/storage.cxx
     src/text_analysis.cxx
