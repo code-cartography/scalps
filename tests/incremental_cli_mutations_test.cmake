@@ -266,3 +266,42 @@ endif()
 run_scalps(result output error search --limit 1 firstModeTwo)
 require_equal("${result}" "0" "retained duplicate command definition status")
 compare_with_full("multiple commands for one source" firstModeOne firstModeTwo)
+
+set(scenario "selective extraction work metrics")
+set(project_directory "${TEST_DIRECTORY}/work_metrics/project")
+file(REMOVE_RECURSE "${TEST_DIRECTORY}/work_metrics")
+file(MAKE_DIRECTORY "${project_directory}/build")
+set(commands "")
+foreach(unit RANGE 1 12)
+    set(source "unit_${unit}.cxx")
+    file(WRITE "${project_directory}/${source}"
+        "namespace fixture { int unit${unit}Value() { return ${unit}; } }\n")
+    set(command
+        "{\"directory\":\"${project_directory}\",\"file\":\"${source}\",\"arguments\":[\"clang++\",\"-std=c++17\",\"-c\",\"${source}\"]}")
+    if(commands STREQUAL "")
+        set(commands "${command}")
+    else()
+        string(APPEND commands ",${command}")
+    endif()
+endforeach()
+file(WRITE "${project_directory}/build/compile_commands.json" "[${commands}]")
+build_baseline()
+file(APPEND "${project_directory}/unit_7.cxx"
+    "namespace fixture { int selectivelyExtracted() { return 77; } }\n")
+run_scalps(result output error index --project-root .)
+require_equal("${result}" "0" "selective extraction exit status")
+require_incremental_counts("${output}" 11 1 0 0 "selective extraction")
+if(NOT output MATCHES
+   "extraction attempts: 1 successful, 0 failed of 1" OR
+   NOT output MATCHES
+   "translation units in complete generation: 12")
+    message(FATAL_ERROR "selective extraction work summary:\n${output}")
+endif()
+require_equal("${error}" "Indexing 1/1: unit_7.cxx\n"
+    "selective extraction progress")
+if(NOT output MATCHES "elapsed time: ([0-9]+\\.[0-9][0-9]) seconds")
+    message(FATAL_ERROR "selective extraction elapsed time:\n${output}")
+endif()
+message(STATUS
+    "Selective extraction diagnostic time: ${CMAKE_MATCH_1} seconds")
+compare_with_full("selective extraction" selectivelyExtracted unit12Value)
