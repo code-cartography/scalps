@@ -130,6 +130,14 @@ void report_extraction_exclusions(
     }
 }
 
+void report_extraction_progress(std::ostream &error,
+                                const ExtractionProgress &progress) {
+    error << "Indexing " << progress.translation_unit << '/'
+          << progress.translation_unit_count << ": " << progress.project_file
+          << '\n'
+          << std::flush;
+}
+
 void report_merge_diagnostics(std::ostream &error,
                               const std::vector<MergeDiagnostic> &diagnostics) {
     for (const auto &diagnostic : diagnostics) {
@@ -469,7 +477,10 @@ int run_index(const std::vector<std::string_view> &arguments,
 
     report_compilation_command_diagnostics(error, database.diagnostics);
     try {
-        auto extraction = extract_definitions(database);
+        auto extraction = extract_definitions(
+            database, [&error](const auto &progress) {
+                report_extraction_progress(error, progress);
+            });
         report_extraction_diagnostics(error, extraction.diagnostics);
         report_extraction_exclusions(error, extraction.exclusions);
         auto merge = merge_definitions(extraction.appearances);

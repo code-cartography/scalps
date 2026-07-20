@@ -120,6 +120,10 @@ require_equal("${output}"
     "Indexing summary:\n  compilation commands: 2 accepted of 2\n  translation units: 2 successful, 0 failed of 2\n  extracted appearances: 11\n  repeated appearances: 1\n  ignored compiler-generated project definitions: 0\n  ignored project template instantiations: 0\n  excluded macro-generated definitions: 1\n  skipped project definitions: 0\n  conflicting definitions: 0\n  merged definitions: 10\nIndex written: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
     "index defaults")
 if(NOT error MATCHES
+    "^Indexing 1/2: source.cxx\nIndexing 2/2: source_second.cxx\n")
+    message(FATAL_ERROR "translation-unit progress:\n${error}")
+endif()
+if(NOT error MATCHES
     "scalps: warning: shared.hxx:[0-9]+:[0-9]+: excluded macro-generated definition 'fixture::generatedByMacro'")
     message(FATAL_ERROR "macro exclusion warning:\n${error}")
 endif()
@@ -156,6 +160,9 @@ if(NOT error MATCHES
     "scalps: error: compilation command 2 \\(missing.cxx\\): translation-unit file does not exist or is not a regular file")
     message(FATAL_ERROR "missing source diagnostic:\n${error}")
 endif()
+if(NOT error MATCHES "Indexing 1/1: source.cxx")
+    message(FATAL_ERROR "incomplete command progress:\n${error}")
+endif()
 if(NOT error MATCHES "indexing was incomplete; no index was written")
     message(FATAL_ERROR "incomplete index error:\n${error}")
 endif()
@@ -172,6 +179,9 @@ if(NOT output MATCHES "translation units: 0 successful, 1 failed of 1")
 endif()
 if(NOT error MATCHES "malformed.cxx:[0-9]+:[0-9]+:")
     message(FATAL_ERROR "parse failure location:\n${error}")
+endif()
+if(NOT error MATCHES "^Indexing 1/1: malformed.cxx\n")
+    message(FATAL_ERROR "parse failure progress:\n${error}")
 endif()
 execute_process(
     COMMAND "${SCALPS_INDEX_INSPECT}"
