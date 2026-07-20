@@ -149,4 +149,4 @@ Incremental work:
   skipped project definitions this run: 0
 ```
 
-The following completion summary counts the full generation rather than only the extracted subset. A no-op prints the four planning counts followed by `Index unchanged` and does not print extraction attempts.
+The `Indexing summary` printed after this block counts the full generation rather than only the extracted subset; it includes `translation units in complete generation` and the merged appearance and definition totals. A no-op prints the four planning counts followed by `Index unchanged` and does not print extraction attempts.

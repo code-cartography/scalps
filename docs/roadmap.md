@@ -138,6 +138,6 @@ Document which fields are required, how additive fields are introduced, when the
 
 ## Integrations and broader retrieval
 
-After machine-readable output and incremental indexing are stable, evaluate editor integration, additional definition kinds, performance work, interactive use, and learned retrieval from observed workflows. Learned or fuzzy retrieval should add candidates without overriding strong literal and structural evidence.
+After machine-readable output is stable, evaluate editor integration, additional definition kinds, performance work, interactive use, and learned retrieval from observed workflows. Learned or fuzzy retrieval should add candidates without overriding strong literal and structural evidence.
 
 Acceptance criteria for this stage should be based on recorded user searches and measured indexing or query costs rather than assumed needs.

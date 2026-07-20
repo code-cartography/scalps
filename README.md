@@ -8,7 +8,7 @@ Ordinary text search is excellent when you know the spelling you need. Search be
 
 scalps searches definitions rather than arbitrary text windows. It uses C++ identifier structure, operation words, signatures, documentation, resolved relationships, bodies, and paths to distinguish nearby candidates. Every result includes an exact source range; verbose output includes the score contributions that put it there.
 
-scalps runs locally and does not require a model or remote service. It is experimental, currently supports C++ function and method definitions, and rebuilds its complete index on each indexing run.
+scalps runs locally and does not require a model or remote service. It is experimental and currently supports C++ function and method definitions. Indexing plans no-op, selective, or clean full updates and publishes only a complete validated generation when an update is needed.
 
 ## Requirements
 
@@ -144,7 +144,7 @@ Use `scalps --help` for the complete command syntax and exit-status summary.
 - There is no editor integration, interactive interface, remote service, or learned retrieval.
 - Index storage is versioned. After extractor, schema, or ranking changes, an older index may be rejected and must be rebuilt.
 
-Incremental indexing, machine-readable output, and other project gaps are staged in the [roadmap](docs/roadmap.md).
+Machine-readable output and other project gaps are staged in the [roadmap](docs/roadmap.md).
 
 ## Documentation
 

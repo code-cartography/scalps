@@ -297,8 +297,13 @@ if(NOT output MATCHES
    "translation units in complete generation: 12")
     message(FATAL_ERROR "selective extraction work summary:\n${output}")
 endif()
-require_equal("${error}" "Indexing 1/1: unit_7.cxx\n"
-    "selective extraction progress")
+string(REGEX MATCHALL "Indexing [0-9]+/[0-9]+:"
+    extraction_progress "${error}")
+list(LENGTH extraction_progress extraction_progress_count)
+if(NOT error MATCHES "(^|\n)Indexing 1/1: unit_7\\.cxx\n" OR
+   NOT extraction_progress_count EQUAL 1)
+    message(FATAL_ERROR "selective extraction progress:\n${error}")
+endif()
 if(NOT output MATCHES "elapsed time: ([0-9]+\\.[0-9][0-9]) seconds")
     message(FATAL_ERROR "selective extraction elapsed time:\n${output}")
 endif()

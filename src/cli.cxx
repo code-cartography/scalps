@@ -60,7 +60,7 @@ void print_help(std::ostream &output) {
               "  A current index reports 'Index unchanged' without "
               "replacing it.\n"
               "  Missing or incompatible reuse data causes a clean rebuild.\n"
-              "  Summaries report reused, extracted, added, and removed "
+              "  Summaries report reused, re-extracted, added, and removed "
               "work.\n"
               "  Failed updates leave the previous complete index in place.\n"
               "\n"
