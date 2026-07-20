@@ -67,7 +67,7 @@ Parse failures, invalid project commands, skipped eligible definitions, merge co
 - `1`: the run was incomplete because of invalid or missing project commands, translation-unit failures, skipped eligible definitions, or merge conflicts; no replacement index was committed.
 - `2`: command-line parsing, compilation-database loading, index opening, schema validation, or another indexing operation failed.
 
-Diagnostics and progress go to standard error. The indexing summary and successful index path go to standard output.
+Diagnostics and progress go to standard error. The indexing summary and successful index path go to standard output. The summary's elapsed time uses a monotonic clock and covers compilation-database loading through the completed index write. For an incomplete run, it covers work through extraction and merging before scalps decides not to write an index.
 
 While extracting definitions, scalps writes the translation unit it is about to process to standard error and flushes the line immediately. The one-based position and total command count show overall progress, while the path identifies a translation unit if Clang takes unusually long to process it:
 
@@ -98,6 +98,7 @@ Indexing summary:
   skipped project definitions: 0
   conflicting definitions: 0
   merged definitions: 21
+  elapsed time: 1.27 seconds
 Index written: /work/project/.scalps/index.sqlite
 ```
 

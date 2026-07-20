@@ -10,6 +10,7 @@
 #include <llvm/Support/FileSystem.h>
 
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <locale>
@@ -154,10 +155,21 @@ void report_merge_diagnostics(std::ostream &error,
     }
 }
 
+std::string format_index_duration(
+    std::chrono::steady_clock::duration duration) {
+    std::ostringstream formatted;
+    formatted.imbue(std::locale::classic());
+    formatted.setf(std::ios::fixed, std::ios::floatfield);
+    formatted.precision(2);
+    formatted << std::chrono::duration<double>(duration).count();
+    return formatted.str();
+}
+
 void print_index_summary(std::ostream &output,
                          const LoadedCompilationDatabase &database,
                          const ExtractionResult &extraction,
-                         const MergeResult &merge) {
+                         const MergeResult &merge,
+                         std::chrono::steady_clock::duration duration) {
     output << "Indexing summary:\n"
            << "  compilation commands: " << database.commands.size()
            << " accepted of " << database.total_command_count << "\n"
@@ -176,7 +188,9 @@ void print_index_summary(std::ostream &output,
            << extraction.skipped_definitions << "\n"
            << "  conflicting definitions: " << merge.conflicting_definitions
            << "\n"
-           << "  merged definitions: " << merge.definitions.size() << "\n";
+           << "  merged definitions: " << merge.definitions.size() << "\n"
+           << "  elapsed time: " << format_index_duration(duration)
+           << " seconds\n";
 }
 
 std::filesystem::path resolve_index_path(
@@ -466,6 +480,7 @@ int run_index(const std::vector<std::string_view> &arguments,
         return report_failure(error, path_error.what());
     }
 
+    const auto indexing_started = std::chrono::steady_clock::now();
     LoadedCompilationDatabase database;
     try {
         database = load_compilation_database(compile_commands, project_root,
@@ -485,19 +500,31 @@ int run_index(const std::vector<std::string_view> &arguments,
         report_extraction_exclusions(error, extraction.exclusions);
         auto merge = merge_definitions(extraction.appearances);
         report_merge_diagnostics(error, merge.diagnostics);
-        print_index_summary(output, database, extraction, merge);
 
         if (!indexing_is_complete(database, extraction, merge)) {
+            print_index_summary(output, database, extraction, merge,
+                                std::chrono::steady_clock::now() -
+                                    indexing_started);
             error << "scalps: error: indexing was incomplete; no index was "
                      "written\n";
             return incomplete_status;
         }
 
-        populate_identifier_tokens(merge.definitions);
-        const auto identity =
-            make_index_identity(database.database_file, database.project_root);
-        create_index_directory(index_path);
-        write_complete_index(index_path, merge.definitions, identity);
+        try {
+            populate_identifier_tokens(merge.definitions);
+            const auto identity = make_index_identity(database.database_file,
+                                                      database.project_root);
+            create_index_directory(index_path);
+            write_complete_index(index_path, merge.definitions, identity);
+        } catch (...) {
+            print_index_summary(output, database, extraction, merge,
+                                std::chrono::steady_clock::now() -
+                                    indexing_started);
+            throw;
+        }
+        print_index_summary(output, database, extraction, merge,
+                            std::chrono::steady_clock::now() -
+                                indexing_started);
         output << "Index written: " << index_path.string() << "\n";
         return complete_status;
     } catch (const std::exception &index_error) {

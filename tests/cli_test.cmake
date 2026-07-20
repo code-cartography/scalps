@@ -95,6 +95,17 @@ function(require_equal actual expected description)
     endif()
 endfunction()
 
+function(remove_index_time output_variable input description)
+    if(NOT "${input}" MATCHES
+        "  elapsed time: [0-9]+\\.[0-9][0-9] seconds\n")
+        message(FATAL_ERROR "${description} elapsed time:\n${input}")
+    endif()
+    string(REGEX REPLACE
+        "  elapsed time: [0-9]+\\.[0-9][0-9] seconds\n" "" result
+        "${input}")
+    set(${output_variable} "${result}" PARENT_SCOPE)
+endfunction()
+
 run_scalps(result output error --help)
 require_equal("${result}" "0" "--help exit status")
 if(NOT output MATCHES "scalps index.*scalps search")
@@ -116,7 +127,8 @@ require_equal("${error}" "" "--version stderr")
 
 run_scalps(result output error index)
 require_equal("${result}" "0" "index exit status")
-require_equal("${output}"
+remove_index_time(output_without_time "${output}" "index defaults")
+require_equal("${output_without_time}"
     "Indexing summary:\n  compilation commands: 2 accepted of 2\n  translation units: 2 successful, 0 failed of 2\n  extracted appearances: 11\n  repeated appearances: 1\n  ignored compiler-generated project definitions: 0\n  ignored project template instantiations: 0\n  excluded macro-generated definitions: 1\n  skipped project definitions: 0\n  conflicting definitions: 0\n  merged definitions: 10\nIndex written: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
     "index defaults")
 if(NOT error MATCHES
@@ -153,7 +165,8 @@ run_scalps(result output error index
     --project-root .
     --index state/search.sqlite)
 require_equal("${result}" "1" "incomplete command exit status")
-require_equal("${output}"
+remove_index_time(output_without_time "${output}" "incomplete command summary")
+require_equal("${output_without_time}"
     "Indexing summary:\n  compilation commands: 1 accepted of 2\n  translation units: 1 successful, 0 failed of 1\n  extracted appearances: 9\n  repeated appearances: 0\n  ignored compiler-generated project definitions: 0\n  ignored project template instantiations: 0\n  excluded macro-generated definitions: 1\n  skipped project definitions: 0\n  conflicting definitions: 0\n  merged definitions: 9\n"
     "incomplete command summary")
 if(NOT error MATCHES
