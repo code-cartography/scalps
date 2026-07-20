@@ -17,6 +17,7 @@ scalps runs locally and does not require a model or remote service. It is experi
 - CMake 3.20 or newer.
 - GCC 15 with C++17 support.
 - LLVM and Clang 19.1.x development files, including Clang's builtin headers.
+- JsonCpp 1.9.6 development files.
 - SQLite 3.35 or newer with FTS5 support and development files.
 
 These are the currently supported versions, not a portability claim. See the [supported-environment policy](docs/support.md) for the compatibility and upgrade policy.

@@ -7,7 +7,7 @@ scalps supports a user-local installation and an openSUSE RPM installation. Dire
 Install the supported build environment on openSUSE Leap 16:
 
 ```sh
-sudo zypper install cmake gcc-c++ llvm19-devel clang19-devel sqlite3-devel
+sudo zypper install cmake gcc-c++ llvm19-devel clang19-devel jsoncpp-devel sqlite3-devel
 ```
 
 Configure, build, and test scalps before installing it:
@@ -63,6 +63,6 @@ Zypper records the package's files and shared-library dependencies. Remove it, i
 sudo zypper remove scalps
 ```
 
-The RPM links to the openSUSE LLVM, Clang, SQLite, and C++ runtime packages. It does not bundle copies of those libraries or Clang's builtin headers. The current `libclang-cpp19` package supplies both `libclang-cpp.so.19.1` and the builtin headers below `/usr/lib64/clang/19`.
+The RPM links to the openSUSE LLVM, Clang, JsonCpp, SQLite, and C++ runtime packages. It does not bundle copies of those libraries or Clang's builtin headers. The current `libclang-cpp19` package supplies both `libclang-cpp.so.19.1` and the builtin headers below `/usr/lib64/clang/19`.
 
 There is no published openSUSE Build Service repository yet. Publishing and repository enrollment belong to the first public release.

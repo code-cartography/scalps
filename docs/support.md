@@ -8,10 +8,11 @@ The only supported build and runtime environment is openSUSE Leap 16.0 on x86-64
 | C and C++ compiler | GCC 15.x from Leap 16 |
 | C++ language level | C++17 |
 | LLVM and Clang | 19.1.x from Leap 16 |
+| JsonCpp | 1.9.6 from Leap 16 |
 | SQLite | 3.35 or newer from Leap 16, built with FTS5 |
 | CMake | 3.20 or newer |
 
-CMake checks the operating-system identity, GCC major version, LLVM and Clang minor version, SQLite version, FTS5 availability, and the presence of Clang's builtin headers. A failed check names the unsupported or missing component.
+CMake checks the operating-system identity, GCC major version, LLVM and Clang minor version, JsonCpp version, SQLite version, FTS5 availability, and the presence of Clang's builtin headers. A failed check names the unsupported or missing component.
 
 The LLVM and Clang 19.1 coupling is intentional and temporary. scalps links to Clang's C++ interface and uses its builtin headers, so a new LLVM or Clang minor version is not treated as an automatic compatible upgrade.
 

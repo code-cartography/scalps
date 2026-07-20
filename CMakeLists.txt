@@ -89,6 +89,13 @@ if(NOT SCALPS_SQLITE_HAS_FTS5)
     message(FATAL_ERROR "scalps requires SQLite built with FTS5 support.")
 endif()
 
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SCALPS_JSONCPP QUIET IMPORTED_TARGET jsoncpp=1.9.6)
+if(NOT SCALPS_JSONCPP_FOUND)
+    message(FATAL_ERROR
+        "JsonCpp 1.9.6 development files were not found. Install jsoncpp-devel.")
+endif()
+
 add_library(scalps_clang INTERFACE)
 target_include_directories(scalps_clang SYSTEM INTERFACE
     ${LLVM_INCLUDE_DIRS}
@@ -121,6 +128,7 @@ target_compile_definitions(scalps_core PRIVATE
 )
 target_link_libraries(scalps_core PRIVATE
     scalps_clang
+    PkgConfig::SCALPS_JSONCPP
     scalps_sqlite
 )
 
