@@ -35,9 +35,9 @@ Document which fields are required, how additive fields are introduced, when the
 
 Incremental indexing must preserve the current guarantee that search sees one complete and internally consistent index. Updating only the translation unit named on the command line is insufficient because headers, compile options, generated inputs, and deleted definitions can affect many stored records.
 
-### Record invalidation inputs
+### Record invalidation inputs — complete
 
-Define per-translation-unit ownership and store the compile command, relevant file dependencies, extractor version, and content or modification identity needed to decide whether an existing extraction can be reused. Determine how Clang dependency discovery handles generated headers, response files, modules if supported, and compiler builtin inputs.
+This foundation was completed in July 2026. Complete indexes store normalized command identities and content hashes for each translation unit's source, included project, generated, builtin and system headers, and command response files. `scalps status` reports fresh, stale, or unknown and returns the affected translation units. Precompiled-header and module command modes return unknown until their complete input sets can be recorded.
 
 ### Re-extract affected translation units
 

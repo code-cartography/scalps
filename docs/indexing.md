@@ -8,6 +8,7 @@ This document describes how scalps chooses project definitions, builds a complet
 
 ```text
 scalps index [--compile-commands <path>] [--project-root <path>] [--index <path>]
+scalps status [--compile-commands <path>] [--project-root <path>] [--index <path>]
 ```
 
 The compilation database defaults to `build/compile_commands.json`. `--compile-commands` accepts either that JSON file or its containing directory. The project root defaults to the current working directory, and the output index defaults to `.scalps/index.sqlite` below that directory.
@@ -59,6 +60,8 @@ A normal written function that uses macros is still eligible. Macro-expanded typ
 
 Indexing collects and validates all records before starting replacement. Definitions, FTS rows, relationship tables, and index identity metadata are then written in one transaction. Stale rows are removed only as part of that successful transaction.
 
+The same transaction stores an input manifest for each accepted translation unit. Each entry contains the normalized compilation-command identity and content hashes for the main source, headers reported by Clang's preprocessor, system and generated headers, and response files named by the command. Project inputs use project-relative paths; inputs outside the project use normalized absolute paths.
+
 Parse failures, invalid project commands, skipped eligible definitions, merge conflicts, or storage errors do not leave a partial index visible. If a prior usable index exists, it remains in place after an incomplete run or failed replacement.
 
 ## Exit statuses
@@ -80,9 +83,19 @@ Indexing 2/2: src/parser.cxx
 
 The metadata stored with a complete index includes the schema version, extractor version, ranking-configuration version, compilation-database hash, and source revision when the project is in a readable Git checkout.
 
-The current versions are schema 3, extractor 4, and ranking configuration 3. A version change can make existing stored records or scores incompatible with the current executable. Search rejects an incompatible index with the found and expected versions; rebuild the index with the current executable to continue.
+The current versions are schema 4, extractor 4, and ranking configuration 3. A version change can make existing stored records or scores incompatible with the current executable. Search rejects an incompatible index with the found and expected versions; rebuild the index with the current executable to continue.
 
-The compilation-database hash and source revision describe what was indexed, but search does not currently monitor the working tree for later changes. Until incremental indexing exists, users must rerun `scalps index` after relevant source or compile-command changes.
+The compilation-database hash and source revision describe what was indexed. Search does not run a freshness check automatically. Run `scalps status` after relevant source or compile-command changes, then rerun `scalps index` when it reports a stale index.
+
+## Freshness status
+
+`scalps status` loads the current compilation database and compares its normalized commands with the stored per-translation-unit input manifest. Commands or files that were added, removed, or changed make the index stale. Changed shared headers identify every affected translation unit. The check hashes file contents rather than treating unchanged modification times as proof that a file is unchanged.
+
+The command returns 0 when every command and recorded input matches, 1 when the index is definitely stale, and 2 when freshness is unknown or the check fails. A definite stale finding takes priority over an unrelated input that cannot be checked.
+
+Freshness is unknown when current compilation-database inputs are invalid or unreadable. It is also unknown for commands using precompiled-header or module options because the current Clang include callbacks do not provide a complete input list for those modes. A full rebuild remains the safe fallback.
+
+The command is intentionally separate from search because hashing all recorded dependencies has a cost. Incremental indexing can later consume the same affected-translation-unit result without changing this check.
 
 ## Example completion summary
 

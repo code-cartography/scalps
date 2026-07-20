@@ -52,10 +52,11 @@ Run these commands from the C++ project you want to search:
 
 ```sh
 scalps index
+scalps status
 scalps search "set line wrap mode"
 ```
 
-By default, indexing reads `build/compile_commands.json`, treats the current directory as the project root, and writes `.scalps/index.sqlite`. Search reads that index and displays at most 10 definitions.
+By default, indexing reads `build/compile_commands.json`, treats the current directory as the project root, and writes `.scalps/index.sqlite`. `scalps status` checks whether the compilation commands or files used by that index have changed. Search reads the index and displays at most 10 definitions.
 
 To index a different checkout or use explicit paths:
 
@@ -105,6 +106,8 @@ The indexer reads the project's real compile commands and runs Clang with those 
 
 Repeated appearances of the same header definition are merged. A completed index replaces the prior index atomically; an incomplete extraction, parse failure, or merge conflict leaves the previous usable index untouched. Fully macro-generated functions are intentionally excluded because they do not have one contiguous written C++ definition range.
 
+Each completed index also records a content hash for every translation-unit source, included header, system header, and response file observed while Clang processes it. `scalps status` compares those records with the current compilation database and files, reporting the affected translation units when the index is stale.
+
 See [Indexing and index lifecycle](docs/indexing.md) for project boundaries, exclusions, diagnostics, exit statuses, and index compatibility.
 
 ### Finding candidates
@@ -132,6 +135,7 @@ Use `scalps --help` for the complete command syntax and exit-status summary.
 - Only C++ function and method definitions are indexed.
 - The project must provide usable compile commands, and relevant translation units must compile far enough for Clang extraction.
 - Indexing always rebuilds the complete project index; incremental indexing is not implemented.
+- Freshness is unknown for compilation commands that use precompiled-header or module options because those inputs are not completely tracked yet.
 - Fully macro-generated definitions are excluded.
 - Output is human-readable only; there is no stable machine-readable format yet.
 - There is no editor integration, interactive interface, remote service, or learned retrieval.
