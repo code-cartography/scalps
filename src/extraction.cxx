@@ -775,6 +775,7 @@ TranslationUnitExtractionResult extract_translation_unit(
     const LoadedCompilationDatabase &compilation_database,
     const CompilationCommand &command) {
     TranslationUnitExtractionResult result;
+    result.translation_unit = command.project_file;
     std::vector<DefinitionRecord> definitions;
     std::vector<ExtractionDiagnostic> definition_diagnostics;
     std::vector<ExtractionExclusion> exclusions;
@@ -833,22 +834,14 @@ TranslationUnitExtractionResult extract_translation_unit(
     return result;
 }
 
-ExtractionResult extract_definitions(
-    const LoadedCompilationDatabase &compilation_database,
-    const ExtractionProgressCallback &progress) {
+ExtractionResult compose_extraction_results(
+    std::vector<TranslationUnitExtractionResult> translation_units) {
     ExtractionResult result;
-    result.attempted_translation_units = compilation_database.commands.size();
+    result.attempted_translation_units = translation_units.size();
 
     for (std::size_t command_index = 0;
-         command_index < compilation_database.commands.size();
-         ++command_index) {
-        const auto &command = compilation_database.commands[command_index];
-        if (progress) {
-            progress({command_index + 1, compilation_database.commands.size(),
-                      command.project_file});
-        }
-        auto translation_unit =
-            extract_translation_unit(compilation_database, command);
+         command_index < translation_units.size(); ++command_index) {
+        auto &translation_unit = translation_units[command_index];
         if (!translation_unit.successful) {
             ++result.failed_translation_units;
         } else {
@@ -862,7 +855,7 @@ ExtractionResult extract_definitions(
                 command_index, std::move(translation_unit.dependencies)});
             for (auto &definition : translation_unit.appearances) {
                 result.appearances.push_back(
-                    {command.project_file, std::move(definition)});
+                    {translation_unit.translation_unit, std::move(definition)});
             }
             result.exclusions.insert(
                 result.exclusions.end(),
@@ -890,6 +883,25 @@ ExtractionResult extract_definitions(
         result.exclusions.end());
     result.excluded_macro_generated_definitions = result.exclusions.size();
     return result;
+}
+
+ExtractionResult extract_definitions(
+    const LoadedCompilationDatabase &compilation_database,
+    const ExtractionProgressCallback &progress) {
+    std::vector<TranslationUnitExtractionResult> translation_units;
+    translation_units.reserve(compilation_database.commands.size());
+    for (std::size_t command_index = 0;
+         command_index < compilation_database.commands.size();
+         ++command_index) {
+        const auto &command = compilation_database.commands[command_index];
+        if (progress) {
+            progress({command_index + 1, compilation_database.commands.size(),
+                      command.project_file});
+        }
+        translation_units.push_back(
+            extract_translation_unit(compilation_database, command));
+    }
+    return compose_extraction_results(std::move(translation_units));
 }
 
 } // namespace scalps

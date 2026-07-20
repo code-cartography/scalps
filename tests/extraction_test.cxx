@@ -318,6 +318,9 @@ void test_translation_unit_extraction(
 
     expect(first.successful && second.successful,
            "accepted commands can be extracted independently");
+    expect(first.translation_unit == database.commands.front().project_file &&
+               second.translation_unit == database.commands.back().project_file,
+           "unit results identify their accepted compile commands");
     expect(!first.appearances.empty() && !second.appearances.empty(),
            "each unit result contains its own definition appearances");
     expect(!first.dependencies.empty() && !second.dependencies.empty(),
@@ -329,6 +332,42 @@ void test_translation_unit_extraction(
                          database.commands.back().file) !=
                    second.dependencies.end(),
            "each unit result includes its command source dependency");
+}
+
+void test_composed_extraction(
+    const scalps::LoadedCompilationDatabase &database,
+    const scalps::ExtractionResult &full_result) {
+    std::vector<scalps::TranslationUnitExtractionResult> translation_units;
+    for (const auto &command : database.commands) {
+        translation_units.push_back(
+            scalps::extract_translation_unit(database, command));
+    }
+    const auto composed =
+        scalps::compose_extraction_results(std::move(translation_units));
+
+    expect(composed.attempted_translation_units ==
+                   full_result.attempted_translation_units &&
+               composed.successful_translation_units ==
+                   full_result.successful_translation_units &&
+               composed.failed_translation_units ==
+                   full_result.failed_translation_units &&
+               composed.ignored_compiler_generated_definitions ==
+                   full_result.ignored_compiler_generated_definitions &&
+               composed.ignored_template_instantiations ==
+                   full_result.ignored_template_instantiations &&
+               composed.excluded_macro_generated_definitions ==
+                   full_result.excluded_macro_generated_definitions &&
+               composed.skipped_definitions ==
+                   full_result.skipped_definitions,
+           "composed extraction preserves project counters");
+    expect(composed.appearances == full_result.appearances,
+           "composed extraction preserves appearance order and origins");
+    expect(composed.dependencies == full_result.dependencies,
+           "composed extraction preserves dependency order and command indexes");
+    expect(composed.exclusions == full_result.exclusions,
+           "composed extraction preserves project exclusion deduplication");
+    expect(composed.diagnostics == full_result.diagnostics,
+           "composed extraction preserves diagnostic order");
 }
 
 void test_parse_failure(const scalps::CompilationCommand &valid_command,
@@ -352,6 +391,13 @@ void test_parse_failure(const scalps::CompilationCommand &valid_command,
     std::vector<scalps::ExtractionProgress> progress;
     const auto result = scalps::extract_definitions(
         database, [&progress](const auto &update) { progress.push_back(update); });
+    std::vector<scalps::TranslationUnitExtractionResult> translation_units;
+    for (const auto &command : database.commands) {
+        translation_units.push_back(
+            scalps::extract_translation_unit(database, command));
+    }
+    const auto independently_composed =
+        scalps::compose_extraction_results(std::move(translation_units));
     expect(progress.size() == 2 && progress[0].translation_unit == 1 &&
                progress[0].translation_unit_count == 2 &&
                progress[0].project_file == "tests/fixtures/malformed.cxx" &&
@@ -363,6 +409,12 @@ void test_parse_failure(const scalps::CompilationCommand &valid_command,
                result.successful_translation_units == 1 &&
                result.failed_translation_units == 1,
            "processing continues after a malformed translation unit");
+    expect(independently_composed.appearances == result.appearances &&
+               independently_composed.dependencies == result.dependencies &&
+               independently_composed.exclusions == result.exclusions &&
+               independently_composed.diagnostics == result.diagnostics,
+           "independent failed and successful unit results compose in command "
+           "and diagnostic order");
     expect(result.dependencies.size() == 1 &&
                result.dependencies.front().command_index == 1,
            "only successful translation units retain dependency inputs");
@@ -477,6 +529,7 @@ int main(int argc, char **argv) {
     const auto database = fixture_database(compile_commands, project_root);
     test_translation_unit_extraction(database);
     const auto result = scalps::extract_definitions(database);
+    test_composed_extraction(database, result);
     test_written_definitions(result, project_root);
     test_merged_definitions(result);
 

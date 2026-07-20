@@ -25,6 +25,14 @@ struct ExtractionDiagnostic {
     std::size_t line = 0;
     std::size_t column = 0;
     std::string message;
+
+    friend bool operator==(const ExtractionDiagnostic &left,
+                           const ExtractionDiagnostic &right) {
+        return left.issue == right.issue &&
+               left.translation_unit == right.translation_unit &&
+               left.file == right.file && left.line == right.line &&
+               left.column == right.column && left.message == right.message;
+    }
 };
 
 enum class ExtractionExclusionReason {
@@ -40,6 +48,15 @@ struct ExtractionExclusion {
     std::size_t byte_offset = 0;
     std::string qualified_name;
     std::string declaration_identity;
+
+    friend bool operator==(const ExtractionExclusion &left,
+                           const ExtractionExclusion &right) {
+        return left.reason == right.reason && left.file == right.file &&
+               left.line == right.line && left.column == right.column &&
+               left.byte_offset == right.byte_offset &&
+               left.qualified_name == right.qualified_name &&
+               left.declaration_identity == right.declaration_identity;
+    }
 };
 
 // One definition as observed while processing a translation unit. The origin
@@ -71,6 +88,7 @@ struct TranslationUnitDependencies {
 // origins and command indexes are added when unit results are composed into a
 // project extraction result.
 struct TranslationUnitExtractionResult {
+    std::string translation_unit;
     bool successful = false;
     // These counts include only declarations attributed to project files.
     std::size_t ignored_compiler_generated_definitions = 0;
@@ -116,6 +134,9 @@ using ExtractionProgressCallback =
 TranslationUnitExtractionResult extract_translation_unit(
     const LoadedCompilationDatabase &compilation_database,
     const CompilationCommand &command);
+
+ExtractionResult compose_extraction_results(
+    std::vector<TranslationUnitExtractionResult> translation_units);
 
 ExtractionResult extract_definitions(
     const LoadedCompilationDatabase &compilation_database,
