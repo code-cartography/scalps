@@ -94,6 +94,20 @@ function(run_scalps result_variable output_variable error_variable)
     set(${error_variable} "${error}" PARENT_SCOPE)
 endfunction()
 
+function(run_scalps_in_locale result_variable output_variable error_variable)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -E env LC_ALL=de_DE.utf8
+            "${SCALPS_EXECUTABLE}" ${ARGN}
+        WORKING_DIRECTORY "${TEST_DIRECTORY}"
+        RESULT_VARIABLE result
+        OUTPUT_VARIABLE output
+        ERROR_VARIABLE error
+    )
+    set(${result_variable} "${result}" PARENT_SCOPE)
+    set(${output_variable} "${output}" PARENT_SCOPE)
+    set(${error_variable} "${error}" PARENT_SCOPE)
+endfunction()
+
 function(run_scalps_with_fault fault result_variable output_variable
          error_variable)
     execute_process(
@@ -629,6 +643,12 @@ run_scalps(result output error search --format json --index version1.sqlite
 require_equal("${result}" "0" "complete version 1 JSON exit status")
 require_equal("${error}" "" "complete version 1 JSON stderr")
 check_cli_json("${output}" "version1-source-revision" "version1-present")
+
+run_scalps_in_locale(result output error search --format json
+    --index version1.sqlite --limit 5 get schema)
+require_equal("${result}" "0" "localized version 1 JSON exit status")
+require_equal("${error}" "" "localized version 1 JSON stderr")
+check_cli_json("${output}" "version1-source-revision" "version1-localized")
 
 execute_process(
     COMMAND "${SCALPS_INDEX_PREPARE}" "${version1_index}" absent-revision

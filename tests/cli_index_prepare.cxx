@@ -3,7 +3,9 @@
 #include <sqlite3.h>
 
 #include <filesystem>
+#include <cstdint>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -37,9 +39,24 @@ void prepare_version1_index(const std::filesystem::path &path) {
 
     std::vector<scalps::DefinitionRecord> definitions;
     definitions.push_back(make_version1_record(
-        "c:@F@SchemaFunction#", scalps::DefinitionKind::function,
-        "fixture::SchemaFunction", "SchemaFunction",
-        {"schema/function.cxx", {1, 1, 0}, {4, 2, 83}}));
+        "c:@F@Sch\xC3\xA9ma\\\"Function\\path#\n\t",
+        scalps::DefinitionKind::function,
+        "fixture::Sch\xC3\xA9ma\"Quoted\\Backslash\nControl\tFunction",
+        "Sch\xC3\xA9ma\"Quoted\\Backslash\nControl\tFunction",
+        {"schema/na\xC3\xAFve \"quoted\"\t/function.cxx",
+         {static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()) +
+              2,
+          static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()) +
+              3,
+          static_cast<std::size_t>(
+              std::numeric_limits<sqlite3_int64>::max()) -
+              83},
+         {static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()) +
+              5,
+          static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()) +
+              4,
+          static_cast<std::size_t>(
+              std::numeric_limits<sqlite3_int64>::max())}}));
     definitions.push_back(make_version1_record(
         "c:@S@SchemaType@F@SchemaMethod#", scalps::DefinitionKind::method,
         "fixture::SchemaType::SchemaMethod", "SchemaMethod",

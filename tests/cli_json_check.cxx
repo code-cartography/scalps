@@ -1,6 +1,7 @@
 #include <json/json.h>
 
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -146,9 +147,27 @@ void check_version1_cli(const Json::Value &document,
     }
 
     const std::map<std::string, ExpectedDefinition> expected{
-        {"fixture::SchemaFunction",
-         {"c:@F@SchemaFunction#", "SchemaFunction", "function",
-          "schema/function.cxx", 1, 1, 0, 4, 2, 83}},
+        {"fixture::Sch\xC3\xA9ma\"Quoted\\Backslash\nControl\tFunction",
+         {"c:@F@Sch\xC3\xA9ma\\\"Function\\path#\n\t",
+          "Sch\xC3\xA9ma\"Quoted\\Backslash\nControl\tFunction", "function",
+          "schema/na\xC3\xAFve \"quoted\"\t/function.cxx",
+          static_cast<Json::UInt64>(
+              std::numeric_limits<std::uint32_t>::max()) +
+              2,
+          static_cast<Json::UInt64>(
+              std::numeric_limits<std::uint32_t>::max()) +
+              3,
+          static_cast<Json::UInt64>(
+              std::numeric_limits<Json::Int64>::max()) -
+              83,
+          static_cast<Json::UInt64>(
+              std::numeric_limits<std::uint32_t>::max()) +
+              5,
+          static_cast<Json::UInt64>(
+              std::numeric_limits<std::uint32_t>::max()) +
+              4,
+          static_cast<Json::UInt64>(
+              std::numeric_limits<Json::Int64>::max())}},
         {"fixture::SchemaType::SchemaMethod",
          {"c:@S@SchemaType@F@SchemaMethod#", "SchemaMethod", "method",
           "schema/type.cxx", 6, 3, 101, 6, 38, 136}},
