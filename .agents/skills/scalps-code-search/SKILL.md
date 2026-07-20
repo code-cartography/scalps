@@ -26,18 +26,10 @@ scalps context "<qualified name>"
 
 Use `--before 1` or `--after 1` when whole neighboring definitions help explain the target. If an overloaded name is ambiguous, use the reported `--file` and `--line` selectors to choose the intended definition. If context reports stale source, reindex before retrying.
 
-If the first search is weak, refine it once by using a more precise operation,
-adding the affected object or concern, or trying a likely identifier-shaped
-term.
+If the first search is weak, refine it once by using a more precise operation, adding the affected object or concern, or trying a likely identifier-shaped term.
 
-When choosing between nearby results, rerun the search with `-v` and read the
-score explanation. Prefer strong name, operation, and signature contributions
-over a result supported only by body text.
+When choosing between nearby results, rerun the search with `-v` and read the score explanation. Prefer strong name, operation, and signature contributions over a result supported only by body text.
 
-After finding the likely definition, use ordinary repository tools to locate
-its callers, references, declarations, tests, configuration, and related
-non-definition text.
+After finding the likely definition, use ordinary repository tools to locate its callers, references, declarations, tests, configuration, and related non-definition text.
 
-Do not treat scalps output as a complete repository search. If the command or
-index cannot be used, briefly note that and fall back to the repository's normal
-search tools.
+Do not treat scalps output as a complete repository search. If the command or index cannot be used, briefly note that and fall back to the repository's normal search tools.
