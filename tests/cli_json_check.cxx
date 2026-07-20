@@ -1,5 +1,7 @@
-#include <json/json.h>
-
+#include <json/config.h>
+#include <json/forwards.h>
+#include <json/reader.h>
+#include <json/value.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -12,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <initializer_list>
 
 namespace {
 

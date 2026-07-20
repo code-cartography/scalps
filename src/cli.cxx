@@ -1,3 +1,22 @@
+#include <llvm/ADT/SmallString.h>
+#include <llvm/Support/FileSystem.h>
+#include <charconv>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <locale>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+#include <exception>
+#include <functional>
+#include <optional>
+#include <utility>
+
 #include "scalps/cli.hxx"
 #include "scalps/compilation_database.hxx"
 #include "scalps/extraction.hxx"
@@ -6,25 +25,8 @@
 #include "scalps/output_format.hxx"
 #include "scalps/search.hxx"
 #include "scalps/storage.hxx"
-
-#include <llvm/ADT/SmallString.h>
-#include <llvm/Support/FileSystem.h>
-
-#include <charconv>
-#include <chrono>
-#include <cmath>
-#include <cstdlib>
-#include <filesystem>
-#include <locale>
-#include <map>
-#include <ostream>
-#include <set>
-#include <sstream>
-#include <stdexcept>
-#include <string>
-#include <string_view>
-#include <system_error>
-#include <vector>
+#include "scalps/definition.hxx"
+#include "scalps/index_manifest.hxx"
 
 namespace scalps {
 namespace {

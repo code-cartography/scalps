@@ -1,5 +1,3 @@
-#include "scalps/extraction.hxx"
-
 #include <clang/AST/ASTContext.h>
 #include <clang/AST/DeclCXX.h>
 #include <clang/AST/DeclTemplate.h>
@@ -23,7 +21,22 @@
 #include <llvm/Support/CommandLine.h>
 #include <llvm/Support/Error.h>
 #include <llvm/Support/StringSaver.h>
-
+#include <clang/AST/Decl.h>
+#include <clang/AST/DeclBase.h>
+#include <clang/AST/Expr.h>
+#include <clang/AST/ExprCXX.h>
+#include <clang/AST/RawCommentList.h>
+#include <clang/AST/Stmt.h>
+#include <clang/AST/TemplateName.h>
+#include <clang/AST/Type.h>
+#include <clang/ASTMatchers/ASTMatchersInternal.h>
+#include <clang/Basic/FileEntry.h>
+#include <clang/Basic/SourceLocation.h>
+#include <clang/Basic/Specifiers.h>
+#include <llvm/ADT/ArrayRef.h>
+#include <llvm/ADT/Twine.h>
+#include <llvm/Support/Allocator.h>
+#include <llvm/Support/Casting.h>
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -33,6 +46,15 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+#include <iterator>
+#include <memory>
+#include <stdexcept>
+#include <variant>
+#include <cstddef>
+
+#include "scalps/extraction.hxx"
+#include "scalps/compilation_database.hxx"
+#include "scalps/definition.hxx"
 
 namespace scalps {
 namespace {

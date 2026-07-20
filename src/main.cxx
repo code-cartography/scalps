@@ -1,7 +1,9 @@
-#include "scalps/cli.hxx"
-
 #include <filesystem>
 #include <iostream>
+#include <string>
+#include <system_error>
+
+#include "scalps/cli.hxx"
 
 int main(int argc, char **argv) {
     std::error_code error;

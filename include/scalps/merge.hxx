@@ -1,13 +1,13 @@
 #pragma once
 
-#include "scalps/definition.hxx"
-#include "scalps/extraction.hxx"
-
 #include <cstddef>
 #include <string>
 #include <vector>
 
+#include "scalps/definition.hxx"
+
 namespace scalps {
+struct ExtractedDefinition;
 
 enum class MergeIssue {
     conflicting_definition,

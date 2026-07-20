@@ -1,16 +1,16 @@
 #pragma once
 
-#include "scalps/compilation_database.hxx"
-#include "scalps/definition.hxx"
-#include "scalps/index_manifest.hxx"
-
 #include <cstddef>
 #include <functional>
 #include <filesystem>
 #include <string>
 #include <vector>
 
+#include "scalps/definition.hxx"
+
 namespace scalps {
+struct CompilationCommand;
+struct LoadedCompilationDatabase;
 
 enum class ExtractionIssue {
     parse_failure,

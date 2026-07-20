@@ -1,9 +1,16 @@
-#include "scalps/compilation_database.hxx"
-
 #include <clang/Tooling/JSONCompilationDatabase.h>
-
+#include <clang/Tooling/CompilationDatabase.h>
 #include <system_error>
 #include <utility>
+#include <memory>
+#include <cstddef>
+#include <filesystem>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "scalps/compilation_database.hxx"
 
 namespace scalps {
 namespace {

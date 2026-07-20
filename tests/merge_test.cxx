@@ -1,5 +1,3 @@
-#include "scalps/merge.hxx"
-
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
@@ -7,6 +5,10 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "scalps/merge.hxx"
+#include "scalps/extraction.hxx"
+#include "scalps/definition.hxx"
 
 namespace {
 

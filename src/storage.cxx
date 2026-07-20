@@ -1,10 +1,6 @@
-#include "scalps/storage.hxx"
-
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
-
 #include <sqlite3.h>
-
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
@@ -18,6 +14,20 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <system_error>
+#include <cstddef>
+#include <filesystem>
+#include <functional>
+#include <stdexcept>
+#include <vector>
+
+#include "scalps/storage.hxx"
+#include "scalps/text_analysis.hxx"
+#include "scalps/definition.hxx"
+#include "scalps/extraction.hxx"
+#include "scalps/index_manifest.hxx"
+#include "scalps/merge.hxx"
+#include "scalps/search.hxx"
 
 namespace scalps {
 namespace {

@@ -1,6 +1,3 @@
-#include "scalps/index_manifest.hxx"
-#include "scalps/indexing.hxx"
-
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -10,6 +7,17 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <initializer_list>
+#include <optional>
+
+#include "scalps/index_manifest.hxx"
+#include "scalps/indexing.hxx"
+#include "scalps/compilation_database.hxx"
+#include "scalps/definition.hxx"
+#include "scalps/extraction.hxx"
+#include "scalps/merge.hxx"
+#include "scalps/search.hxx"
+#include "scalps/storage.hxx"
 
 namespace {
 

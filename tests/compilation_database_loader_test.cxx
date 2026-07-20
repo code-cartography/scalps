@@ -1,11 +1,14 @@
-#include "scalps/compilation_database.hxx"
-
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <optional>
+#include <system_error>
+#include <vector>
+
+#include "scalps/compilation_database.hxx"
 
 namespace {
 

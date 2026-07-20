@@ -1,7 +1,3 @@
-#include "scalps/compilation_database.hxx"
-#include "scalps/extraction.hxx"
-#include "scalps/merge.hxx"
-
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -11,6 +7,13 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <system_error>
+#include <utility>
+
+#include "scalps/compilation_database.hxx"
+#include "scalps/extraction.hxx"
+#include "scalps/merge.hxx"
+#include "scalps/definition.hxx"
 
 namespace {
 

@@ -1,13 +1,17 @@
-#include "scalps/search.hxx"
-
-#include "scalps/storage.hxx"
-
 #include <algorithm>
 #include <map>
 #include <set>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <optional>
+#include <cstddef>
+#include <vector>
+
+#include "scalps/search.hxx"
+#include "scalps/storage.hxx"
+#include "scalps/text_analysis.hxx"
+#include "scalps/definition.hxx"
 
 namespace scalps {
 namespace {

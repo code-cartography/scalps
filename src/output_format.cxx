@@ -1,14 +1,20 @@
-#include "scalps/output_format.hxx"
-#include "sha256.hxx"
-
-#include <json/json.h>
-
+#include <json/config.h>
+#include <json/value.h>
+#include <json/writer.h>
 #include <cmath>
-#include <cstdint>
 #include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <cstddef>
+#include <optional>
+#include <vector>
+
+#include "scalps/output_format.hxx"
+#include "sha256.hxx"
+#include "scalps/definition.hxx"
+#include "scalps/search.hxx"
+#include "scalps/storage.hxx"
 
 namespace scalps {
 namespace {

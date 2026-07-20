@@ -1,14 +1,19 @@
-#include "scalps/indexing.hxx"
-#include "scalps/merge.hxx"
-#include "scalps/storage.hxx"
-#include "scalps/text_analysis.hxx"
-
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <optional>
+#include <vector>
+
+#include "scalps/indexing.hxx"
+#include "scalps/merge.hxx"
+#include "scalps/storage.hxx"
+#include "scalps/text_analysis.hxx"
+#include "scalps/definition.hxx"
+#include "scalps/extraction.hxx"
+#include "scalps/index_manifest.hxx"
 
 namespace {
 

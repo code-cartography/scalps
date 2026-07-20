@@ -1,8 +1,3 @@
-#include "scalps/indexing.hxx"
-
-#include "scalps/text_analysis.hxx"
-#include "sha256.hxx"
-
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -16,6 +11,22 @@
 #include <string_view>
 #include <system_error>
 #include <tuple>
+#include <cstddef>
+#include <exception>
+#include <utility>
+#include <filesystem>
+#include <vector>
+
+#include "scalps/indexing.hxx"
+#include "scalps/text_analysis.hxx"
+#include "sha256.hxx"
+#include "scalps/compilation_database.hxx"
+#include "scalps/definition.hxx"
+#include "scalps/extraction.hxx"
+#include "scalps/merge.hxx"
+#include "scalps/search.hxx"
+#include "scalps/index_manifest.hxx"
+#include "scalps/storage.hxx"
 
 namespace scalps {
 namespace {

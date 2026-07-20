@@ -1,3 +1,5 @@
+#include <vector>
+
 #include "definitions.hxx"
 
 namespace fixture {

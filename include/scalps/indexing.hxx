@@ -1,14 +1,18 @@
 #pragma once
 
-#include "scalps/compilation_database.hxx"
-#include "scalps/extraction.hxx"
-#include "scalps/merge.hxx"
-#include "scalps/storage.hxx"
-
 #include <filesystem>
 #include <vector>
+#include <string>
+
+#include "scalps/storage.hxx"
+#include "scalps/index_manifest.hxx"
 
 namespace scalps {
+struct CompilationCommand;
+struct DefinitionRecord;
+struct ExtractionResult;
+struct LoadedCompilationDatabase;
+struct MergeResult;
 
 enum class PriorIndexState {
     ready,

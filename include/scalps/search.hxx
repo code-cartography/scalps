@@ -1,17 +1,16 @@
 #pragma once
 
-#include "scalps/definition.hxx"
-#include "scalps/text_analysis.hxx"
-
 #include <cstddef>
 #include <stdexcept>
-#include <string>
 #include <string_view>
 #include <vector>
+
+#include "scalps/definition.hxx"
 
 namespace scalps {
 
 class DefinitionStorage;
+struct QueryAnalysis;
 
 inline constexpr int current_ranking_configuration_version = 3;
 inline constexpr std::size_t default_search_candidate_limit = 100;

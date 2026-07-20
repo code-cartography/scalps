@@ -1,11 +1,5 @@
 #pragma once
 
-#include "scalps/definition.hxx"
-#include "scalps/index_manifest.hxx"
-#include "scalps/merge.hxx"
-#include "scalps/search.hxx"
-#include "scalps/text_analysis.hxx"
-
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -13,8 +7,16 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <cstddef>
+
+#include "scalps/definition.hxx"
+#include "scalps/index_manifest.hxx"
+#include "scalps/merge.hxx"
+#include "scalps/search.hxx"
+#include "scalps/extraction.hxx"
 
 namespace scalps {
+struct QueryAnalysis;
 
 inline constexpr int storage_schema_version = 5;
 inline constexpr int current_extractor_version = 4;
@@ -105,7 +107,6 @@ private:
 };
 
 class StorageTransaction;
-class StagedIndex;
 
 enum class StorageOpenMode {
     // Create a current schema when the path is empty or does not exist.
@@ -153,6 +154,7 @@ public:
 
 private:
     class Implementation;
+
     std::shared_ptr<Implementation> implementation_;
 
     friend class StorageTransaction;

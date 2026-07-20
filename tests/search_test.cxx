@@ -1,6 +1,3 @@
-#include "scalps/search.hxx"
-#include "scalps/storage.hxx"
-
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -8,6 +5,13 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <initializer_list>
+
+#include "scalps/search.hxx"
+#include "scalps/storage.hxx"
+#include "scalps/index_manifest.hxx"
+#include "scalps/text_analysis.hxx"
+#include "scalps/definition.hxx"
 
 namespace {
 

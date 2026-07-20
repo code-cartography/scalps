@@ -1,7 +1,4 @@
-#include "scalps/storage.hxx"
-
 #include <sqlite3.h>
-
 #include <condition_variable>
 #include <cstdlib>
 #include <exception>
@@ -13,6 +10,14 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+#include <initializer_list>
+#include <utility>
+
+#include "scalps/storage.hxx"
+#include "scalps/definition.hxx"
+#include "scalps/index_manifest.hxx"
+#include "scalps/merge.hxx"
+#include "scalps/search.hxx"
 
 namespace {
 

@@ -1,12 +1,14 @@
-#include "scalps/search.hxx"
-
-#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <map>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
+
+#include "scalps/search.hxx"
+#include "scalps/definition.hxx"
+#include "scalps/text_analysis.hxx"
 
 namespace {
 

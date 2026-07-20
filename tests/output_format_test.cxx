@@ -1,7 +1,8 @@
-#include "scalps/output_format.hxx"
-
-#include <json/json.h>
-
+#include <json/config.h>
+#include <json/forwards.h>
+#include <json/reader.h>
+#include <json/value.h>
+#include <json/writer.h>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -11,6 +12,13 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <cstdint>
+#include <optional>
+
+#include "scalps/output_format.hxx"
+#include "scalps/definition.hxx"
+#include "scalps/search.hxx"
+#include "scalps/storage.hxx"
 
 namespace {
 

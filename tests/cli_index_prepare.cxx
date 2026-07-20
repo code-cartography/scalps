@@ -1,7 +1,4 @@
-#include "scalps/storage.hxx"
-
 #include <sqlite3.h>
-
 #include <filesystem>
 #include <cstdint>
 #include <iostream>
@@ -10,6 +7,13 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <cstddef>
+#include <optional>
+
+#include "scalps/storage.hxx"
+#include "scalps/definition.hxx"
+#include "scalps/index_manifest.hxx"
+#include "scalps/search.hxx"
 
 namespace {
 

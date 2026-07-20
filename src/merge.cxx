@@ -1,9 +1,14 @@
-#include "scalps/merge.hxx"
-
 #include <algorithm>
 #include <map>
 #include <string_view>
 #include <utility>
+#include <cstddef>
+#include <string>
+#include <vector>
+
+#include "scalps/merge.hxx"
+#include "scalps/extraction.hxx"
+#include "scalps/definition.hxx"
 
 namespace scalps {
 namespace {
