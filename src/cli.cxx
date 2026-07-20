@@ -36,6 +36,8 @@ constexpr int complete_status = 0;
 constexpr int incomplete_status = 1;
 constexpr int failure_status = 2;
 
+enum class SearchOutputFormat { human, json };
+
 void print_help(std::ostream &output) {
     output << "Usage:\n"
               "  scalps index [--compile-commands <path>] "
@@ -43,7 +45,7 @@ void print_help(std::ostream &output) {
               "  scalps status [--compile-commands <path>] "
               "[--project-root <path>] [--index <path>]\n"
               "  scalps search [--index <path>] [--limit <count>] "
-              "[-v|--verbose] <query>\n"
+              "[--format <human|json>] [-v|--verbose] <query>\n"
               "  scalps --help\n"
               "  scalps --version\n"
               "\n"
@@ -65,6 +67,8 @@ void print_help(std::ostream &output) {
               "  Failed updates leave the previous complete index in place.\n"
               "\n"
               "Search options:\n"
+              "  --format <human|json>  Select search output (default: "
+              "human).\n"
               "  -v, --verbose  Include score explanations.\n"
               "\n"
               "Defaults:\n"
@@ -803,6 +807,7 @@ int run_search(const std::vector<std::string_view> &arguments,
                std::ostream &output, std::ostream &error) {
     std::filesystem::path index{std::string(default_index)};
     std::size_t display_limit = default_display_limit;
+    auto format = SearchOutputFormat::human;
     bool verbose = false;
     std::vector<std::string_view> query_parts;
 
@@ -829,6 +834,21 @@ int run_search(const std::vector<std::string_view> &arguments,
             }
             continue;
         }
+        if (argument == "--format") {
+            if (position + 1 >= arguments.size()) {
+                return report_error(error, "--format requires human or json");
+            }
+            const auto value = arguments[++position];
+            if (value == "human") {
+                format = SearchOutputFormat::human;
+            } else if (value == "json") {
+                format = SearchOutputFormat::json;
+            } else {
+                return report_error(error, "unknown search format '" +
+                                               std::string(value) + "'");
+            }
+            continue;
+        }
         if (argument == "-v" || argument == "--verbose") {
             verbose = true;
             continue;
@@ -838,6 +858,11 @@ int run_search(const std::vector<std::string_view> &arguments,
                                            std::string(argument) + "'");
         }
         query_parts.push_back(argument);
+    }
+
+    if (verbose && format == SearchOutputFormat::json) {
+        return report_error(error,
+                            "--verbose cannot be used with --format json");
     }
 
     if (query_parts.empty()) {
