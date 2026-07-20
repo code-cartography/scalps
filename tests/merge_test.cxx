@@ -144,6 +144,62 @@ void test_identity_boundaries_and_output_order() {
            "merged definitions use stable identity order");
 }
 
+void test_removing_appearances_removes_relationship_evidence() {
+    auto retained = make_record("usr-header");
+    retained.direct_calls = {"fixture::retainedCall"};
+    auto removed = retained;
+    removed.direct_calls = {"fixture::removedCall"};
+
+    const auto both = scalps::merge_definitions(
+        {appearance("retained.cxx", retained),
+         appearance("removed.cxx", removed)});
+    const auto one = scalps::merge_definitions(
+        {appearance("retained.cxx", retained)});
+    const auto none = scalps::merge_definitions({});
+
+    expect(both.definitions.size() == 1 &&
+               both.definitions[0].direct_calls ==
+                   std::vector<std::string>(
+                       {"fixture::removedCall", "fixture::retainedCall"}),
+           "a shared header definition combines contributor evidence");
+    expect(one.definitions.size() == 1 &&
+               one.definitions[0].direct_calls ==
+                   std::vector<std::string>{"fixture::retainedCall"},
+           "removing one header appearance removes only its evidence");
+    expect(none.definitions.empty(),
+           "removing the last appearance removes the merged definition");
+}
+
+void test_conflict_appears_and_resolves_with_replacement() {
+    const auto retained = make_record("usr-replaced");
+    auto conflicting = retained;
+    conflicting.body = "{\n    wrap_mode_ = mode + 1;\n}";
+
+    const auto compatible = scalps::merge_definitions(
+        {appearance("retained.cxx", retained),
+         appearance("replaced.cxx", retained)});
+    const auto disagreement = scalps::merge_definitions(
+        {appearance("retained.cxx", retained),
+         appearance("replaced.cxx", conflicting)});
+    const auto resolved = scalps::merge_definitions(
+        {appearance("retained.cxx", retained),
+         appearance("replaced.cxx", retained)});
+
+    expect(compatible.conflicting_definitions == 0 &&
+               compatible.definitions.size() == 1,
+           "compatible contributors begin with one merged definition");
+    expect(disagreement.conflicting_definitions == 1 &&
+               disagreement.definitions.empty(),
+           "replacement evidence can introduce a merge conflict");
+    expect(resolved.input_appearances == compatible.input_appearances &&
+               resolved.repeated_appearances ==
+                   compatible.repeated_appearances &&
+               resolved.conflicting_definitions == 0 &&
+               resolved.definitions == compatible.definitions &&
+               resolved.diagnostics.empty(),
+           "a compatible replacement resolves the merge conflict");
+}
+
 } // namespace
 
 int main() {
@@ -151,4 +207,6 @@ int main() {
     test_relationships_are_combined_stably();
     test_conflicts_are_diagnosed_and_omitted();
     test_identity_boundaries_and_output_order();
+    test_removing_appearances_removes_relationship_evidence();
+    test_conflict_appears_and_resolves_with_replacement();
 }

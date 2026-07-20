@@ -652,6 +652,151 @@ void test_staged_conflicts_reject_searchable_rebuild(
     remove_database(destination);
 }
 
+void test_staged_deletion_removes_derived_evidence(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    const auto destination = path.string() + ".deletion-destination";
+    remove_database(destination);
+    const auto identity = make_identity();
+    const scalps::TranslationUnitInput retained_input{
+        "src/retained.cxx", "sha256:retained", {}};
+    const scalps::TranslationUnitInput removed_input{
+        "src/removed.cxx", "sha256:removed", {}};
+    auto retained_header = make_record("usr-header");
+    retained_header.direct_calls = {"fixture::retainedCall"};
+    auto removed_header = retained_header;
+    removed_header.direct_calls = {"fixture::removedOnlyCall"};
+    auto removed_source = make_record("usr-removed-source");
+    removed_source.qualified_name = "fixture::removedSourceDefinition";
+    removed_source.unqualified_name = "removedSourceDefinition";
+    removed_source.source_range.file = "src/removed.cxx";
+    auto last_appearance = make_record("usr-last-appearance");
+    last_appearance.qualified_name = "fixture::lastAppearanceDefinition";
+    last_appearance.unqualified_name = "lastAppearanceDefinition";
+    {
+        scalps::DefinitionStorage storage(path);
+        auto old_header = retained_header;
+        old_header.direct_calls = {"fixture::removedOnlyCall",
+                                   "fixture::retainedCall"};
+        storage.replace_index(
+            {identity,
+             {scalps::current_input_manifest_version,
+              {retained_input, removed_input}},
+             {{retained_input.project_file, retained_input.command_hash,
+               {retained_header}},
+              {removed_input.project_file, removed_input.command_hash,
+               {removed_header, removed_source, last_appearance}}},
+             {old_header, removed_source, last_appearance}});
+    }
+
+    const scalps::IncrementalUpdatePlan plan{
+        {{retained_input.project_file, retained_input.command_hash}},
+        {},
+        {},
+        {{removed_input.project_file, removed_input.command_hash}},
+        {},
+    };
+    auto staged = scalps::StagedIndex::clone(path, destination, identity);
+    staged.apply_translation_unit_replacements(
+        plan,
+        {{retained_input.project_file, retained_input.command_hash}}, {});
+    const auto merge = staged.rebuild_searchable_records();
+    auto expected_header = retained_header;
+    expected_header.identifier_tokens = {"fixture", "editor", "set", "wrap",
+                                         "mode"};
+    expect(merge.conflicting_definitions == 0 &&
+               staged.storage().definitions() ==
+                   std::vector<scalps::DefinitionRecord>{expected_header},
+           "deleting a unit retains the shared definition with only retained "
+           "evidence");
+    expect(table_row_count(staged.path(), "direct_calls") == 1 &&
+               fts_match_count(staged.path(), "direct_calls",
+                               "removedOnlyCall") == 0 &&
+               fts_match_count(staged.path(), "names",
+                               "removedSourceDefinition") == 0 &&
+               fts_match_count(staged.path(), "names",
+                               "lastAppearanceDefinition") == 0,
+           "deleting a unit removes source definitions, last appearances, "
+           "relationships, and FTS evidence");
+
+    remove_database(destination);
+}
+
+void test_staged_replacement_conflict_appears_and_resolves(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    const auto destination = path.string() + ".replacement-destination";
+    remove_database(destination);
+    const auto identity = make_identity();
+    const scalps::TranslationUnitInput retained_input{
+        "src/retained.cxx", "sha256:retained", {}};
+    const scalps::TranslationUnitInput old_input{
+        "src/replaced.cxx", "sha256:old", {}};
+    const scalps::TranslationUnitInput new_input{
+        "src/replaced.cxx", "sha256:new", {}};
+    auto compatible = make_record("usr-replacement");
+    auto conflicting = compatible;
+    conflicting.body = "{\n    wrap_mode_ = mode + 1;\n}";
+    {
+        scalps::DefinitionStorage storage(path);
+        storage.replace_index(
+            {identity,
+             {scalps::current_input_manifest_version,
+              {retained_input, old_input}},
+             {{retained_input.project_file, retained_input.command_hash,
+               {compatible}},
+              {old_input.project_file, old_input.command_hash, {compatible}}},
+             {compatible}});
+    }
+
+    auto staged = scalps::StagedIndex::clone(path, destination, identity);
+    const scalps::IncrementalUpdatePlan introduce_conflict{
+        {{retained_input.project_file, retained_input.command_hash}},
+        {},
+        {{{old_input.project_file, old_input.command_hash},
+          {new_input.project_file, new_input.command_hash}}},
+        {},
+        {},
+    };
+    const std::vector<scalps::TranslationUnitIdentity> current_order{
+        {retained_input.project_file, retained_input.command_hash},
+        {new_input.project_file, new_input.command_hash}};
+    staged.apply_translation_unit_replacements(
+        introduce_conflict, current_order,
+        {{new_input,
+          {new_input.project_file, new_input.command_hash, {conflicting}}}});
+    const auto conflict = staged.rebuild_searchable_records();
+    expect(conflict.conflicting_definitions == 1 &&
+               staged.storage().definitions() ==
+                   std::vector<scalps::DefinitionRecord>{compatible},
+           "a conflicting unit replacement is diagnosed without replacing "
+           "searchable rows");
+
+    const scalps::IncrementalUpdatePlan resolve_conflict{
+        {{retained_input.project_file, retained_input.command_hash}},
+        {},
+        {},
+        {},
+        {{new_input.project_file, new_input.command_hash}},
+    };
+    staged.apply_translation_unit_replacements(
+        resolve_conflict, current_order,
+        {{new_input,
+          {new_input.project_file, new_input.command_hash, {compatible}}}});
+    const auto resolved = staged.rebuild_searchable_records();
+    auto expected = compatible;
+    expected.identifier_tokens = {"fixture", "editor", "set", "wrap",
+                                  "mode"};
+    expected.normalize_relationships();
+    expect(resolved.conflicting_definitions == 0 &&
+               staged.storage().definitions() ==
+                   std::vector<scalps::DefinitionRecord>{expected},
+           "a compatible unit replacement resolves the conflict and rebuilds "
+           "searchable rows");
+
+    remove_database(destination);
+}
+
 void test_translation_unit_artifact_tables(
     const std::filesystem::path &path) {
     remove_database(path);
@@ -1445,6 +1590,8 @@ int main(int argc, char **argv) {
     test_staged_searchable_record_rebuild(path);
     test_staged_definition_identity_is_stable(path);
     test_staged_conflicts_reject_searchable_rebuild(path);
+    test_staged_deletion_removes_derived_evidence(path);
+    test_staged_replacement_conflict_appears_and_resolves(path);
     test_translation_unit_artifact_tables(path);
     test_translation_unit_artifacts_round_trip(path);
     test_translation_unit_artifact_write_validation(path);
