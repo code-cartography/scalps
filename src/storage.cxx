@@ -23,6 +23,19 @@ namespace {
 using DatabasePointer = std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)>;
 using StatementPointer =
     std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
+using CommandIdentity = std::pair<std::string, std::string>;
+
+CommandIdentity command_identity(const TranslationUnitIdentity &identity) {
+    return {identity.project_file, identity.command_hash};
+}
+
+CommandIdentity command_identity(const TranslationUnitInput &input) {
+    return {input.project_file, input.command_hash};
+}
+
+CommandIdentity command_identity(const TranslationUnitArtifact &artifact) {
+    return {artifact.project_file, artifact.command_hash};
+}
 
 std::string error_message(sqlite3 *database, std::string_view operation,
                           int code) {
@@ -2109,6 +2122,150 @@ StagedIndex &StagedIndex::operator=(StagedIndex &&other) noexcept {
         storage_ = std::move(other.storage_);
     }
     return *this;
+}
+
+void StagedIndex::apply_translation_unit_replacements(
+    const IncrementalUpdatePlan &plan,
+    const std::vector<TranslationUnitIdentity> &current_order,
+    const std::vector<TranslationUnitReplacement> &replacements) {
+    const auto failure = [](std::string_view detail) {
+        throw StorageError(SQLITE_MISMATCH,
+                           "apply staged translation-unit replacements "
+                           "failed: " +
+                               std::string(detail));
+    };
+    const auto add_unique = [&](std::set<CommandIdentity> &identities,
+                                const TranslationUnitIdentity &identity,
+                                std::string_view detail) {
+        if (identity.project_file.empty() || identity.command_hash.empty() ||
+            !identities.emplace(command_identity(identity)).second) {
+            failure(detail);
+        }
+    };
+
+    std::set<CommandIdentity> planned_stored;
+    std::set<CommandIdentity> reusable;
+    for (const auto &identity : plan.reusable) {
+        add_unique(planned_stored, identity,
+                   "stored command classifications overlap");
+        reusable.emplace(command_identity(identity));
+    }
+    std::set<CommandIdentity> expected_replacements;
+    for (const auto &changed : plan.changed) {
+        add_unique(planned_stored, changed.stored,
+                   "stored command classifications overlap");
+        add_unique(expected_replacements, changed.current,
+                   "current command classifications overlap");
+    }
+    for (const auto &identity : plan.removed) {
+        add_unique(planned_stored, identity,
+                   "stored command classifications overlap");
+    }
+    for (const auto &identity : plan.reextract) {
+        add_unique(planned_stored, identity,
+                   "stored command classifications overlap");
+        add_unique(expected_replacements, identity,
+                   "current command classifications overlap");
+    }
+    for (const auto &identity : plan.added) {
+        add_unique(expected_replacements, identity,
+                   "current command classifications overlap");
+    }
+    for (const auto &identity : reusable) {
+        if (expected_replacements.count(identity) != 0) {
+            failure("current command classifications overlap");
+        }
+    }
+
+    const auto old_manifest = storage().input_manifest();
+    const auto old_artifacts = storage().translation_unit_artifacts();
+    std::map<CommandIdentity, const TranslationUnitInput *> retained_inputs;
+    std::map<CommandIdentity, const TranslationUnitArtifact *>
+        retained_artifacts;
+    for (const auto &input : old_manifest.translation_units) {
+        retained_inputs.emplace(command_identity(input), &input);
+    }
+    for (const auto &artifact : old_artifacts) {
+        retained_artifacts.emplace(command_identity(artifact), &artifact);
+    }
+    if (planned_stored.size() != retained_inputs.size()) {
+        failure("plan does not classify every stored command");
+    }
+    for (const auto &identity : planned_stored) {
+        if (retained_inputs.count(identity) == 0) {
+            failure("plan classifies a command absent from staging");
+        }
+    }
+
+    std::map<CommandIdentity, const TranslationUnitReplacement *>
+        captured_replacements;
+    for (const auto &replacement : replacements) {
+        const auto input_identity = command_identity(replacement.input);
+        if (input_identity != command_identity(replacement.artifact)) {
+            failure("replacement input and artifact identities differ");
+        }
+        if (!captured_replacements.emplace(input_identity, &replacement)
+                 .second) {
+            failure("replacement command identity is duplicated");
+        }
+    }
+    if (captured_replacements.size() != expected_replacements.size()) {
+        failure("successful replacements do not match the update plan");
+    }
+    for (const auto &identity : expected_replacements) {
+        if (captured_replacements.count(identity) == 0) {
+            failure("a planned command has no successful replacement");
+        }
+    }
+
+    std::set<CommandIdentity> ordered_identities;
+    IndexInputManifest new_manifest;
+    std::vector<TranslationUnitArtifact> new_artifacts;
+    new_artifacts.reserve(current_order.size());
+    for (const auto &identity : current_order) {
+        const auto key = command_identity(identity);
+        if (!ordered_identities.emplace(key).second) {
+            failure("current command order contains a duplicate identity");
+        }
+        if (reusable.count(key) != 0) {
+            new_manifest.translation_units.push_back(*retained_inputs.at(key));
+            new_artifacts.push_back(*retained_artifacts.at(key));
+            continue;
+        }
+        const auto replacement = captured_replacements.find(key);
+        if (replacement == captured_replacements.end()) {
+            failure("current command order disagrees with the update plan");
+        }
+        new_manifest.translation_units.push_back(replacement->second->input);
+        new_artifacts.push_back(replacement->second->artifact);
+    }
+    std::set<CommandIdentity> expected_current = reusable;
+    expected_current.insert(expected_replacements.begin(),
+                            expected_replacements.end());
+    if (ordered_identities != expected_current) {
+        failure("current command order does not cover every current command");
+    }
+
+    validate_input_manifest_for_write(
+        new_manifest, "apply staged translation-unit replacements");
+    validate_translation_unit_artifacts(
+        new_manifest, new_artifacts,
+        "apply staged translation-unit replacements");
+
+    auto transaction = storage().begin_transaction();
+    auto *database = storage().implementation_->database();
+    execute(database, "DELETE FROM translation_units",
+            "remove staged translation-unit inputs");
+    execute(database,
+            "DELETE FROM metadata WHERE key = 'input_manifest_version'",
+            "remove staged input manifest version");
+    insert_metadata(database, input_manifest_version_key,
+                    std::to_string(new_manifest.version));
+    insert_input_manifest(database, new_manifest);
+    for (const auto &artifact : new_artifacts) {
+        insert_translation_unit_artifact(database, artifact);
+    }
+    transaction.commit();
 }
 
 StorageTransaction::StorageTransaction(

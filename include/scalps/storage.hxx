@@ -64,6 +64,13 @@ struct CompleteIndexGeneration {
     std::vector<DefinitionRecord> definitions;
 };
 
+// One successfully extracted command and the dependencies captured during the
+// same extraction.
+struct TranslationUnitReplacement {
+    TranslationUnitInput input;
+    TranslationUnitArtifact artifact;
+};
+
 class StorageError : public std::runtime_error {
 public:
     StorageError(int code, const std::string &message);
@@ -141,6 +148,7 @@ private:
     std::shared_ptr<Implementation> implementation_;
 
     friend class StorageTransaction;
+    friend class StagedIndex;
 };
 
 // Owns a validated snapshot of a complete index in a temporary database beside
@@ -161,6 +169,14 @@ public:
     const std::filesystem::path &path() const { return path_; }
     DefinitionStorage &storage() { return *storage_; }
     const DefinitionStorage &storage() const { return *storage_; }
+
+    // Rebuilds the staged raw generation in current compilation-database
+    // order. Reusable commands retain their copied inputs; every other current
+    // command must have one successful replacement.
+    void apply_translation_unit_replacements(
+        const IncrementalUpdatePlan &plan,
+        const std::vector<TranslationUnitIdentity> &current_order,
+        const std::vector<TranslationUnitReplacement> &replacements);
 
 private:
     explicit StagedIndex(std::filesystem::path path);

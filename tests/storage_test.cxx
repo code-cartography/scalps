@@ -382,6 +382,118 @@ void test_staged_index_snapshot(const std::filesystem::path &path) {
     remove_database(destination);
 }
 
+void test_staged_translation_unit_replacements(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    const auto destination = path.string() + ".destination";
+    remove_database(destination);
+    const scalps::IndexInputManifest old_manifest{
+        scalps::current_input_manifest_version,
+        {{"src/reusable.cxx", "sha256:reusable",
+          {{scalps::InputPathKind::project, "include/reusable.hxx",
+            "sha256:reusable-header"}}},
+         {"src/changed.cxx", "sha256:changed-old",
+          {{scalps::InputPathKind::project, "include/old.hxx",
+            "sha256:old-header"}}},
+         {"src/affected.cxx", "sha256:affected",
+          {{scalps::InputPathKind::project, "include/affected.hxx",
+            "sha256:affected-old"}}},
+         {"src/removed.cxx", "sha256:removed",
+          {{scalps::InputPathKind::external, "/sdk/removed.hxx",
+            "sha256:removed-header"}}}}};
+    const std::vector<scalps::TranslationUnitArtifact> old_artifacts{
+        {"src/reusable.cxx", "sha256:reusable",
+         {make_record("usr-reusable")}},
+        {"src/changed.cxx", "sha256:changed-old",
+         {make_record("usr-changed-old")}},
+        {"src/affected.cxx", "sha256:affected",
+         {make_record("usr-affected-old")}},
+        {"src/removed.cxx", "sha256:removed",
+         {make_record("usr-removed")}},
+    };
+    const auto identity = make_identity();
+    const auto searchable = make_record("usr-searchable-old");
+    {
+        scalps::DefinitionStorage storage(path);
+        storage.replace_index(
+            {identity, old_manifest, old_artifacts, {searchable}});
+    }
+
+    const scalps::IncrementalUpdatePlan plan{
+        {{"src/reusable.cxx", "sha256:reusable"}},
+        {{"src/added.cxx", "sha256:added"}},
+        {{{"src/changed.cxx", "sha256:changed-old"},
+          {"src/changed.cxx", "sha256:changed-new"}}},
+        {{"src/removed.cxx", "sha256:removed"}},
+        {{"src/affected.cxx", "sha256:affected"}},
+    };
+    const std::vector<scalps::TranslationUnitIdentity> current_order{
+        {"src/changed.cxx", "sha256:changed-new"},
+        {"src/reusable.cxx", "sha256:reusable"},
+        {"src/added.cxx", "sha256:added"},
+        {"src/affected.cxx", "sha256:affected"},
+    };
+    const std::vector<scalps::TranslationUnitReplacement> replacements{
+        {{"src/changed.cxx", "sha256:changed-new",
+          {{scalps::InputPathKind::project, "include/new.hxx",
+            "sha256:new-header"}}},
+         {"src/changed.cxx", "sha256:changed-new",
+          {make_record("usr-changed-new")}}},
+        {{"src/added.cxx", "sha256:added",
+          {{scalps::InputPathKind::external, "/generated/added.hxx",
+            "sha256:added-header"}}},
+         {"src/added.cxx", "sha256:added", {make_record("usr-added")}}},
+        {{"src/affected.cxx", "sha256:affected",
+          {{scalps::InputPathKind::project, "include/affected.hxx",
+            "sha256:affected-new"}}},
+         {"src/affected.cxx", "sha256:affected",
+          {make_record("usr-affected-new")}}},
+    };
+
+    auto staged = scalps::StagedIndex::clone(path, destination, identity);
+    try {
+        staged.apply_translation_unit_replacements(
+            plan, current_order,
+            {replacements[0], replacements[1]});
+        expect(false, "staging rejects an incomplete replacement set");
+    } catch (const scalps::StorageError &error) {
+        expect(error.primary_code() == SQLITE_MISMATCH &&
+                   staged.storage().input_manifest() == old_manifest &&
+                   staged.storage().translation_unit_artifacts() ==
+                       old_artifacts,
+               "failed replacement validation leaves staging unchanged");
+    }
+    staged.apply_translation_unit_replacements(plan, current_order,
+                                                replacements);
+
+    const scalps::IndexInputManifest expected_manifest{
+        scalps::current_input_manifest_version,
+        {replacements[0].input, old_manifest.translation_units[0],
+         replacements[1].input, replacements[2].input}};
+    const std::vector<scalps::TranslationUnitArtifact> expected_artifacts{
+        replacements[0].artifact, old_artifacts[0], replacements[1].artifact,
+        replacements[2].artifact};
+    expect(staged.storage().input_manifest() == expected_manifest,
+           "staging rebuilds the manifest in current command order");
+    expect(staged.storage().translation_unit_artifacts() ==
+               expected_artifacts,
+           "staging retains only reusable artifacts and successful results");
+    expect(staged.storage().definitions() ==
+               std::vector<scalps::DefinitionRecord>{searchable},
+           "raw replacement leaves searchable rows for the later merge");
+
+    scalps::DefinitionStorage original(path,
+                                        scalps::StorageOpenMode::read_only);
+    expect(original.input_manifest() == old_manifest &&
+               original.translation_unit_artifacts() == old_artifacts,
+           "staged replacement leaves original raw inputs unchanged");
+    expect(original.definitions() ==
+               std::vector<scalps::DefinitionRecord>{searchable},
+           "staged replacement leaves the original searchable generation "
+           "unchanged");
+    remove_database(destination);
+}
+
 void test_translation_unit_artifact_tables(
     const std::filesystem::path &path) {
     remove_database(path);
@@ -1171,6 +1283,7 @@ int main(int argc, char **argv) {
     test_empty_fts_fields(path);
     test_complete_index_replacement(path);
     test_staged_index_snapshot(path);
+    test_staged_translation_unit_replacements(path);
     test_translation_unit_artifact_tables(path);
     test_translation_unit_artifacts_round_trip(path);
     test_translation_unit_artifact_write_validation(path);
