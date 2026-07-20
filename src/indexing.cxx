@@ -483,6 +483,113 @@ IncrementalUpdatePlan classify_incremental_update(
     return plan;
 }
 
+IndexUpdatePlan make_index_update_plan(
+    const PriorIndexPlanningInput &prior,
+    const LoadedCompilationDatabase &database,
+    const FreshnessResult &freshness) {
+    IndexUpdatePlan plan;
+    const auto require_full_rebuild = [&](FullRebuildReason reason) {
+        if (std::find(plan.full_rebuild_reasons.begin(),
+                      plan.full_rebuild_reasons.end(),
+                      reason) == plan.full_rebuild_reasons.end()) {
+            plan.full_rebuild_reasons.push_back(reason);
+        }
+    };
+
+    switch (prior.state) {
+    case PriorIndexState::ready:
+        break;
+    case PriorIndexState::absent:
+        require_full_rebuild(FullRebuildReason::prior_index_absent);
+        break;
+    case PriorIndexState::schema_incompatible:
+        require_full_rebuild(FullRebuildReason::schema_incompatible);
+        break;
+    case PriorIndexState::artifacts_incompatible:
+        require_full_rebuild(FullRebuildReason::artifacts_incompatible);
+        break;
+    case PriorIndexState::suspect:
+        require_full_rebuild(FullRebuildReason::prior_index_suspect);
+        break;
+    }
+    if (prior.state != PriorIndexState::ready) {
+        plan.kind = IndexUpdateKind::full_rebuild;
+        return plan;
+    }
+
+    if (prior.identity.schema_version != storage_schema_version) {
+        require_full_rebuild(FullRebuildReason::schema_incompatible);
+    }
+    if (prior.manifest.version == 0) {
+        require_full_rebuild(FullRebuildReason::manifest_unavailable);
+    } else if (prior.manifest.version != current_input_manifest_version) {
+        require_full_rebuild(FullRebuildReason::manifest_incompatible);
+    }
+    if (database.invalid_command_count != 0 ||
+        database.missing_source_count != 0) {
+        require_full_rebuild(FullRebuildReason::current_inputs_incomplete);
+    }
+    for (const auto &reason : freshness.reasons) {
+        switch (reason.kind) {
+        case InvalidationReasonKind::dependency_unreadable:
+            require_full_rebuild(FullRebuildReason::dependency_unreadable);
+            break;
+        case InvalidationReasonKind::current_inputs_incomplete:
+            require_full_rebuild(
+                FullRebuildReason::current_inputs_incomplete);
+            break;
+        case InvalidationReasonKind::unsupported_dependency_inputs:
+            require_full_rebuild(
+                FullRebuildReason::unsupported_dependency_inputs);
+            break;
+        case InvalidationReasonKind::manifest_unavailable:
+            require_full_rebuild(FullRebuildReason::manifest_unavailable);
+            break;
+        case InvalidationReasonKind::manifest_incompatible:
+            require_full_rebuild(FullRebuildReason::manifest_incompatible);
+            break;
+        default:
+            break;
+        }
+    }
+    if (freshness.freshness == IndexFreshness::unknown &&
+        plan.full_rebuild_reasons.empty()) {
+        require_full_rebuild(FullRebuildReason::freshness_unknown);
+    }
+    if (!plan.full_rebuild_reasons.empty()) {
+        plan.kind = IndexUpdateKind::full_rebuild;
+        return plan;
+    }
+
+    auto affected = freshness.affected_translation_units;
+    if (prior.identity.extractor_version != current_extractor_version) {
+        std::set<std::pair<std::string, std::string>> seen;
+        affected.clear();
+        for (const auto &command : database.commands) {
+            TranslationUnitIdentity identity{
+                command.project_file, compilation_command_hash(command)};
+            if (seen.emplace(identity.project_file, identity.command_hash)
+                    .second) {
+                affected.push_back(std::move(identity));
+            }
+        }
+    }
+
+    plan.incremental =
+        classify_incremental_update(prior.manifest, database, affected);
+    plan.rebuild_derived_rows =
+        prior.identity.ranking_configuration_version !=
+        current_ranking_configuration_version;
+    const auto &update = plan.incremental;
+    const bool has_work = !update.added.empty() || !update.changed.empty() ||
+                          !update.removed.empty() ||
+                          !update.reextract.empty() ||
+                          plan.rebuild_derived_rows;
+    plan.kind = has_work ? IndexUpdateKind::incremental
+                         : IndexUpdateKind::no_op;
+    return plan;
+}
+
 FreshnessResult check_index_freshness(
     const IndexIdentity &identity, const IndexInputManifest &manifest,
     const LoadedCompilationDatabase &database) {
@@ -539,9 +646,6 @@ FreshnessResult check_index_freshness(
                        std::to_string(identity.ranking_configuration_version) +
                        ", expected " +
                        std::to_string(current_ranking_configuration_version));
-        for (const auto &input : manifest.translation_units) {
-            mark_affected(input.project_file, input.command_hash);
-        }
     }
     if (database.invalid_command_count != 0 ||
         database.missing_source_count != 0) {

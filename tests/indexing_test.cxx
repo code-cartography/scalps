@@ -532,6 +532,160 @@ void test_distinct_commands_for_one_source(const fs::path &directory) {
            "distinct commands for one source remain separate plan entries");
 }
 
+scalps::PriorIndexPlanningInput ready_prior(
+    const std::vector<scalps::CompilationCommand> &commands) {
+    scalps::PriorIndexPlanningInput prior;
+    prior.state = scalps::PriorIndexState::ready;
+    prior.identity.compilation_database_hash = "sha256:test";
+    for (const auto &command : commands) {
+        const auto identity = command_identity(command);
+        prior.manifest.translation_units.push_back(
+            {identity.project_file, identity.command_hash, {}});
+    }
+    return prior;
+}
+
+void test_update_decisions(const fs::path &directory) {
+    const auto first = test_command(directory, "first.cxx", "-DFIRST");
+    const auto second = test_command(directory, "second.cxx", "-DSECOND");
+    scalps::LoadedCompilationDatabase database;
+    database.commands = {first, second};
+    const auto prior = ready_prior(database.commands);
+    scalps::FreshnessResult fresh;
+    fresh.freshness = scalps::IndexFreshness::fresh;
+
+    const auto no_op =
+        scalps::make_index_update_plan(prior, database, fresh);
+    expect(no_op.kind == scalps::IndexUpdateKind::no_op &&
+               no_op.incremental.reusable.size() == 2,
+           "a fresh compatible index produces a no-op plan");
+
+    auto shared_input_changed = fresh;
+    shared_input_changed.freshness = scalps::IndexFreshness::stale;
+    shared_input_changed.affected_translation_units = {
+        command_identity(first), command_identity(second)};
+    shared_input_changed.reasons.push_back(
+        {scalps::InvalidationReasonKind::dependency_changed, "first.cxx",
+         "shared.hxx", "input content changed"});
+    const auto shared_update = scalps::make_index_update_plan(
+        prior, database, shared_input_changed);
+    expect(shared_update.kind == scalps::IndexUpdateKind::incremental &&
+               shared_update.incremental.reextract.size() == 2 &&
+               shared_update.incremental.reusable.empty(),
+           "a shared changed dependency re-extracts every affected command");
+
+    auto extractor_prior = prior;
+    --extractor_prior.identity.extractor_version;
+    auto extractor_freshness = fresh;
+    extractor_freshness.freshness = scalps::IndexFreshness::stale;
+    extractor_freshness.reasons.push_back(
+        {scalps::InvalidationReasonKind::extractor_changed, {}, {},
+         "extractor changed"});
+    const auto extractor_update = scalps::make_index_update_plan(
+        extractor_prior, database, extractor_freshness);
+    expect(extractor_update.kind == scalps::IndexUpdateKind::incremental &&
+               extractor_update.incremental.reextract.size() == 2 &&
+               extractor_update.incremental.reusable.empty(),
+           "an extractor change re-extracts every current command");
+
+    auto ranking_prior = prior;
+    ++ranking_prior.identity.ranking_configuration_version;
+    auto ranking_freshness = fresh;
+    ranking_freshness.freshness = scalps::IndexFreshness::stale;
+    ranking_freshness.reasons.push_back(
+        {scalps::InvalidationReasonKind::ranking_configuration_changed, {},
+         {}, "ranking configuration changed"});
+    const auto ranking_update = scalps::make_index_update_plan(
+        ranking_prior, database, ranking_freshness);
+    expect(ranking_update.kind == scalps::IndexUpdateKind::incremental &&
+               ranking_update.rebuild_derived_rows &&
+               ranking_update.incremental.reusable.size() == 2 &&
+               ranking_update.incremental.reextract.empty(),
+           "a ranking change rebuilds derived rows without extraction");
+}
+
+void test_full_rebuild_fallbacks(const fs::path &directory) {
+    const auto command = test_command(directory, "source.cxx", "-DONE");
+    scalps::LoadedCompilationDatabase database;
+    database.commands = {command};
+    const auto ready = ready_prior(database.commands);
+    scalps::FreshnessResult fresh;
+    fresh.freshness = scalps::IndexFreshness::fresh;
+
+    const auto expect_fallback = [&](scalps::PriorIndexPlanningInput prior,
+                                     scalps::LoadedCompilationDatabase current,
+                                     scalps::FreshnessResult freshness,
+                                     scalps::FullRebuildReason reason,
+                                     std::string_view message) {
+        const auto plan = scalps::make_index_update_plan(
+            prior, current, freshness);
+        expect(plan.kind == scalps::IndexUpdateKind::full_rebuild &&
+                   std::find(plan.full_rebuild_reasons.begin(),
+                             plan.full_rebuild_reasons.end(),
+                             reason) != plan.full_rebuild_reasons.end(),
+               message);
+    };
+
+    for (const auto entry : {
+             std::pair{scalps::PriorIndexState::absent,
+                       scalps::FullRebuildReason::prior_index_absent},
+             std::pair{scalps::PriorIndexState::schema_incompatible,
+                       scalps::FullRebuildReason::schema_incompatible},
+             std::pair{scalps::PriorIndexState::artifacts_incompatible,
+                       scalps::FullRebuildReason::artifacts_incompatible},
+             std::pair{scalps::PriorIndexState::suspect,
+                       scalps::FullRebuildReason::prior_index_suspect},
+         }) {
+        auto prior = ready;
+        prior.state = entry.first;
+        expect_fallback(prior, database, fresh, entry.second,
+                        "an unusable prior index requires a full rebuild");
+    }
+
+    auto wrong_schema = ready;
+    --wrong_schema.identity.schema_version;
+    expect_fallback(wrong_schema, database, fresh,
+                    scalps::FullRebuildReason::schema_incompatible,
+                    "an incompatible identity schema requires a full rebuild");
+
+    auto missing_manifest = ready;
+    missing_manifest.manifest.version = 0;
+    expect_fallback(missing_manifest, database, fresh,
+                    scalps::FullRebuildReason::manifest_unavailable,
+                    "an unavailable manifest requires a full rebuild");
+    auto incompatible_manifest = ready;
+    ++incompatible_manifest.manifest.version;
+    expect_fallback(incompatible_manifest, database, fresh,
+                    scalps::FullRebuildReason::manifest_incompatible,
+                    "an incompatible manifest requires a full rebuild");
+
+    auto incomplete_database = database;
+    incomplete_database.invalid_command_count = 1;
+    expect_fallback(ready, incomplete_database, fresh,
+                    scalps::FullRebuildReason::current_inputs_incomplete,
+                    "incomplete current inputs require a full rebuild");
+
+    for (const auto entry : {
+             std::pair{scalps::InvalidationReasonKind::dependency_unreadable,
+                       scalps::FullRebuildReason::dependency_unreadable},
+             std::pair{
+                 scalps::InvalidationReasonKind::unsupported_dependency_inputs,
+                 scalps::FullRebuildReason::unsupported_dependency_inputs},
+         }) {
+        scalps::FreshnessResult unknown;
+        unknown.freshness = scalps::IndexFreshness::unknown;
+        unknown.reasons.push_back({entry.first, {}, {}, "cannot check input"});
+        expect_fallback(ready, database, unknown, entry.second,
+                        "an unchecked input requires a full rebuild");
+    }
+
+    scalps::FreshnessResult unexplained;
+    unexplained.freshness = scalps::IndexFreshness::unknown;
+    expect_fallback(ready, database, unexplained,
+                    scalps::FullRebuildReason::freshness_unknown,
+                    "unexplained unknown freshness requires a full rebuild");
+}
+
 void test_identity(const fs::path &directory) {
     fs::remove_all(directory);
     fs::create_directories(directory / ".git/refs/heads");
@@ -585,5 +739,7 @@ int main(int argc, char **argv) {
     test_duplicate_translation_unit_commands(fs::absolute(argv[1]));
     test_incremental_update_classification(fs::absolute(argv[1]));
     test_distinct_commands_for_one_source(fs::absolute(argv[1]));
+    test_update_decisions(fs::absolute(argv[1]));
+    test_full_rebuild_fallbacks(fs::absolute(argv[1]));
     test_identity(fs::absolute(argv[1]));
 }

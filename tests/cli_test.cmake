@@ -208,7 +208,7 @@ run_scalps(result output error status)
 require_equal("${result}" "1" "ranking-incompatible status exit status")
 if(NOT output MATCHES "^Index is stale\\.\n" OR
    NOT output MATCHES "stored ranking configuration version" OR
-   NOT output MATCHES "Affected translation units: 2")
+   output MATCHES "Affected translation units:")
     message(FATAL_ERROR "ranking-incompatible status output:\n${output}")
 endif()
 require_equal("${error}" "" "ranking-incompatible status stderr")

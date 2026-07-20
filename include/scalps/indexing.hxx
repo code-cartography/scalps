@@ -10,6 +10,46 @@
 
 namespace scalps {
 
+enum class PriorIndexState {
+    ready,
+    absent,
+    schema_incompatible,
+    artifacts_incompatible,
+    suspect,
+};
+
+struct PriorIndexPlanningInput {
+    PriorIndexState state = PriorIndexState::absent;
+    IndexIdentity identity;
+    IndexInputManifest manifest;
+};
+
+enum class IndexUpdateKind {
+    no_op,
+    incremental,
+    full_rebuild,
+};
+
+enum class FullRebuildReason {
+    prior_index_absent,
+    schema_incompatible,
+    artifacts_incompatible,
+    prior_index_suspect,
+    manifest_unavailable,
+    manifest_incompatible,
+    current_inputs_incomplete,
+    dependency_unreadable,
+    unsupported_dependency_inputs,
+    freshness_unknown,
+};
+
+struct IndexUpdatePlan {
+    IndexUpdateKind kind = IndexUpdateKind::full_rebuild;
+    IncrementalUpdatePlan incremental;
+    bool rebuild_derived_rows = false;
+    std::vector<FullRebuildReason> full_rebuild_reasons;
+};
+
 // A usable index represents every accepted project translation unit and every
 // definition that extraction observed. Commands outside the project root are
 // an intentional exclusion and therefore do not make an index incomplete.
@@ -40,6 +80,10 @@ IncrementalUpdatePlan classify_incremental_update(
     const IndexInputManifest &manifest,
     const LoadedCompilationDatabase &database,
     const std::vector<AffectedTranslationUnit> &affected_translation_units);
+IndexUpdatePlan make_index_update_plan(
+    const PriorIndexPlanningInput &prior,
+    const LoadedCompilationDatabase &database,
+    const FreshnessResult &freshness);
 
 // Builds the identity stored with a complete replacement. Failure to read the
 // compilation database is fatal; source revision discovery is best effort.
