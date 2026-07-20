@@ -1,7 +1,5 @@
 #include "scalps/storage.hxx"
 
-#include "scalps/indexing.hxx"
-
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
 
@@ -1962,6 +1960,29 @@ DefinitionStorage::translation_unit_artifacts() const {
     return load_translation_unit_artifacts(implementation_->database());
 }
 
+std::vector<ExtractedDefinition> appearances_from_translation_unit_artifacts(
+    const std::vector<TranslationUnitArtifact> &artifacts) {
+    std::map<std::string, std::size_t> project_file_counts;
+    for (const auto &artifact : artifacts) {
+        ++project_file_counts[artifact.project_file];
+    }
+
+    std::vector<ExtractedDefinition> appearances;
+    for (std::size_t command_index = 0; command_index < artifacts.size();
+         ++command_index) {
+        const auto &artifact = artifacts[command_index];
+        auto contributor = artifact.project_file;
+        if (project_file_counts.at(artifact.project_file) > 1) {
+            contributor += " [" + artifact.command_hash + "]";
+        }
+        for (const auto &definition : artifact.appearances) {
+            appearances.push_back(
+                {contributor, definition, command_index});
+        }
+    }
+    return appearances;
+}
+
 std::vector<DefinitionRecord> DefinitionStorage::definitions() const {
     return load_definitions(implementation_->database()).records;
 }
@@ -2265,30 +2286,16 @@ void StagedIndex::apply_translation_unit_replacements(
 }
 
 MergeResult StagedIndex::rebuild_searchable_records() {
-    std::vector<ExtractedDefinition> appearances;
     const auto artifacts = storage().translation_unit_artifacts();
-    std::map<std::string, std::size_t> project_file_counts;
-    for (const auto &artifact : artifacts) {
-        ++project_file_counts[artifact.project_file];
-    }
-    for (std::size_t command_index = 0; command_index < artifacts.size();
-         ++command_index) {
-        const auto &artifact = artifacts[command_index];
-        auto contributor = artifact.project_file;
-        if (project_file_counts.at(artifact.project_file) > 1) {
-            contributor += " [" + artifact.command_hash + "]";
-        }
-        for (const auto &definition : artifact.appearances) {
-            appearances.push_back(
-                {contributor, definition, command_index});
-        }
-    }
-
-    auto merge = merge_definitions(appearances);
+    auto merge = merge_definitions(
+        appearances_from_translation_unit_artifacts(artifacts));
     if (merge.conflicting_definitions != 0) {
         return merge;
     }
-    populate_identifier_tokens(merge.definitions);
+    for (auto &definition : merge.definitions) {
+        definition.identifier_tokens =
+            analyze_identifier(definition.qualified_name);
+    }
 
     auto transaction = storage().begin_transaction();
     auto *database = storage().implementation_->database();

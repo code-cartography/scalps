@@ -55,6 +55,12 @@ struct TranslationUnitArtifact {
     }
 };
 
+// Restores merge inputs in artifact order. When one source has multiple
+// commands, contributor labels include the command hash so diagnostics do not
+// collapse distinct commands.
+std::vector<ExtractedDefinition> appearances_from_translation_unit_artifacts(
+    const std::vector<TranslationUnitArtifact> &artifacts);
+
 // Every part of one complete, searchable generation. Storage validates each
 // part and replaces them together in one transaction. The indexing layer is
 // responsible for deriving definitions from the raw reusable inputs.

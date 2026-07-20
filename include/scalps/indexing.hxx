@@ -72,8 +72,6 @@ std::vector<TranslationUnitArtifact> make_translation_unit_artifacts(
     const LoadedCompilationDatabase &database,
     const ExtractionResult &extraction,
     const IndexInputManifest &manifest);
-std::vector<ExtractedDefinition> appearances_from_translation_unit_artifacts(
-    const std::vector<TranslationUnitArtifact> &artifacts);
 FreshnessResult check_index_freshness(
     const IndexIdentity &identity, const IndexInputManifest &manifest,
     const LoadedCompilationDatabase &database);

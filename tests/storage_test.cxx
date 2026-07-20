@@ -523,6 +523,9 @@ void test_staged_searchable_record_rebuild(
     }
 
     auto staged = scalps::StagedIndex::clone(path, destination, identity);
+    const auto staged_manifest = staged.storage().input_manifest();
+    const auto staged_artifacts =
+        staged.storage().translation_unit_artifacts();
     const auto merge = staged.rebuild_searchable_records();
     auto expected = first;
     expected.identifier_tokens = {"fixture", "editor", "set", "wrap",
@@ -542,6 +545,10 @@ void test_staged_searchable_record_rebuild(
                fts_match_count(staged.path(), "direct_calls", "fromSecond") ==
                    1,
            "staging recreates relationship, token, and FTS rows");
+    expect(staged.storage().input_manifest() == staged_manifest &&
+               staged.storage().translation_unit_artifacts() ==
+                   staged_artifacts,
+           "searchable rebuilding leaves staged raw inputs unchanged");
 
     scalps::DefinitionStorage original(path,
                                         scalps::StorageOpenMode::read_only);
@@ -636,6 +643,9 @@ void test_staged_conflicts_reject_searchable_rebuild(
     }
 
     auto staged = scalps::StagedIndex::clone(path, destination, identity);
+    const auto staged_manifest = staged.storage().input_manifest();
+    const auto staged_artifacts =
+        staged.storage().translation_unit_artifacts();
     const auto merge = staged.rebuild_searchable_records();
     expect(merge.conflicting_definitions == 1 &&
                merge.diagnostics.size() == 1 &&
@@ -648,6 +658,10 @@ void test_staged_conflicts_reject_searchable_rebuild(
     expect(staged.storage().definitions() ==
                std::vector<scalps::DefinitionRecord>{expected},
            "a staged conflict refuses to create publishable searchable rows");
+    expect(staged.storage().input_manifest() == staged_manifest &&
+               staged.storage().translation_unit_artifacts() ==
+                   staged_artifacts,
+           "conflict rejection leaves staged raw inputs unchanged");
 
     remove_database(destination);
 }

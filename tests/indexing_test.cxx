@@ -234,8 +234,14 @@ void test_make_translation_unit_artifacts(const fs::path &directory) {
 
     const auto reopened =
         scalps::appearances_from_translation_unit_artifacts(artifacts);
-    expect(reopened == extraction.appearances,
-           "stored-form appearances recover merge inputs in command order");
+    auto expected_appearances = extraction.appearances;
+    expected_appearances[0].translation_unit +=
+        " [" + artifacts[0].command_hash + "]";
+    expected_appearances[1].translation_unit +=
+        " [" + artifacts[1].command_hash + "]";
+    expect(reopened == expected_appearances,
+           "stored-form appearances recover merge inputs with distinct "
+           "command contributors");
 }
 
 void test_exact_duplicate_translation_unit_artifacts(
