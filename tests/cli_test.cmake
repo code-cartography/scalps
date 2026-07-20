@@ -177,6 +177,25 @@ endif()
 require_equal("${error}" "" "stale status stderr")
 file(WRITE "${TEST_DIRECTORY}/shared.hxx" "${shared_contents}")
 
+execute_process(
+    COMMAND "${SCALPS_INDEX_PREPARE}"
+        "${TEST_DIRECTORY}/.scalps/index.sqlite" previous-schema
+    RESULT_VARIABLE prepare_result
+    ERROR_VARIABLE prepare_error
+)
+require_equal("${prepare_result}" "0" "prepare previous-schema index")
+require_equal("${prepare_error}" "" "prepare previous-schema stderr")
+run_scalps(result output error index)
+require_equal("${result}" "0" "schema upgrade indexing exit status")
+if(NOT output MATCHES
+   "Index written: ${TEST_DIRECTORY}/.scalps/index.sqlite")
+    message(FATAL_ERROR "schema upgrade indexing output:\n${output}")
+endif()
+run_scalps(result output error status)
+require_equal("${result}" "0" "upgraded index status exit status")
+require_equal("${output}" "Index is fresh.\n" "upgraded index status output")
+require_equal("${error}" "" "upgraded index status stderr")
+
 run_scalps(result output error status --index absent-status.sqlite)
 require_equal("${result}" "2" "missing status index exit status")
 require_equal("${output}" "" "missing status index stdout")

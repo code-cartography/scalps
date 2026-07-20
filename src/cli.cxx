@@ -335,9 +335,16 @@ void write_complete_index(const std::filesystem::path &index,
                                  index.string() + "': " + error.message());
     }
     if (existed) {
-        DefinitionStorage storage(index);
-        storage.replace_index(definitions, identity, manifest);
-        return;
+        try {
+            DefinitionStorage storage(index);
+            storage.replace_index(definitions, identity, manifest);
+            return;
+        } catch (const StorageError &storage_error) {
+            const std::string_view message{storage_error.what()};
+            if (message.rfind("unsupported storage schema version ", 0) != 0) {
+                throw;
+            }
+        }
     }
 
     TemporaryIndex temporary(index);
