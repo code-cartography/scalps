@@ -106,6 +106,11 @@ private:
     int expected_version_;
 };
 
+struct DefinitionNeighbors {
+    std::vector<DefinitionRecord> previous;
+    std::vector<DefinitionRecord> next;
+};
+
 class StorageTransaction;
 
 enum class StorageOpenMode {
@@ -139,6 +144,14 @@ public:
     void replace_index(const CompleteIndexGeneration &generation);
     std::vector<TranslationUnitArtifact> translation_unit_artifacts() const;
     std::vector<DefinitionRecord> definitions() const;
+    // Exact qualified-name lookup. Results use written source order.
+    std::vector<DefinitionRecord> definitions_named(
+        std::string_view qualified_name) const;
+    // Returns definitions immediately before and after the target in its
+    // written source file. The target does not need to be loaded separately.
+    DefinitionNeighbors definition_neighbors(
+        const DefinitionIdentity &target, std::size_t before,
+        std::size_t after) const;
     // Returns the deterministic union of exact-name, identifier-token, and
     // field-aware FTS matches. Each source may contribute up to max_candidates
     // before the merged pool is deduplicated and capped. Pre-ranking order is

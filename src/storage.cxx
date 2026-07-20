@@ -1519,6 +1519,79 @@ LoadedDefinitions load_definitions(
     return loaded;
 }
 
+void sort_in_source_order(std::vector<DefinitionRecord> &definitions) {
+    std::sort(definitions.begin(), definitions.end(),
+              [](const auto &left, const auto &right) {
+                  return std::tie(left.source_range.file,
+                                  left.source_range.begin.byte_offset,
+                                  left.usr) <
+                         std::tie(right.source_range.file,
+                                  right.source_range.begin.byte_offset,
+                                  right.usr);
+              });
+}
+
+std::vector<sqlite3_int64> exact_qualified_name_ids(
+    sqlite3 *database, std::string_view qualified_name) {
+    auto statement = prepare(
+        database,
+        "SELECT id FROM definitions WHERE qualified_name = ? "
+        "ORDER BY source_file, begin_byte_offset, usr",
+        "prepare exact qualified-name lookup");
+    bind_text(database, statement.get(), 1, qualified_name,
+              "bind exact qualified name");
+    std::vector<sqlite3_int64> ids;
+    for (;;) {
+        const auto code = sqlite3_step(statement.get());
+        if (code == SQLITE_DONE) {
+            return ids;
+        }
+        if (code != SQLITE_ROW) {
+            throw_error(database, "retrieve exact qualified names", code);
+        }
+        ids.push_back(sqlite3_column_int64(statement.get(), 0));
+    }
+}
+
+std::vector<sqlite3_int64> neighboring_definition_ids(
+    sqlite3 *database, const DefinitionIdentity &target, std::size_t limit,
+    bool previous) {
+    if (limit == 0) {
+        return {};
+    }
+    const auto comparison = previous ? "<" : ">";
+    const auto direction = previous ? "DESC" : "ASC";
+    const auto sql =
+        "SELECT id FROM definitions WHERE source_file = ? AND "
+        "(begin_byte_offset " +
+        std::string(comparison) +
+        " ? OR (begin_byte_offset = ? AND usr " + std::string(comparison) +
+        " ?)) ORDER BY begin_byte_offset " + std::string(direction) +
+        ", usr " + std::string(direction) + " LIMIT ?";
+    auto statement = prepare(database, sql, "prepare definition neighbors");
+    bind_text(database, statement.get(), 1, target.file,
+              "bind neighbor source file");
+    bind_integer(database, statement.get(), 2, target.begin_byte_offset,
+                 "bind neighbor begin byte offset");
+    bind_integer(database, statement.get(), 3, target.begin_byte_offset,
+                 "bind equal neighbor begin byte offset");
+    bind_text(database, statement.get(), 4, target.usr,
+              "bind neighbor USR");
+    bind_integer(database, statement.get(), 5, limit,
+                 "bind neighbor limit");
+    std::vector<sqlite3_int64> ids;
+    for (;;) {
+        const auto code = sqlite3_step(statement.get());
+        if (code == SQLITE_DONE) {
+            return ids;
+        }
+        if (code != SQLITE_ROW) {
+            throw_error(database, "retrieve definition neighbors", code);
+        }
+        ids.push_back(sqlite3_column_int64(statement.get(), 0));
+    }
+}
+
 std::string_view trim_ascii_space(std::string_view text) {
     const auto is_space = [](char character) {
         return character == ' ' || character == '\t' || character == '\n' ||
@@ -2042,6 +2115,32 @@ std::vector<ExtractedDefinition> appearances_from_translation_unit_artifacts(
 
 std::vector<DefinitionRecord> DefinitionStorage::definitions() const {
     return load_definitions(implementation_->database()).records;
+}
+
+std::vector<DefinitionRecord> DefinitionStorage::definitions_named(
+    std::string_view qualified_name) const {
+    auto *database = implementation_->database();
+    const auto ids = exact_qualified_name_ids(database, qualified_name);
+    auto definitions = load_definitions(database, &ids).records;
+    sort_in_source_order(definitions);
+    return definitions;
+}
+
+DefinitionNeighbors DefinitionStorage::definition_neighbors(
+    const DefinitionIdentity &target, std::size_t before,
+    std::size_t after) const {
+    auto *database = implementation_->database();
+    const auto previous_ids =
+        neighboring_definition_ids(database, target, before, true);
+    const auto next_ids =
+        neighboring_definition_ids(database, target, after, false);
+    DefinitionNeighbors neighbors{
+        load_definitions(database, &previous_ids).records,
+        load_definitions(database, &next_ids).records,
+    };
+    sort_in_source_order(neighbors.previous);
+    sort_in_source_order(neighbors.next);
+    return neighbors;
 }
 
 std::vector<SearchCandidate> DefinitionStorage::candidates(

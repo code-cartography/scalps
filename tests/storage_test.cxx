@@ -278,6 +278,58 @@ void test_creation_and_round_trip(const std::filesystem::path &path) {
     expect_equal(records[1], later, "all evidence fields survive a round trip");
 }
 
+void test_exact_names_and_source_neighbors(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    const auto placed_record = [](std::string usr, std::string name,
+                                  std::string file, std::size_t offset) {
+        auto record = make_record(std::move(usr));
+        record.qualified_name = std::move(name);
+        record.source_range.file = std::move(file);
+        record.source_range.begin = {offset + 1, 1, offset};
+        record.source_range.end = {offset + 1, 11, offset + 10};
+        record.context_begin = record.source_range.begin;
+        return record;
+    };
+    const auto previous = placed_record(
+        "usr-previous", "fixture::previous", "src/editor.cxx", 10);
+    const auto first = placed_record(
+        "usr-overload-a", "fixture::overloaded", "src/editor.cxx", 20);
+    const auto second = placed_record(
+        "usr-overload-b", "fixture::overloaded", "src/editor.cxx", 30);
+    const auto next =
+        placed_record("usr-next", "fixture::next", "src/editor.cxx", 40);
+    const auto other_file = placed_record(
+        "usr-other", "fixture::overloaded", "src/other.cxx", 5);
+
+    scalps::DefinitionStorage storage(path);
+    auto transaction = storage.begin_transaction();
+    for (const auto &record :
+         {next, other_file, second, previous, first}) {
+        storage.insert(record);
+    }
+    transaction.commit();
+
+    const auto matches = storage.definitions_named("fixture::overloaded");
+    expect(matches.size() == 3 && matches[0] == first &&
+               matches[1] == second && matches[2] == other_file,
+           "exact qualified-name matches use written source order");
+    expect(storage.definitions_named("fixture::Overloaded").empty(),
+           "qualified-name lookup is case-sensitive");
+
+    const auto neighbors = storage.definition_neighbors(first.identity(), 1, 2);
+    expect(neighbors.previous ==
+               std::vector<scalps::DefinitionRecord>{previous},
+           "the closest preceding definition is returned");
+    expect(neighbors.next ==
+               std::vector<scalps::DefinitionRecord>({second, next}),
+           "following definitions are returned in source order");
+    const auto boundaries =
+        storage.definition_neighbors(previous.identity(), 2, 0);
+    expect(boundaries.previous.empty() && boundaries.next.empty(),
+           "file boundaries and zero neighbor counts are handled");
+}
+
 void test_complete_index_replacement(const std::filesystem::path &path) {
     remove_database(path);
     const auto old_record = make_record("usr-old");
@@ -1625,6 +1677,7 @@ int main(int argc, char **argv) {
     const std::filesystem::path path = argv[1];
     std::filesystem::create_directories(path.parent_path());
     test_creation_and_round_trip(path);
+    test_exact_names_and_source_neighbors(path);
     test_field_aware_fts(path);
     test_empty_fts_fields(path);
     test_complete_index_replacement(path);
