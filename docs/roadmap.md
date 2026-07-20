@@ -1,6 +1,10 @@
 # Roadmap
 
-## Incremental indexing
+## Incremental indexing — complete
+
+Incremental indexing was completed in July 2026. `scalps index` now plans no-op, selective, or clean full updates automatically; rebuilds all derived searchable records from the complete retained and extracted appearance set; and atomically publishes only a validated generation. The automated acceptance matrix covers file and command invalidation, definition and relationship deletion, conflicts, interruptions, compatibility fallbacks, deterministic work counts, and structural equivalence with `--full` indexes.
+
+Precompiled-header and module command modes remain a recorded limitation. Their complete input sets cannot yet be observed, so freshness is unknown and indexing uses the safe clean-rebuild fallback instead of reusing translation-unit artifacts.
 
 Incremental indexing must preserve the current guarantee that search sees one complete and internally consistent index. Updating only the translation unit named on the command line is insufficient because headers, compile options, generated inputs, and deleted definitions can affect many stored records.
 
@@ -8,15 +12,15 @@ Incremental indexing must preserve the current guarantee that search sees one co
 
 This foundation was completed in July 2026. Complete indexes store normalized command identities and content hashes for each translation unit's source, included project, generated, builtin and system headers, and command response files. `scalps status` reports fresh, stale, or unknown and returns the affected translation units. Precompiled-header and module command modes return unknown until their complete input sets can be recorded.
 
-### Re-extract affected translation units
+### Re-extract affected translation units — complete
 
 Detect added, removed, and changed compile commands; changed project headers; changed source files; and extractor changes. Re-extract every affected translation unit while reusing records only from unaffected inputs.
 
-### Merge and delete safely
+### Merge and delete safely — complete
 
 Recompute merged definitions when one contributing translation unit changes or disappears. Remove stale definitions and relationship evidence, detect newly conflicting appearances, and preserve stable definition identity across updates.
 
-### Commit one complete generation
+### Commit one complete generation — complete
 
 Stage incremental results separately and publish them atomically only after every affected translation unit succeeds. A failure must leave the prior complete generation searchable. Provide an explicit full-rebuild fallback when invalidation data is missing, incompatible, or suspect.
 
