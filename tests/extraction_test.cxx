@@ -80,6 +80,17 @@ std::string source_text(const scalps::DefinitionRecord &record,
     return source.substr(begin, end - begin);
 }
 
+std::string context_text(const scalps::DefinitionRecord &record,
+                         const fs::path &project_root) {
+    const auto source = read_file(project_root / record.source_range.file);
+    const auto range = record.context_range();
+    expect(range.begin.byte_offset <= range.end.byte_offset &&
+               range.end.byte_offset <= source.size(),
+           "context byte range is within its source file");
+    return source.substr(range.begin.byte_offset,
+                         range.end.byte_offset - range.begin.byte_offset);
+}
+
 scalps::LoadedCompilationDatabase fixture_database(
     const fs::path &compile_commands, const fs::path &project_root) {
     auto loaded = scalps::load_compilation_database(compile_commands,
@@ -129,11 +140,25 @@ void test_written_definitions(const scalps::ExtractionResult &result,
     expect(source_text(set_wrap, project_root) ==
                set_wrap.signature + " " + set_wrap.body,
            "definition range covers the exact written definition");
+    expect(context_text(set_wrap, project_root) ==
+               "/// Set the line wrapping mode.\n" +
+                   set_wrap.signature + " " + set_wrap.body,
+           "context range includes the exact attached line comment");
     expect(set_wrap.source_range.begin.line > 0 &&
                set_wrap.source_range.begin.column > 0 &&
                set_wrap.source_range.end.line > 0 &&
                set_wrap.source_range.end.column > 0,
            "source coordinates are one-based and available");
+
+    const auto &set_indent =
+        find_one(result, "fixture::Editor::setWrapIndentMode");
+    expect(context_text(set_indent, project_root).rfind(
+               "/** Set the line wrapping indentation mode. */\n", 0) == 0,
+           "context range includes the exact attached block comment");
+    const auto &set_visual =
+        find_one(result, "fixture::Editor::setWrapVisualFlags");
+    expect(set_visual.context_range() == set_visual.source_range,
+           "a definition without documentation is its own context");
     expect(contains(set_wrap.referenced_fields, "fixture::Editor::wrap_mode_"),
            "resolved field references are extracted");
     expect(contains(set_wrap.referenced_types, "int") &&

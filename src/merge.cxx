@@ -43,6 +43,9 @@ void find_differences(const DefinitionRecord &expected,
     if (!(expected.source_range == appearance.source_range)) {
         add_field(fields, "source_range");
     }
+    if (!(expected.context_begin == appearance.context_begin)) {
+        add_field(fields, "context_begin");
+    }
     if (expected.body != appearance.body) {
         add_field(fields, "body");
     }

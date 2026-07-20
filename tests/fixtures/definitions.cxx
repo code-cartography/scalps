@@ -13,6 +13,7 @@ Editor::~Editor() = default;
 /// Set the line wrapping mode.
 void Editor::setWrapMode(int mode) { wrap_mode_ = mode; }
 
+/** Set the line wrapping indentation mode. */
 void Editor::setWrapIndentMode(int mode) { wrap_mode_ = mode + 1; }
 
 void Editor::setWrapVisualFlags(int flags) { wrap_mode_ = flags; }

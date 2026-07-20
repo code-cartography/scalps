@@ -311,6 +311,10 @@ CREATE TABLE definitions (
     end_line INTEGER NOT NULL CHECK (end_line >= 0),
     end_column INTEGER NOT NULL CHECK (end_column >= 0),
     end_byte_offset INTEGER NOT NULL CHECK (end_byte_offset >= 0),
+    context_begin_line INTEGER NOT NULL CHECK (context_begin_line >= 0),
+    context_begin_column INTEGER NOT NULL CHECK (context_begin_column >= 0),
+    context_begin_byte_offset INTEGER NOT NULL
+        CHECK (context_begin_byte_offset >= 0),
     body TEXT NOT NULL,
     UNIQUE (usr, source_file, begin_byte_offset)
 );
@@ -377,6 +381,10 @@ CREATE TABLE translation_unit_appearances (
     end_line INTEGER NOT NULL CHECK (end_line >= 0),
     end_column INTEGER NOT NULL CHECK (end_column >= 0),
     end_byte_offset INTEGER NOT NULL CHECK (end_byte_offset >= 0),
+    context_begin_line INTEGER NOT NULL CHECK (context_begin_line >= 0),
+    context_begin_column INTEGER NOT NULL CHECK (context_begin_column >= 0),
+    context_begin_byte_offset INTEGER NOT NULL
+        CHECK (context_begin_byte_offset >= 0),
     body TEXT NOT NULL,
     UNIQUE (translation_unit_id, ordinal),
     UNIQUE (translation_unit_id, usr, source_file, begin_byte_offset)
@@ -425,8 +433,9 @@ constexpr std::string_view insert_definition_sql = R"sql(
 INSERT INTO definitions (
     usr, kind, qualified_name, unqualified_name, signature, documentation,
     source_file, begin_line, begin_column, begin_byte_offset,
-    end_line, end_column, end_byte_offset, body
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    end_line, end_column, end_byte_offset, context_begin_line,
+    context_begin_column, context_begin_byte_offset, body
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 )sql";
 
 constexpr std::string_view extractor_version_key = "extractor_version";
@@ -719,7 +728,9 @@ void validate_schema(sqlite3 *database) {
             "SELECT d.id, d.usr, d.kind, d.qualified_name, "
             "d.unqualified_name, d.signature, d.documentation, d.source_file, "
             "d.begin_line, d.begin_column, d.begin_byte_offset, d.end_line, "
-            "d.end_column, d.end_byte_offset, d.body, it.ordinal, it.token, "
+            "d.end_column, d.end_byte_offset, d.context_begin_line, "
+            "d.context_begin_column, d.context_begin_byte_offset, d.body, "
+            "it.ordinal, it.token, "
             "dc.ordinal, dc.name, rf.ordinal, rf.name, rt.ordinal, rt.name "
             "FROM definitions AS d "
             "LEFT JOIN identifier_tokens AS it ON it.definition_id = d.id "
@@ -749,7 +760,9 @@ void validate_schema(sqlite3 *database) {
             "a.qualified_name, a.unqualified_name, a.signature, "
             "a.documentation, a.source_file, a.begin_line, a.begin_column, "
             "a.begin_byte_offset, a.end_line, a.end_column, "
-            "a.end_byte_offset, a.body, it.ordinal, it.token, dc.ordinal, "
+            "a.end_byte_offset, a.context_begin_line, "
+            "a.context_begin_column, a.context_begin_byte_offset, a.body, "
+            "it.ordinal, it.token, dc.ordinal, "
             "dc.name, rf.ordinal, rf.name, rt.ordinal, rt.name "
             "FROM translation_unit_appearances AS a "
             "LEFT JOIN appearance_identifier_tokens AS it "
@@ -1054,7 +1067,8 @@ std::vector<TranslationUnitArtifact> load_translation_unit_artifacts(
             "SELECT id, ordinal, usr, kind, qualified_name, "
             "unqualified_name, signature, documentation, source_file, "
             "begin_line, begin_column, begin_byte_offset, end_line, "
-            "end_column, end_byte_offset, body "
+            "end_column, end_byte_offset, context_begin_line, "
+            "context_begin_column, context_begin_byte_offset, body "
             "FROM translation_unit_appearances "
             "WHERE translation_unit_id = ? ORDER BY ordinal",
             "read translation-unit appearances");
@@ -1108,7 +1122,15 @@ std::vector<TranslationUnitArtifact> load_translation_unit_artifacts(
                 appearances.get(), 13, "read appearance end column");
             record.source_range.end.byte_offset = column_size(
                 appearances.get(), 14, "read appearance end byte offset");
-            record.body = column_text(database, appearances.get(), 15,
+            record.context_begin.line = column_size(
+                appearances.get(), 15, "read appearance context begin line");
+            record.context_begin.column = column_size(
+                appearances.get(), 16,
+                "read appearance context begin column");
+            record.context_begin.byte_offset = column_size(
+                appearances.get(), 17,
+                "read appearance context begin byte offset");
+            record.body = column_text(database, appearances.get(), 18,
                                       "read appearance body");
             record.identifier_tokens = load_appearance_list(
                 database, "appearance_identifier_tokens", "token",
@@ -1194,8 +1216,9 @@ void insert_translation_unit_artifact(
         "translation_unit_id, ordinal, usr, kind, qualified_name, "
         "unqualified_name, signature, documentation, source_file, "
         "begin_line, begin_column, begin_byte_offset, end_line, end_column, "
-        "end_byte_offset, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-        "?, ?, ?, ?)",
+        "end_byte_offset, context_begin_line, context_begin_column, "
+        "context_begin_byte_offset, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, "
+        "?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         "prepare translation-unit appearance insertion");
     for (std::size_t ordinal = 0; ordinal < artifact.appearances.size();
          ++ordinal) {
@@ -1240,6 +1263,15 @@ void insert_translation_unit_artifact(
         bind_integer(database, statement.get(), position++,
                      record.source_range.end.byte_offset,
                      "bind appearance end byte offset");
+        bind_integer(database, statement.get(), position++,
+                     record.context_begin.line,
+                     "bind appearance context begin line");
+        bind_integer(database, statement.get(), position++,
+                     record.context_begin.column,
+                     "bind appearance context begin column");
+        bind_integer(database, statement.get(), position++,
+                     record.context_begin.byte_offset,
+                     "bind appearance context begin byte offset");
         bind_text(database, statement.get(), position, record.body,
                   "bind appearance body");
         expect_done(database, statement.get(),
@@ -1405,7 +1437,9 @@ LoadedDefinitions load_definitions(
     auto sql = std::string(
         "SELECT id, usr, kind, qualified_name, unqualified_name, signature, "
         "documentation, source_file, begin_line, begin_column, "
-        "begin_byte_offset, end_line, end_column, end_byte_offset, body "
+        "begin_byte_offset, end_line, end_column, end_byte_offset, "
+        "context_begin_line, context_begin_column, "
+        "context_begin_byte_offset, body "
         "FROM definitions");
     if (selected_ids != nullptr) {
         sql += " WHERE id IN (" + placeholders(selected_ids->size()) + ')';
@@ -1458,7 +1492,13 @@ LoadedDefinitions load_definitions(
             column_size(statement.get(), 12, "read end column");
         record.source_range.end.byte_offset =
             column_size(statement.get(), 13, "read end byte offset");
-        record.body = column_text(database, statement.get(), 14, "read body");
+        record.context_begin.line =
+            column_size(statement.get(), 14, "read context begin line");
+        record.context_begin.column =
+            column_size(statement.get(), 15, "read context begin column");
+        record.context_begin.byte_offset = column_size(
+            statement.get(), 16, "read context begin byte offset");
+        record.body = column_text(database, statement.get(), 17, "read body");
         loaded.record_indices.emplace(id, loaded.records.size());
         loaded.records.push_back(std::move(record));
     }
@@ -1909,6 +1949,13 @@ void DefinitionStorage::insert(const DefinitionRecord &record) {
                  record.source_range.end.column, "bind end column");
     bind_integer(database, statement.get(), position++,
                  record.source_range.end.byte_offset, "bind end byte offset");
+    bind_integer(database, statement.get(), position++,
+                 record.context_begin.line, "bind context begin line");
+    bind_integer(database, statement.get(), position++,
+                 record.context_begin.column, "bind context begin column");
+    bind_integer(database, statement.get(), position++,
+                 record.context_begin.byte_offset,
+                 "bind context begin byte offset");
     bind_text(database, statement.get(), position, record.body, "bind body");
     expect_done(database, statement.get(), "insert definition");
 

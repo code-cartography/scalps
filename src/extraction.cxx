@@ -728,6 +728,7 @@ private:
         record.qualified_name = declaration.getQualifiedNameAsString();
         record.unqualified_name = declaration.getNameAsString();
         record.source_range = range->source_range;
+        record.context_begin = record.source_range.begin;
 
         const auto &source_manager = context.getSourceManager();
         if (const auto *comment =
@@ -735,6 +736,31 @@ private:
             if (comment->isDocumentation()) {
                 record.documentation = comment->getFormattedText(
                     source_manager, context.getDiagnostics());
+                const auto comment_range = clang::Lexer::makeFileCharRange(
+                    clang::CharSourceRange::getTokenRange(
+                        comment->getSourceRange()),
+                    source_manager, context.getLangOpts());
+                if (!comment_range.isInvalid()) {
+                    const auto comment_begin = comment_range.getBegin();
+                    bool coordinate_invalid = false;
+                    SourcePosition position{
+                        source_manager.getSpellingLineNumber(
+                            comment_begin, &coordinate_invalid),
+                        0,
+                        source_manager.getFileOffset(comment_begin),
+                    };
+                    if (!coordinate_invalid &&
+                        source_manager.getFileID(comment_begin) ==
+                            range->file_id &&
+                        position.byte_offset <= range->begin_offset) {
+                        position.column =
+                            source_manager.getSpellingColumnNumber(
+                                comment_begin, &coordinate_invalid);
+                        if (!coordinate_invalid) {
+                            record.context_begin = position;
+                        }
+                    }
+                }
             }
         }
 

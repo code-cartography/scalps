@@ -42,6 +42,7 @@ scalps::DefinitionRecord make_record(std::string usr = "usr-b") {
         {"fixture::readMode", "fixture::notify"},
         {"fixture::Editor::wrap_mode_"},
         {"fixture::Mode", "int"},
+        {4, 1, 10},
     };
 }
 

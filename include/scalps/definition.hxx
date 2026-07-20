@@ -94,6 +94,9 @@ struct DefinitionRecord {
     std::vector<std::string> direct_calls;
     std::vector<std::string> referenced_fields;
     std::vector<std::string> referenced_types;
+    // Start of an attached written documentation comment. A zero position
+    // means the context starts at source_range.begin.
+    SourcePosition context_begin;
 
     // Sort relationship lists bytewise and remove duplicate names.
     void normalize_relationships();
@@ -102,18 +105,25 @@ struct DefinitionRecord {
         return {usr, source_range.file, source_range.begin.byte_offset};
     }
 
+    SourceRange context_range() const {
+        return {source_range.file,
+                context_begin.line == 0 ? source_range.begin : context_begin,
+                source_range.end};
+    }
+
     friend bool operator==(const DefinitionRecord &left,
                            const DefinitionRecord &right) {
         return std::tie(left.usr, left.kind, left.qualified_name,
                         left.unqualified_name, left.identifier_tokens,
                         left.signature, left.documentation, left.source_range,
                         left.body, left.direct_calls, left.referenced_fields,
-                        left.referenced_types) ==
+                        left.referenced_types, left.context_begin) ==
                std::tie(right.usr, right.kind, right.qualified_name,
                         right.unqualified_name, right.identifier_tokens,
                         right.signature, right.documentation,
                         right.source_range, right.body, right.direct_calls,
-                        right.referenced_fields, right.referenced_types);
+                        right.referenced_fields, right.referenced_types,
+                        right.context_begin);
     }
 };
 

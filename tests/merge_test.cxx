@@ -34,6 +34,7 @@ scalps::DefinitionRecord make_record(std::string usr = "usr-b",
         {"fixture::notify"},
         {"fixture::Editor::wrap_mode_"},
         {"int"},
+        {4, 1, offset - 10},
     };
 }
 

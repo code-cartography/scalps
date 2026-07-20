@@ -61,7 +61,7 @@ scalps::DefinitionRecord make_record() {
 }
 
 void test_record_keeps_evidence_separate() {
-    const auto record = make_record();
+    auto record = make_record();
 
     expect(record.qualified_name == "fixture::Editor::setWrapMode",
            "qualified name is retained");
@@ -75,6 +75,12 @@ void test_record_keeps_evidence_separate() {
     expect(record.referenced_fields ==
                std::vector<std::string>({"fixture::Editor::wrap_mode_"}),
            "resolved relationship names are retained");
+    expect(record.context_range() == record.source_range,
+           "a missing context start falls back to the definition start");
+    record.context_begin = {4, 1, 10};
+    expect(record.context_range().begin == record.context_begin &&
+               record.context_range().end == record.source_range.end,
+           "an attached comment expands only the context start");
 }
 
 void test_identity_uses_usr_and_written_start() {

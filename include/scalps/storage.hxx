@@ -18,8 +18,8 @@
 namespace scalps {
 struct QueryAnalysis;
 
-inline constexpr int storage_schema_version = 5;
-inline constexpr int current_extractor_version = 4;
+inline constexpr int storage_schema_version = 6;
+inline constexpr int current_extractor_version = 5;
 
 // Identifies the inputs and code that produced one complete index. An absent
 // source_revision means the project revision could not be determined.

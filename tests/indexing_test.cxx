@@ -769,7 +769,7 @@ void test_identity(const fs::path &directory) {
     write_file(directory / ".git/refs/heads/main", revision);
 
     const auto identity = scalps::make_index_identity(database, directory);
-    expect(identity.extractor_version == 4,
+    expect(identity.extractor_version == scalps::current_extractor_version,
            "identity records the current definition extractor version");
     expect(identity.schema_version == scalps::storage_schema_version &&
                identity.ranking_configuration_version ==
