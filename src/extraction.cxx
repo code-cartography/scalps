@@ -735,11 +735,19 @@ private:
 } // namespace
 
 ExtractionResult extract_definitions(
-    const LoadedCompilationDatabase &compilation_database) {
+    const LoadedCompilationDatabase &compilation_database,
+    const ExtractionProgressCallback &progress) {
     ExtractionResult result;
     result.attempted_translation_units = compilation_database.commands.size();
 
-    for (const auto &command : compilation_database.commands) {
+    for (std::size_t command_index = 0;
+         command_index < compilation_database.commands.size();
+         ++command_index) {
+        const auto &command = compilation_database.commands[command_index];
+        if (progress) {
+            progress({command_index + 1, compilation_database.commands.size(),
+                      command.project_file});
+        }
         std::vector<DefinitionRecord> translation_unit_definitions;
         std::vector<ExtractionDiagnostic> translation_unit_diagnostics;
         std::vector<ExtractionExclusion> translation_unit_exclusions;

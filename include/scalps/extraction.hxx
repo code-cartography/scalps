@@ -4,6 +4,7 @@
 #include "scalps/definition.hxx"
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -72,7 +73,17 @@ struct ExtractionResult {
     std::vector<ExtractionDiagnostic> diagnostics;
 };
 
+struct ExtractionProgress {
+    std::size_t translation_unit = 0;
+    std::size_t translation_unit_count = 0;
+    std::string project_file;
+};
+
+using ExtractionProgressCallback =
+    std::function<void(const ExtractionProgress &)>;
+
 ExtractionResult extract_definitions(
-    const LoadedCompilationDatabase &compilation_database);
+    const LoadedCompilationDatabase &compilation_database,
+    const ExtractionProgressCallback &progress = {});
 
 } // namespace scalps

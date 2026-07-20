@@ -327,7 +327,16 @@ void test_parse_failure(const scalps::CompilationCommand &valid_command,
          {}});
     database.commands.push_back(valid_command);
 
-    const auto result = scalps::extract_definitions(database);
+    std::vector<scalps::ExtractionProgress> progress;
+    const auto result = scalps::extract_definitions(
+        database, [&progress](const auto &update) { progress.push_back(update); });
+    expect(progress.size() == 2 && progress[0].translation_unit == 1 &&
+               progress[0].translation_unit_count == 2 &&
+               progress[0].project_file == "tests/fixtures/malformed.cxx" &&
+               progress[1].translation_unit == 2 &&
+               progress[1].translation_unit_count == 2 &&
+               progress[1].project_file == valid_command.project_file,
+           "progress reports every translation unit in processing order");
     expect(result.attempted_translation_units == 2 &&
                result.successful_translation_units == 1 &&
                result.failed_translation_units == 1,
