@@ -408,6 +408,81 @@ std::vector<ExtractedDefinition> appearances_from_translation_unit_artifacts(
     return appearances;
 }
 
+IncrementalUpdatePlan classify_incremental_update(
+    const IndexInputManifest &manifest,
+    const LoadedCompilationDatabase &database,
+    const std::vector<AffectedTranslationUnit> &affected_translation_units) {
+    using Identity = std::pair<std::string, std::string>;
+    struct CurrentCommand {
+        TranslationUnitIdentity identity;
+        bool matched = false;
+    };
+
+    std::vector<CurrentCommand> current_commands;
+    std::set<Identity> seen_current;
+    for (const auto &command : database.commands) {
+        TranslationUnitIdentity identity{command.project_file,
+                                         compilation_command_hash(command)};
+        if (seen_current.emplace(identity.project_file, identity.command_hash)
+                .second) {
+            current_commands.push_back({std::move(identity), false});
+        }
+    }
+
+    std::set<Identity> affected;
+    for (const auto &identity : affected_translation_units) {
+        affected.emplace(identity.project_file, identity.command_hash);
+    }
+
+    IncrementalUpdatePlan plan;
+    std::vector<const TranslationUnitInput *> unmatched_stored;
+    for (const auto &stored : manifest.translation_units) {
+        const auto exact = std::find_if(
+            current_commands.begin(), current_commands.end(),
+            [&stored](const auto &current) {
+                return !current.matched &&
+                       current.identity.project_file == stored.project_file &&
+                       current.identity.command_hash == stored.command_hash;
+            });
+        if (exact == current_commands.end()) {
+            unmatched_stored.push_back(&stored);
+            continue;
+        }
+        exact->matched = true;
+        const auto key =
+            Identity{stored.project_file, stored.command_hash};
+        if (affected.count(key) != 0) {
+            plan.reextract.push_back(exact->identity);
+        } else {
+            plan.reusable.push_back(exact->identity);
+        }
+    }
+
+    for (const auto *stored : unmatched_stored) {
+        const auto changed = std::find_if(
+            current_commands.begin(), current_commands.end(),
+            [stored](const auto &current) {
+                return !current.matched &&
+                       current.identity.project_file == stored->project_file;
+            });
+        const TranslationUnitIdentity stored_identity{stored->project_file,
+                                                      stored->command_hash};
+        if (changed == current_commands.end()) {
+            plan.removed.push_back(stored_identity);
+            continue;
+        }
+        changed->matched = true;
+        plan.changed.push_back({stored_identity, changed->identity});
+    }
+
+    for (const auto &current : current_commands) {
+        if (!current.matched) {
+            plan.added.push_back(current.identity);
+        }
+    }
+    return plan;
+}
+
 FreshnessResult check_index_freshness(
     const IndexIdentity &identity, const IndexInputManifest &manifest,
     const LoadedCompilationDatabase &database) {

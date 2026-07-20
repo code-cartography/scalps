@@ -449,6 +449,89 @@ void test_duplicate_translation_unit_commands(const fs::path &directory) {
            "duplicate source commands remain distinct affected units");
 }
 
+scalps::CompilationCommand test_command(const fs::path &directory,
+                                        std::string project_file,
+                                        std::string option) {
+    return {directory,
+            directory / project_file,
+            std::move(project_file),
+            {"clang++", std::move(option), "-c"},
+            {}};
+}
+
+scalps::TranslationUnitIdentity command_identity(
+    const scalps::CompilationCommand &command) {
+    return {command.project_file, scalps::compilation_command_hash(command)};
+}
+
+void test_incremental_update_classification(const fs::path &directory) {
+    const auto reusable = test_command(directory, "reusable.cxx", "-DONE");
+    const auto affected = test_command(directory, "affected.cxx", "-DONE");
+    const auto old_changed = test_command(directory, "changed.cxx", "-DOLD");
+    const auto new_changed = test_command(directory, "changed.cxx", "-DNEW");
+    const auto removed = test_command(directory, "removed.cxx", "-DONE");
+    const auto added = test_command(directory, "added.cxx", "-DONE");
+
+    scalps::IndexInputManifest manifest;
+    for (const auto *command :
+         {&reusable, &affected, &old_changed, &removed}) {
+        const auto identity = command_identity(*command);
+        manifest.translation_units.push_back(
+            {identity.project_file, identity.command_hash, {}});
+    }
+    scalps::LoadedCompilationDatabase database;
+    database.project_root = directory;
+    database.commands = {reusable, affected, new_changed, added, reusable};
+
+    const auto plan = scalps::classify_incremental_update(
+        manifest, database, {command_identity(affected)});
+    expect(plan.reusable ==
+               std::vector<scalps::TranslationUnitIdentity>{
+                   command_identity(reusable)},
+           "unchanged commands are reusable and exact duplicates collapse");
+    expect(plan.reextract ==
+               std::vector<scalps::TranslationUnitIdentity>{
+                   command_identity(affected)},
+           "an affected unchanged command requires re-extraction");
+    expect(plan.changed ==
+               std::vector<scalps::ChangedTranslationUnit>{
+                   {command_identity(old_changed),
+                    command_identity(new_changed)}},
+           "a source with a new command retains its old and current identity");
+    expect(plan.removed ==
+               std::vector<scalps::TranslationUnitIdentity>{
+                   command_identity(removed)} &&
+               plan.added ==
+                   std::vector<scalps::TranslationUnitIdentity>{
+                       command_identity(added)},
+           "removed and added commands are classified independently");
+}
+
+void test_distinct_commands_for_one_source(const fs::path &directory) {
+    const auto retained = test_command(directory, "same.cxx", "-DFIRST");
+    const auto old_changed = test_command(directory, "same.cxx", "-DSECOND");
+    const auto new_changed = test_command(directory, "same.cxx", "-DTHIRD");
+    scalps::IndexInputManifest manifest;
+    for (const auto *command : {&retained, &old_changed}) {
+        const auto identity = command_identity(*command);
+        manifest.translation_units.push_back(
+            {identity.project_file, identity.command_hash, {}});
+    }
+    scalps::LoadedCompilationDatabase database;
+    database.commands = {new_changed, retained};
+
+    const auto plan =
+        scalps::classify_incremental_update(manifest, database, {});
+    expect(plan.reusable ==
+               std::vector<scalps::TranslationUnitIdentity>{
+                   command_identity(retained)} &&
+               plan.changed ==
+                   std::vector<scalps::ChangedTranslationUnit>{
+                       {command_identity(old_changed),
+                        command_identity(new_changed)}},
+           "distinct commands for one source remain separate plan entries");
+}
+
 void test_identity(const fs::path &directory) {
     fs::remove_all(directory);
     fs::create_directories(directory / ".git/refs/heads");
@@ -500,5 +583,7 @@ int main(int argc, char **argv) {
     test_exact_duplicate_translation_unit_artifacts(fs::absolute(argv[1]));
     test_freshness_check(fs::absolute(argv[1]));
     test_duplicate_translation_unit_commands(fs::absolute(argv[1]));
+    test_incremental_update_classification(fs::absolute(argv[1]));
+    test_distinct_commands_for_one_source(fs::absolute(argv[1]));
     test_identity(fs::absolute(argv[1]));
 }

@@ -36,6 +36,10 @@ std::vector<ExtractedDefinition> appearances_from_translation_unit_artifacts(
 FreshnessResult check_index_freshness(
     const IndexIdentity &identity, const IndexInputManifest &manifest,
     const LoadedCompilationDatabase &database);
+IncrementalUpdatePlan classify_incremental_update(
+    const IndexInputManifest &manifest,
+    const LoadedCompilationDatabase &database,
+    const std::vector<AffectedTranslationUnit> &affected_translation_units);
 
 // Builds the identity stored with a complete replacement. Failure to read the
 // compilation database is fatal; source revision discovery is best effort.

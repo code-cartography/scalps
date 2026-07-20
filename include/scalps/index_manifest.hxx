@@ -83,15 +83,38 @@ struct InvalidationReason {
     }
 };
 
-struct AffectedTranslationUnit {
+struct TranslationUnitIdentity {
     std::string project_file;
     std::string command_hash;
 
-    friend bool operator==(const AffectedTranslationUnit &left,
-                           const AffectedTranslationUnit &right) {
+    friend bool operator==(const TranslationUnitIdentity &left,
+                           const TranslationUnitIdentity &right) {
         return left.project_file == right.project_file &&
                left.command_hash == right.command_hash;
     }
+};
+
+using AffectedTranslationUnit = TranslationUnitIdentity;
+
+struct ChangedTranslationUnit {
+    TranslationUnitIdentity stored;
+    TranslationUnitIdentity current;
+
+    friend bool operator==(const ChangedTranslationUnit &left,
+                           const ChangedTranslationUnit &right) {
+        return left.stored == right.stored && left.current == right.current;
+    }
+};
+
+// A command-level update classification. The lists are disjoint. Exact
+// duplicate commands are represented once, while commands for the same source
+// with different hashes remain separate.
+struct IncrementalUpdatePlan {
+    std::vector<TranslationUnitIdentity> reusable;
+    std::vector<TranslationUnitIdentity> added;
+    std::vector<ChangedTranslationUnit> changed;
+    std::vector<TranslationUnitIdentity> removed;
+    std::vector<TranslationUnitIdentity> reextract;
 };
 
 struct FreshnessResult {
