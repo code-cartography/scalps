@@ -108,8 +108,8 @@ endfunction()
 
 run_scalps(result output error --help)
 require_equal("${result}" "0" "--help exit status")
-if(NOT output MATCHES "scalps index.*scalps search")
-    message(FATAL_ERROR "--help does not describe both commands:\n${output}")
+if(NOT output MATCHES "scalps index.*scalps status.*scalps search")
+    message(FATAL_ERROR "--help does not describe all commands:\n${output}")
 endif()
 if(NOT output MATCHES "-v, --verbose  Include score explanations")
     message(FATAL_ERROR "--help does not describe verbose search:\n${output}")
@@ -158,6 +158,30 @@ file(GLOB temporary_indexes
     "${TEST_DIRECTORY}/.scalps/index.sqlite.tmp-*")
 if(temporary_indexes)
     message(FATAL_ERROR "temporary indexes remain: ${temporary_indexes}")
+endif()
+
+run_scalps(result output error status)
+require_equal("${result}" "0" "fresh status exit status")
+require_equal("${output}" "Index is fresh.\n" "fresh status output")
+require_equal("${error}" "" "fresh status stderr")
+
+file(READ "${TEST_DIRECTORY}/shared.hxx" shared_contents)
+file(APPEND "${TEST_DIRECTORY}/shared.hxx" "// changed after indexing\n")
+run_scalps(result output error status)
+require_equal("${result}" "1" "stale status exit status")
+if(NOT output MATCHES "^Index is stale\\.\n" OR
+   NOT output MATCHES "input content changed: shared\\.hxx" OR
+   NOT output MATCHES "Affected translation units: 2")
+    message(FATAL_ERROR "stale status output:\n${output}")
+endif()
+require_equal("${error}" "" "stale status stderr")
+file(WRITE "${TEST_DIRECTORY}/shared.hxx" "${shared_contents}")
+
+run_scalps(result output error status --index absent-status.sqlite)
+require_equal("${result}" "2" "missing status index exit status")
+require_equal("${output}" "" "missing status index stdout")
+if(NOT error MATCHES "index does not exist")
+    message(FATAL_ERROR "missing status index error:\n${error}")
 endif()
 
 run_scalps(result output error index

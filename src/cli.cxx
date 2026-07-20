@@ -37,6 +37,8 @@ void print_help(std::ostream &output) {
     output << "Usage:\n"
               "  scalps index [--compile-commands <path>] "
               "[--project-root <path>] [--index <path>]\n"
+              "  scalps status [--compile-commands <path>] "
+              "[--project-root <path>] [--index <path>]\n"
               "  scalps search [--index <path>] [--limit <count>] "
               "[-v|--verbose] <query>\n"
               "  scalps --help\n"
@@ -44,6 +46,7 @@ void print_help(std::ostream &output) {
               "\n"
               "Commands:\n"
               "  index   Index C++ definitions from a compilation database.\n"
+              "  status  Check whether the index inputs have changed.\n"
               "  search  Search the indexed definitions.\n"
               "\n"
               "Search options:\n"
@@ -60,6 +63,11 @@ void print_help(std::ostream &output) {
            << "  0  A complete index was written.\n"
            << "  1  Indexing was incomplete; no index was written.\n"
            << "  2  The command or indexing operation failed.\n"
+           << "\n"
+           << "Status exit statuses:\n"
+           << "  0  The index is fresh.\n"
+           << "  1  The index is stale.\n"
+           << "  2  Freshness is unknown or the check failed.\n"
            << "\n"
            << "Search exit statuses:\n"
            << "  0  Results were printed or no definitions matched.\n"
@@ -608,6 +616,97 @@ int run_search(const std::vector<std::string_view> &arguments,
     }
 }
 
+int run_status(const std::vector<std::string_view> &arguments,
+               const std::filesystem::path &working_directory,
+               std::ostream &output, std::ostream &error) {
+    std::filesystem::path compile_commands{
+        std::string(default_compile_commands)};
+    std::filesystem::path index{std::string(default_index)};
+    std::filesystem::path project_root = working_directory;
+
+    for (std::size_t position = 0; position < arguments.size(); ++position) {
+        const auto argument = arguments[position];
+        if (argument == "--help") {
+            print_help(output);
+            return complete_status;
+        }
+        if (argument == "--compile-commands") {
+            if (!read_option_value(arguments, position, compile_commands)) {
+                return report_error(error,
+                                    "--compile-commands requires a path");
+            }
+            continue;
+        }
+        if (argument == "--index") {
+            if (!read_option_value(arguments, position, index)) {
+                return report_error(error, "--index requires a path");
+            }
+            continue;
+        }
+        if (argument == "--project-root") {
+            if (!read_option_value(arguments, position, project_root)) {
+                return report_error(error, "--project-root requires a path");
+            }
+            continue;
+        }
+        return report_error(error, "unknown status option '" +
+                                       std::string(argument) + "'");
+    }
+
+    try {
+        const auto index_path = resolve_index_path(index, working_directory);
+        check_search_index(index_path);
+        auto database = load_compilation_database(
+            compile_commands, project_root, working_directory);
+        report_compilation_command_diagnostics(error, database.diagnostics);
+
+        DefinitionStorage storage(index_path, StorageOpenMode::read_only);
+        const auto identity = storage.index_identity();
+        if (!identity) {
+            output << "Index freshness is unknown.\n"
+                      "  index identity metadata is missing\n";
+            return failure_status;
+        }
+        const auto freshness = check_index_freshness(
+            *identity, storage.input_manifest(), database);
+        switch (freshness.freshness) {
+        case IndexFreshness::fresh:
+            output << "Index is fresh.\n";
+            return complete_status;
+        case IndexFreshness::stale:
+            output << "Index is stale.\n";
+            break;
+        case IndexFreshness::unknown:
+            output << "Index freshness is unknown.\n";
+            break;
+        }
+        for (const auto &reason : freshness.reasons) {
+            output << "  " << reason.detail;
+            if (!reason.path.empty()) {
+                output << ": " << reason.path;
+            }
+            if (!reason.translation_unit.empty() &&
+                reason.translation_unit != reason.path) {
+                output << " [translation unit " << reason.translation_unit
+                       << ']';
+            }
+            output << '\n';
+        }
+        if (!freshness.affected_translation_units.empty()) {
+            output << "Affected translation units: "
+                   << freshness.affected_translation_units.size() << '\n';
+        }
+        return freshness.freshness == IndexFreshness::stale
+                   ? incomplete_status
+                   : failure_status;
+    } catch (const CompilationDatabaseError &load_error) {
+        report_compilation_command_diagnostics(error, load_error.diagnostics());
+        return report_failure(error, load_error.what());
+    } catch (const std::exception &status_error) {
+        return report_failure(error, status_error.what());
+    }
+}
+
 } // namespace
 
 int run(int argc, char **argv, const std::filesystem::path &working_directory,
@@ -641,6 +740,9 @@ int run(int argc, char **argv, const std::filesystem::path &working_directory,
                                                           arguments.end());
     if (command == "index") {
         return run_index(command_arguments, working_directory, output, error);
+    }
+    if (command == "status") {
+        return run_status(command_arguments, working_directory, output, error);
     }
     if (command == "search") {
         return run_search(command_arguments, working_directory, output, error);
