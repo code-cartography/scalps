@@ -1,4 +1,5 @@
 #include "scalps/indexing.hxx"
+#include "scalps/index_manifest.hxx"
 
 #include <cstdlib>
 #include <filesystem>
@@ -113,6 +114,23 @@ void test_identifier_tokens() {
     }
 }
 
+void test_input_manifest_records_command_and_file_identity() {
+    scalps::IndexInputManifest manifest;
+    manifest.translation_units.push_back(
+        {"src/editor.cxx",
+         "sha256:command",
+         {{scalps::InputPathKind::project, "include/editor.hxx",
+           "sha256:header"},
+          {scalps::InputPathKind::external, "/usr/include/stddef.h",
+           "sha256:system"}}});
+
+    const auto copy = manifest;
+    expect(copy == manifest,
+           "an input manifest retains commands and dependency identities");
+    expect(copy.version == scalps::current_input_manifest_version,
+           "a new manifest uses the current manifest version");
+}
+
 void test_identity(const fs::path &directory) {
     fs::remove_all(directory);
     fs::create_directories(directory / ".git/refs/heads");
@@ -158,5 +176,6 @@ int main(int argc, char **argv) {
     expect(argc == 2, "expected a test directory argument");
     test_completeness();
     test_identifier_tokens();
+    test_input_manifest_records_command_and_file_identity();
     test_identity(fs::absolute(argv[1]));
 }
