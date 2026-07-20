@@ -64,6 +64,8 @@ A successful search writes one compact JSON object followed by one newline to st
 
 The whitespace in this example is only for readability. Object field order and insignificant whitespace are not part of the format. Consumers must ignore fields they do not recognize.
 
+A reusable version 1 document is checked in at [`fixtures/search-response-v1.json`](fixtures/search-response-v1.json). It is intended for editor and automation development. Its query, index identity values, definition names and identity, path, source positions, rank, and score values are illustrative; they vary with the indexed project, source revision, result set, and ranking configuration. The required fields, their types, the stable definition-kind spelling, the one-based rank, and the position and range conventions are version 1 format guarantees.
+
 ## Required fields and types
 
 Every version 1 document has these required top-level fields:

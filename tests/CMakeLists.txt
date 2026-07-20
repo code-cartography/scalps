@@ -180,6 +180,13 @@ add_test(
 )
 
 add_test(
+    NAME scalps_version1_consumer_fixture
+    COMMAND scalps_cli_json_check
+        ${CMAKE_SOURCE_DIR}/docs/fixtures/search-response-v1.json
+        fixture
+)
+
+add_test(
     NAME scalps_incremental_cli_mutations
     COMMAND ${CMAKE_COMMAND}
         -DSCALPS_EXECUTABLE=$<TARGET_FILE:scalps>

@@ -249,6 +249,64 @@ void check_version1_cli(const Json::Value &document,
     expect(saw_negative, "score records retain negative contributions");
 }
 
+void check_consumer_fixture(const Json::Value &document) {
+    expect_members(document, {"schema_version", "query", "index", "results"},
+                   "consumer fixture document");
+    expect(document["schema_version"].isInt() &&
+               document["schema_version"].asInt() == 1 &&
+               document["query"].isString() &&
+               document["query"].asString() == "set line wrap mode",
+           "consumer fixture has its illustrative envelope values");
+
+    const auto &index = document["index"];
+    expect_members(index,
+                   {"storage_schema_version", "extractor_version",
+                    "compilation_database_hash",
+                    "ranking_configuration_version", "source_revision"},
+                   "consumer fixture index identity");
+    expect(index["storage_schema_version"].isInt() &&
+               index["extractor_version"].isInt() &&
+               index["ranking_configuration_version"].isInt() &&
+               index["compilation_database_hash"].isString() &&
+               index["source_revision"].isString(),
+           "consumer fixture index identity uses version 1 types");
+
+    const auto &results = document["results"];
+    expect(results.isArray() && results.size() == 1,
+           "consumer fixture has one representative result");
+    const auto &result = results[0];
+    expect_members(result,
+                   {"rank", "qualified_name", "unqualified_name", "kind",
+                    "identity", "range", "score"},
+                   "consumer fixture result");
+    expect(result["rank"].isUInt64() && result["rank"].asUInt64() == 1 &&
+               result["qualified_name"].isString() &&
+               result["unqualified_name"].isString() &&
+               result["kind"].isString() &&
+               result["kind"].asString() == "method",
+           "consumer fixture result uses version 1 scalar types");
+
+    const auto &identity = result["identity"];
+    expect_members(identity, {"usr", "file", "begin_byte_offset"},
+                   "consumer fixture definition identity");
+    expect(identity["usr"].isString() && identity["file"].isString() &&
+               identity["begin_byte_offset"].isUInt64(),
+           "consumer fixture identity uses version 1 types");
+
+    const auto &range = result["range"];
+    expect_members(range, {"file", "begin", "end"},
+                   "consumer fixture source range");
+    expect(range["file"].isString(),
+           "consumer fixture range file is a string");
+    expect_position(range["begin"], 48, 1, 1836);
+    expect_position(range["end"], 56, 2, 2041);
+
+    bool saw_zero = false;
+    bool saw_negative = false;
+    (void)expect_scores(result["score"], saw_zero, saw_negative);
+    expect(saw_zero, "consumer fixture retains zero score contributions");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -256,5 +314,10 @@ int main(int argc, char **argv) {
         std::cerr << "usage: cli_json_check DOCUMENT EXPECTED_REVISION\n";
         return 2;
     }
-    check_version1_cli(parse_document(argv[1]), argv[2]);
+    const auto document = parse_document(argv[1]);
+    if (std::string_view(argv[2]) == "fixture") {
+        check_consumer_fixture(document);
+    } else {
+        check_version1_cli(document, argv[2]);
+    }
 }
