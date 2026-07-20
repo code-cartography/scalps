@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scalps/search.hxx"
+#include "scalps/storage.hxx"
 
 #include <stdexcept>
 #include <string>
@@ -8,8 +9,6 @@
 #include <vector>
 
 namespace scalps {
-
-struct IndexIdentity;
 
 inline constexpr int current_search_output_schema_version = 1;
 

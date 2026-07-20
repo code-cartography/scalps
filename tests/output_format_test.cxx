@@ -1,5 +1,4 @@
 #include "scalps/output_format.hxx"
-#include "scalps/storage.hxx"
 
 #include <json/json.h>
 
@@ -35,9 +34,11 @@ Json::Value parse_document(const std::string &document) {
     std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
     Json::Value parsed;
     std::string errors;
-    expect(reader->parse(document.data(), document.data() + document.size(),
-                         &parsed, &errors),
-           "JsonCpp parses the complete document");
+    if (!reader->parse(document.data(), document.data() + document.size(),
+                       &parsed, &errors)) {
+        std::cerr << "JsonCpp parse error:\n" << errors;
+        expect(false, "JsonCpp parses the complete document");
+    }
     return parsed;
 }
 
@@ -172,13 +173,10 @@ void test_complete_document_structure() {
         expect(false, "the parsed structure and typed values match the version "
                       "1 document");
     }
-    expect(parsed["results"][0]["rank"].isUInt64() &&
-               parsed["results"][0]["range"]["begin"]["line"].isUInt64() &&
-               parsed["results"][0]["range"]["end"]["byte_offset"].isUInt64(),
-           "sizes and offsets use unsigned 64-bit JSON values");
-    expect(parsed["results"][0]["range"]["end"]["byte_offset"].asUInt64() ==
-               std::numeric_limits<std::size_t>::max(),
-           "64-bit offsets are not narrowed");
+    expect(parsed["results"][0]["range"]["end"]["byte_offset"].isUInt64() &&
+               parsed["results"][0]["range"]["end"]["byte_offset"].asUInt64() ==
+                   std::numeric_limits<std::size_t>::max(),
+           "an offset requiring 64 bits is not narrowed");
     expect(parsed["results"][0]["score"]["total"].isDouble(),
            "scores use JSON double values");
 }
@@ -188,10 +186,61 @@ void test_empty_results_and_absent_revision() {
     identity.source_revision.reset();
     const auto parsed = parse_document(
         scalps::serialize_search_response_json("absent", identity, {}));
+    expect(parsed["schema_version"].asInt() == 1 &&
+               parsed["query"].asString() == "absent",
+           "an empty search retains its schema version and exact query");
+    const auto &index = parsed["index"];
+    expect(index.isObject() && index["storage_schema_version"].asInt() == 12 &&
+               index["extractor_version"].asInt() == 34 &&
+               index["compilation_database_hash"].asString() ==
+                   "sha256:complete-index" &&
+               index["ranking_configuration_version"].asInt() == 56,
+           "an empty search retains the complete index identity");
     expect(parsed["results"].isArray() && parsed["results"].empty(),
            "an empty search has an empty results array");
-    expect(parsed["index"]["source_revision"].isNull(),
+    expect(index["source_revision"].isNull(),
            "an absent source revision is JSON null");
+}
+
+void test_zero_scores_are_present() {
+    auto result = make_result();
+    result.score = {};
+    const auto parsed = parse_document(scalps::serialize_search_response_json(
+        "zero", make_index_identity(), {result}));
+    const auto &score = parsed["results"][0]["score"];
+    const std::vector<std::string> structural_fields{
+        "exact_qualified_name",
+        "exact_unqualified_name",
+        "name_prefix",
+        "identifier_coverage",
+        "qualifier_coverage",
+        "ordered_identifier_coverage",
+        "unsupported_identifier_tokens",
+        "operation_agreement",
+        "operation_disagreement",
+    };
+    const std::vector<std::string> lexical_fields{
+        "names",
+        "documentation",
+        "signature",
+        "direct_calls",
+        "referenced_fields",
+        "referenced_types",
+        "body",
+        "path",
+    };
+    for (const auto &field : structural_fields) {
+        expect(score["structural"][field].isDouble() &&
+                   score["structural"][field].asDouble() == 0.0,
+               "every zero structural contribution is present as a number");
+    }
+    for (const auto &field : lexical_fields) {
+        expect(score["lexical"][field].isDouble() &&
+                   score["lexical"][field].asDouble() == 0.0,
+               "every zero lexical contribution is present as a number");
+    }
+    expect(score["total"].isDouble() && score["total"].asDouble() == 0.0,
+           "a zero total is present as a number");
 }
 
 void test_stable_definition_kind_names() {
@@ -215,6 +264,8 @@ void test_stable_definition_kind_names() {
     for (Json::ArrayIndex index = 0; index < names.size(); ++index) {
         expect(parsed["results"][index]["kind"].asString() == names[index],
                "definition kinds use stable underscore-separated names");
+        expect(parsed["results"][index]["rank"].asUInt64() == index + 1,
+               "multi-result ranks are one-based and consecutive");
     }
 }
 
@@ -256,6 +307,7 @@ void test_non_finite_scores_are_rejected() {
 int main() {
     test_complete_document_structure();
     test_empty_results_and_absent_revision();
+    test_zero_scores_are_present();
     test_stable_definition_kind_names();
     test_non_finite_scores_are_rejected();
 }

@@ -1,7 +1,5 @@
 #include "scalps/output_format.hxx"
 
-#include "scalps/storage.hxx"
-
 #include <json/json.h>
 
 #include <cmath>
