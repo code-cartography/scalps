@@ -2,9 +2,7 @@
 
 ## Project context
 
-Read `README.md` for the project's purpose, supported workflow, and current
-limitations. Check `docs/roadmap.md` before planning or implementing work so it
-fits the agreed staging and does not assume a planned feature already exists.
+Read `README.md` for the project's purpose, supported workflow, and current limitations. Check `docs/roadmap.md` before planning or implementing work so it fits the agreed staging and does not assume a planned feature already exists.
 
 ## C++ code discovery
 
@@ -18,15 +16,11 @@ Run it from the project root. Describe the behavior you want, such as
 `parse command arguments`, `write search result`, or
 `load compilation database`.
 
-Open the reported source ranges first. If the results are weak, try one refined
-query using a likely identifier word or a more precise operation.
+Open the reported source ranges first. If the results are weak, try one refined query using a likely identifier word or a more precise operation.
 
-Use `rg` afterward for callers, references, declarations, macros, configuration,
-exact strings, non-C++ files, and anything outside function or method
-definitions.
+Use `rg` afterward for callers, references, declarations, macros, configuration, exact strings, non-C++ files, and anything outside function or method definitions.
 
-If scalps or its index is unavailable, incompatible, or clearly stale, briefly
-note that and fall back to the usual discovery tools.
+If scalps or its index is unavailable, incompatible, or clearly stale, briefly note that and fall back to the usual discovery tools.
 
 ## Creating plans
 
