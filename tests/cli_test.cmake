@@ -125,6 +125,15 @@ function(require_equal actual expected description)
     endif()
 endfunction()
 
+function(require_json_search_failure description expected_error)
+    run_scalps(result output error search --format json ${ARGN})
+    require_equal("${result}" "2" "${description} exit status")
+    require_equal("${output}" "" "${description} stdout")
+    if(NOT error MATCHES "${expected_error}")
+        message(FATAL_ERROR "${description} stderr:\n${error}")
+    endif()
+endfunction()
+
 function(remove_index_time output_variable input description)
     if(NOT "${input}" MATCHES
         "  elapsed time: [0-9]+\\.[0-9][0-9] seconds\n")
@@ -161,6 +170,20 @@ if(NOT output MATCHES "Search exit statuses:" OR
     message(FATAL_ERROR "--help does not describe search statuses:\n${output}")
 endif()
 require_equal("${error}" "" "--help stderr")
+
+run_scalps(result output error index --format json)
+require_equal("${result}" "2" "JSON index option exit status")
+require_equal("${output}" "" "JSON index option stdout")
+if(NOT error MATCHES "unknown index option '--format'")
+    message(FATAL_ERROR "JSON index option error:\n${error}")
+endif()
+
+run_scalps(result output error status --format json)
+require_equal("${result}" "2" "JSON status option exit status")
+require_equal("${output}" "" "JSON status option stdout")
+if(NOT error MATCHES "unknown status option '--format'")
+    message(FATAL_ERROR "JSON status option error:\n${error}")
+endif()
 
 run_scalps(result output error --version)
 require_equal("${result}" "0" "--version exit status")
@@ -635,6 +658,8 @@ endif()
 if(EXISTS "${TEST_DIRECTORY}/absent.sqlite")
     message(FATAL_ERROR "search created a missing index")
 endif()
+require_json_search_failure("JSON missing index" "index does not exist"
+    --index absent.sqlite wrap)
 
 file(WRITE "${TEST_DIRECTORY}/empty.sqlite" "")
 run_scalps(result output error search --index empty.sqlite wrap)
@@ -643,6 +668,9 @@ require_equal("${output}" "" "empty index stdout")
 if(NOT error MATCHES "not a scalps index: storage schema is missing")
     message(FATAL_ERROR "empty index error:\n${error}")
 endif()
+require_json_search_failure("JSON empty index"
+    "not a scalps index: storage schema is missing"
+    --index empty.sqlite wrap)
 
 foreach(index_mode IN ITEMS incomplete extractor ranking)
     set(test_index "${TEST_DIRECTORY}/${index_mode}.sqlite")
@@ -666,6 +694,8 @@ foreach(index_mode IN ITEMS incomplete extractor ranking)
     if(NOT error MATCHES "${expected_error}")
         message(FATAL_ERROR "${index_mode} index error:\n${error}")
     endif()
+    require_json_search_failure("JSON ${index_mode} index"
+        "${expected_error}" --index "${test_index}" wrap)
 endforeach()
 
 file(WRITE "${TEST_DIRECTORY}/invalid.sqlite" "not a SQLite database\n")
@@ -675,6 +705,11 @@ require_equal("${output}" "" "invalid index stdout")
 if(error STREQUAL "")
     message(FATAL_ERROR "invalid index has no diagnostic")
 endif()
+require_json_search_failure("JSON corrupt storage" ".+"
+    --index invalid.sqlite wrap)
+
+require_json_search_failure("JSON unsearchable query"
+    "search query has no searchable tokens" "!!!")
 
 run_scalps(result output error search)
 require_equal("${result}" "2" "missing query exit status")
@@ -682,6 +717,7 @@ require_equal("${output}" "" "missing query stdout")
 require_equal("${error}"
     "scalps: error: search requires a query\nTry 'scalps --help' for usage.\n"
     "missing query stderr")
+require_json_search_failure("JSON missing query" "search requires a query")
 
 run_scalps(result output error unknown)
 require_equal("${result}" "2" "unknown command exit status")
