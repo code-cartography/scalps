@@ -491,6 +491,21 @@ require_equal("${result}" "0" "explicit human search exit status")
 require_equal("${output}" "${first_search_output}"
     "explicit human search output")
 require_equal("${error}" "" "explicit human search stderr")
+run_scalps(result output error search --format json --limit 1
+    set line wrap mode)
+require_equal("${result}" "0" "JSON search exit status")
+require_equal("${error}" "" "JSON search stderr")
+string(JSON json_schema ERROR_VARIABLE json_error GET "${output}"
+    schema_version)
+require_equal("${json_error}" "NOTFOUND" "JSON search parse error")
+require_equal("${json_schema}" "1" "JSON search schema version")
+string(JSON json_query GET "${output}" query)
+require_equal("${json_query}" "set line wrap mode" "JSON search query")
+string(JSON json_result_count LENGTH "${output}" results)
+require_equal("${json_result_count}" "1" "JSON search result count")
+string(JSON json_result_name GET "${output}" results 0 qualified_name)
+require_equal("${json_result_name}" "fixture::Editor::SetWrapMode"
+    "JSON search result name")
 run_scalps(result output error search --limit 1 set line wrap mode)
 require_equal("${result}" "0" "repeated search exit status")
 require_equal("${output}" "${first_search_output}" "repeated search output")
@@ -541,10 +556,26 @@ require_equal("${result}" "0" "zero-limit exit status")
 require_equal("${output}" "No results.\n" "zero-limit output")
 require_equal("${error}" "" "zero-limit stderr")
 
+run_scalps(result output error search --format json --limit 0 anything)
+require_equal("${result}" "0" "JSON zero-limit exit status")
+require_equal("${error}" "" "JSON zero-limit stderr")
+string(JSON json_result_count ERROR_VARIABLE json_error LENGTH "${output}"
+    results)
+require_equal("${json_error}" "NOTFOUND" "JSON zero-limit parse error")
+require_equal("${json_result_count}" "0" "JSON zero-limit result count")
+
 run_scalps(result output error search quasarxyz)
 require_equal("${result}" "0" "no-result exit status")
 require_equal("${output}" "No results.\n" "no-result output")
 require_equal("${error}" "" "no-result stderr")
+
+run_scalps(result output error search --format json quasarxyz)
+require_equal("${result}" "0" "JSON no-result exit status")
+require_equal("${error}" "" "JSON no-result stderr")
+string(JSON json_result_count ERROR_VARIABLE json_error LENGTH "${output}"
+    results)
+require_equal("${json_error}" "NOTFOUND" "JSON no-result parse error")
+require_equal("${json_result_count}" "0" "JSON no-result result count")
 
 foreach(invalid_limit IN ITEMS -1 word 1.5)
     run_scalps(result output error search --limit "${invalid_limit}" wrap)

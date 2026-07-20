@@ -3,6 +3,7 @@
 #include "scalps/extraction.hxx"
 #include "scalps/indexing.hxx"
 #include "scalps/merge.hxx"
+#include "scalps/output_format.hxx"
 #include "scalps/search.hxx"
 #include "scalps/storage.hxx"
 
@@ -882,6 +883,16 @@ int run_search(const std::vector<std::string_view> &arguments,
         check_search_index(index_path);
         DefinitionStorage storage(index_path, StorageOpenMode::read_only);
         const auto results = search_definitions(storage, query, display_limit);
+        if (format == SearchOutputFormat::json) {
+            const auto identity = storage.index_identity();
+            if (!identity) {
+                throw SearchError(
+                    "index is incomplete: identity metadata is missing");
+            }
+            output << serialize_search_response_json(query, *identity,
+                                                     results);
+            return complete_status;
+        }
         if (results.empty()) {
             output << "No results.\n";
             return complete_status;
