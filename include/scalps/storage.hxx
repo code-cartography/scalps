@@ -113,10 +113,12 @@ public:
     void replace_index(const std::vector<DefinitionRecord> &records,
                        const IndexIdentity &identity,
                        const IndexInputManifest &manifest);
-    // Replaces the reusable raw appearances for the already stored manifest.
-    // Each artifact must have exactly one matching manifest owner.
+    // Replaces the reusable command manifest and raw appearances together.
+    // Artifacts must match manifest entries in compilation-database order.
     void replace_translation_unit_artifacts(
+        const IndexInputManifest &manifest,
         const std::vector<TranslationUnitArtifact> &artifacts);
+    std::vector<TranslationUnitArtifact> translation_unit_artifacts() const;
     std::vector<DefinitionRecord> definitions() const;
     // Returns the deterministic union of exact-name, identifier-token, and
     // field-aware FTS matches. Each source may contribute up to max_candidates

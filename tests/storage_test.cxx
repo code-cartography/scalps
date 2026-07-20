@@ -322,6 +322,7 @@ void test_translation_unit_artifact_tables(
 
     const auto record = make_record("usr-raw");
     storage.replace_translation_unit_artifacts(
+        manifest,
         {{manifest.translation_units[0].project_file,
           manifest.translation_units[0].command_hash,
           {record}}});
@@ -340,13 +341,113 @@ void test_translation_unit_artifact_tables(
                record.referenced_types.size(),
            "raw referenced types are stored separately");
 
-    storage.replace_translation_unit_artifacts({});
+    storage.replace_translation_unit_artifacts({}, {});
     expect(table_row_count(path, "translation_unit_appearances") == 0,
            "artifact replacement removes stale raw appearances");
     expect(table_row_count(path, "appearance_direct_calls") == 0 &&
                table_row_count(path, "appearance_referenced_fields") == 0 &&
                table_row_count(path, "appearance_referenced_types") == 0,
            "removing appearances cascades to raw relationship evidence");
+}
+
+void test_translation_unit_artifacts_round_trip(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    scalps::IndexInputManifest manifest;
+    manifest.translation_units = {
+        {"src/first.cxx", "sha256:first",
+         {{scalps::InputPathKind::project, "include/shared.hxx",
+           "sha256:shared"}}},
+        {"src/second.cxx", "sha256:second",
+         {{scalps::InputPathKind::project, "include/shared.hxx",
+           "sha256:shared"}}},
+        {"src/first.cxx", "sha256:first-debug",
+         {{scalps::InputPathKind::external, "/opt/sdk/config.hxx",
+           "sha256:config"}}},
+    };
+
+    auto first_header = make_record("usr-inline-header");
+    first_header.source_range.file = "include/shared.hxx";
+    first_header.direct_calls = {"fixture::fromFirst"};
+    auto second_header = first_header;
+    second_header.direct_calls = {"fixture::fromSecond"};
+    auto debug_definition = make_record("usr-debug-command");
+    debug_definition.source_range.file = "src/first.cxx";
+    const std::vector<scalps::TranslationUnitArtifact> artifacts{
+        {"src/first.cxx", "sha256:first", {first_header}},
+        {"src/second.cxx", "sha256:second", {second_header}},
+        {"src/first.cxx", "sha256:first-debug", {debug_definition}},
+    };
+
+    {
+        scalps::DefinitionStorage storage(path);
+        storage.replace_index({}, make_identity(), {});
+        storage.replace_translation_unit_artifacts(manifest, artifacts);
+        expect(storage.input_manifest() == manifest,
+               "artifact storage replaces its input manifest");
+        expect(storage.translation_unit_artifacts() == artifacts,
+               "raw appearances retain command and evidence order");
+    }
+
+    scalps::DefinitionStorage reopened(path,
+                                       scalps::StorageOpenMode::read_only);
+    expect(reopened.input_manifest() == manifest,
+           "reopening recovers per-command dependencies");
+    expect(reopened.translation_unit_artifacts() == artifacts,
+           "reopening recovers raw appearances and command identities");
+}
+
+void test_translation_unit_artifact_write_validation(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    scalps::DefinitionStorage storage(path);
+    storage.replace_index({}, make_identity(), make_manifest());
+
+    const auto expect_rejected = [&](const scalps::IndexInputManifest &manifest,
+                                     const std::vector<
+                                         scalps::TranslationUnitArtifact>
+                                         &artifacts,
+                                     std::string_view message) {
+        try {
+            storage.replace_translation_unit_artifacts(manifest, artifacts);
+        } catch (const scalps::StorageError &error) {
+            expect(error.primary_code() == SQLITE_MISMATCH, message);
+            return;
+        }
+        expect(false, message);
+    };
+
+    auto incomplete = make_manifest();
+    incomplete.translation_units[0].command_hash.clear();
+    expect_rejected(incomplete, {},
+                    "incomplete command metadata is rejected");
+
+    auto duplicate_commands = make_manifest();
+    duplicate_commands.translation_units.push_back(
+        duplicate_commands.translation_units[0]);
+    expect_rejected(duplicate_commands, {},
+                    "duplicate compound command identities are rejected");
+
+    const auto manifest = make_manifest();
+    expect_rejected(manifest,
+                    {{"src/wrong.cxx", "sha256:command", {}}},
+                    "an artifact cannot claim a different manifest owner");
+
+    const auto duplicate = make_record("usr-duplicate-appearance");
+    expect_rejected(manifest,
+                    {{"src/editor.cxx", "sha256:command",
+                      {duplicate, duplicate}}},
+                    "one command cannot own a duplicate definition identity");
+
+    auto incomplete_definition = make_record();
+    incomplete_definition.usr.clear();
+    expect_rejected(manifest,
+                    {{"src/editor.cxx", "sha256:command",
+                      {incomplete_definition}}},
+                    "incomplete raw definition identity is rejected");
+
+    expect(storage.input_manifest() == make_manifest(),
+           "failed artifact validation preserves the prior manifest");
 }
 
 void test_empty_replacement_and_optional_revision(
@@ -624,6 +725,63 @@ void test_manifest_version_loading(const std::filesystem::path &path) {
            "reading represents a missing manifest version explicitly");
 }
 
+void test_artifact_read_validation(const std::filesystem::path &path) {
+    const auto write_one_artifact = [&] {
+        scalps::DefinitionStorage storage(path);
+        const auto manifest = make_manifest();
+        storage.replace_index({}, make_identity(), {});
+        storage.replace_translation_unit_artifacts(
+            manifest,
+            {{"src/editor.cxx", "sha256:command", {make_record()}}});
+    };
+
+    remove_database(path);
+    write_one_artifact();
+    execute_sql(path,
+                "UPDATE translation_unit_dependencies SET ordinal = 2",
+                "test can make dependency ordinals noncontiguous");
+    try {
+        scalps::DefinitionStorage storage(path,
+                                          scalps::StorageOpenMode::read_only);
+        (void)storage.input_manifest();
+        expect(false, "noncontiguous dependency ordinals are rejected");
+    } catch (const scalps::StorageError &error) {
+        expect(error.code() == SQLITE_CORRUPT,
+               "dependency ordinal corruption is reported");
+    }
+
+    remove_database(path);
+    write_one_artifact();
+    execute_sql(path,
+                "UPDATE translation_unit_appearances SET ordinal = 2",
+                "test can make appearance ordinals noncontiguous");
+    try {
+        scalps::DefinitionStorage storage(path,
+                                          scalps::StorageOpenMode::read_only);
+        (void)storage.translation_unit_artifacts();
+        expect(false, "noncontiguous appearance ordinals are rejected");
+    } catch (const scalps::StorageError &error) {
+        expect(error.code() == SQLITE_CORRUPT,
+               "appearance ordinal corruption is reported");
+    }
+
+    remove_database(path);
+    write_one_artifact();
+    execute_sql(path,
+                "INSERT INTO appearance_direct_calls "
+                "(appearance_id, ordinal, name) VALUES (999, 0, 'orphan')",
+                "test can create orphaned raw relationship evidence");
+    try {
+        scalps::DefinitionStorage storage(path,
+                                          scalps::StorageOpenMode::read_only);
+        (void)storage.translation_unit_artifacts();
+        expect(false, "orphaned raw relationship evidence is rejected");
+    } catch (const scalps::StorageError &error) {
+        expect(error.primary_code() == SQLITE_CONSTRAINT,
+               "foreign-key corruption is reported");
+    }
+}
+
 void expect_open_rejected(const std::filesystem::path &path,
                           std::string_view message) {
     bool rejected = false;
@@ -878,6 +1036,9 @@ void test_read_only_open_requires_existing_index(
     expect_read_only_rejection(
         [&] { storage.replace_index({}, make_identity(), {}); },
         "read-only storage rejects replacement at the API boundary");
+    expect_read_only_rejection(
+        [&] { storage.replace_translation_unit_artifacts({}, {}); },
+        "read-only storage rejects artifact replacement at the API boundary");
     expect(storage.definitions().size() == 1,
            "rejected read-only writes leave the index unchanged");
 }
@@ -897,6 +1058,8 @@ int main(int argc, char **argv) {
     test_empty_fts_fields(path);
     test_complete_index_replacement(path);
     test_translation_unit_artifact_tables(path);
+    test_translation_unit_artifacts_round_trip(path);
+    test_translation_unit_artifact_write_validation(path);
     test_empty_replacement_and_optional_revision(path);
     test_failed_replacement_preserves_previous_index(path);
     test_invalid_identity_preserves_previous_index(path);
@@ -908,6 +1071,7 @@ int main(int argc, char **argv) {
     test_embedded_nul_is_rejected(path);
     test_unsupported_and_malformed_versions(path);
     test_manifest_version_loading(path);
+    test_artifact_read_validation(path);
     test_incomplete_and_malformed_identity_is_rejected(path);
     test_incomplete_schema_is_rejected(path);
     test_concurrent_schema_creation(path);

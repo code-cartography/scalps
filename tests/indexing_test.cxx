@@ -359,10 +359,10 @@ void test_identity(const fs::path &directory) {
     const auto identity = scalps::make_index_identity(database, directory);
     expect(identity.extractor_version == 4,
            "identity records the current definition extractor version");
-    expect(identity.schema_version == 4 &&
+    expect(identity.schema_version == scalps::storage_schema_version &&
                identity.ranking_configuration_version ==
                    scalps::current_ranking_configuration_version,
-           "the extractor bump leaves schema and ranking versions unchanged");
+           "identity records the current schema and ranking versions");
     expect(identity.compilation_database_hash ==
                "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9c"
                "b410ff61f20015ad",

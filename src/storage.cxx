@@ -579,10 +579,17 @@ void validate_input_manifest_entries(const IndexInputManifest &manifest,
                            std::string(operation) +
                                " failed: " + std::string(detail));
     };
+    std::set<std::pair<std::string, std::string>> command_identities;
     for (const auto &translation_unit : manifest.translation_units) {
         if (translation_unit.project_file.empty() ||
             translation_unit.command_hash.empty()) {
             failure("translation-unit input is incomplete");
+        }
+        if (!command_identities
+                 .emplace(translation_unit.project_file,
+                          translation_unit.command_hash)
+                 .second) {
+            failure("translation-unit command identity is duplicated");
         }
         for (const auto &dependency : translation_unit.dependencies) {
             if (dependency.path.empty() || dependency.content_hash.empty()) {
@@ -718,7 +725,12 @@ void insert_input_manifest(sqlite3 *database,
     }
 }
 
+void require_contiguous_ordinal(std::size_t actual, std::size_t expected,
+                                std::string_view operation);
+void validate_foreign_keys(sqlite3 *database);
+
 IndexInputManifest read_input_manifest(sqlite3 *database) {
+    validate_foreign_keys(database);
     auto version_statement =
         prepare(database, "SELECT value FROM metadata WHERE key = ?",
                 "read input manifest version");
@@ -738,7 +750,7 @@ IndexInputManifest read_input_manifest(sqlite3 *database) {
     }
 
     auto units = prepare(database,
-                         "SELECT id, project_file, command_hash "
+                         "SELECT id, ordinal, project_file, command_hash "
                          "FROM translation_units ORDER BY ordinal",
                          "read translation-unit inputs");
     for (;;) {
@@ -750,14 +762,19 @@ IndexInputManifest read_input_manifest(sqlite3 *database) {
             throw_error(database, "read translation-unit inputs", code);
         }
         const auto unit_id = sqlite3_column_int64(units.get(), 0);
+        require_contiguous_ordinal(
+            column_size(units.get(), 1,
+                        "read translation-unit input ordinal"),
+            manifest.translation_units.size(),
+            "read translation-unit inputs");
         TranslationUnitInput unit;
-        unit.project_file = column_text(database, units.get(), 1,
+        unit.project_file = column_text(database, units.get(), 2,
                                         "read translation-unit project file");
-        unit.command_hash = column_text(database, units.get(), 2,
+        unit.command_hash = column_text(database, units.get(), 3,
                                         "read translation-unit command hash");
         auto dependencies =
             prepare(database,
-                    "SELECT path_kind, path, content_hash "
+                    "SELECT ordinal, path_kind, path, content_hash "
                     "FROM translation_unit_dependencies "
                     "WHERE translation_unit_id = ? ORDER BY ordinal",
                     "read dependency inputs");
@@ -772,7 +789,11 @@ IndexInputManifest read_input_manifest(sqlite3 *database) {
                 throw_error(database, "read dependency inputs",
                             dependency_code);
             }
-            const auto path_kind = column_text(database, dependencies.get(), 0,
+            require_contiguous_ordinal(
+                column_size(dependencies.get(), 0,
+                            "read dependency input ordinal"),
+                unit.dependencies.size(), "read dependency inputs");
+            const auto path_kind = column_text(database, dependencies.get(), 1,
                                                "read dependency path kind");
             InputFileIdentity dependency;
             if (path_kind == "project") {
@@ -785,10 +806,10 @@ IndexInputManifest read_input_manifest(sqlite3 *database) {
                                    "kind '" +
                                        path_kind + "'");
             }
-            dependency.path = column_text(database, dependencies.get(), 1,
+            dependency.path = column_text(database, dependencies.get(), 2,
                                           "read dependency path");
             dependency.content_hash = column_text(database, dependencies.get(),
-                                                  2, "read dependency hash");
+                                                  3, "read dependency hash");
             unit.dependencies.push_back(std::move(dependency));
         }
         manifest.translation_units.push_back(std::move(unit));
@@ -797,39 +818,206 @@ IndexInputManifest read_input_manifest(sqlite3 *database) {
     return manifest;
 }
 
-void validate_translation_unit_artifacts_for_write(
-    const std::vector<TranslationUnitArtifact> &artifacts) {
+void validate_translation_unit_artifacts(
+    const IndexInputManifest &manifest,
+    const std::vector<TranslationUnitArtifact> &artifacts,
+    std::string_view operation) {
+    const auto failure = [&](std::string_view detail) {
+        throw StorageError(SQLITE_MISMATCH,
+                           std::string(operation) +
+                               " failed: " + std::string(detail));
+    };
+    if (artifacts.size() != manifest.translation_units.size()) {
+        failure("every manifest command must have one artifact");
+    }
     std::set<std::pair<std::string, std::string>> identities;
-    for (const auto &artifact : artifacts) {
+    for (std::size_t index = 0; index < artifacts.size(); ++index) {
+        const auto &artifact = artifacts[index];
         if (artifact.project_file.empty() || artifact.command_hash.empty()) {
-            throw StorageError(
-                SQLITE_MISMATCH,
-                "replace translation-unit artifacts failed: command "
-                "identity is incomplete");
+            failure("command identity is incomplete");
         }
         if (!identities.emplace(artifact.project_file, artifact.command_hash)
                  .second) {
-            throw StorageError(
-                SQLITE_MISMATCH,
-                "replace translation-unit artifacts failed: command "
-                "identity is duplicated");
+            failure("command identity is duplicated");
+        }
+        const auto &input = manifest.translation_units[index];
+        if (artifact.project_file != input.project_file ||
+            artifact.command_hash != input.command_hash) {
+            failure(
+                "artifact owner does not match the manifest command at the "
+                "same ordinal");
         }
         std::set<DefinitionIdentity> definitions;
         for (const auto &appearance : artifact.appearances) {
             if (appearance.usr.empty() || appearance.source_range.file.empty()) {
-                throw StorageError(
-                    SQLITE_MISMATCH,
-                    "replace translation-unit artifacts failed: definition "
-                    "identity is incomplete");
+                failure("definition identity is incomplete");
             }
             if (!definitions.insert(appearance.identity()).second) {
-                throw StorageError(
-                    SQLITE_MISMATCH,
-                    "replace translation-unit artifacts failed: definition "
-                    "identity is duplicated within its command");
+                failure("definition identity is duplicated within its "
+                        "command");
             }
         }
     }
+}
+
+void require_contiguous_ordinal(std::size_t actual, std::size_t expected,
+                                std::string_view operation) {
+    if (actual != expected) {
+        throw StorageError(SQLITE_CORRUPT,
+                           std::string(operation) +
+                               " failed: ordinals are not contiguous");
+    }
+}
+
+void validate_foreign_keys(sqlite3 *database) {
+    auto statement = prepare(database, "PRAGMA foreign_key_check",
+                             "validate artifact foreign keys");
+    const auto code = sqlite3_step(statement.get());
+    if (code == SQLITE_ROW) {
+        throw StorageError(SQLITE_CONSTRAINT_FOREIGNKEY,
+                           "read translation-unit artifacts failed: a "
+                           "foreign-key owner is missing");
+    }
+    if (code != SQLITE_DONE) {
+        throw_error(database, "validate artifact foreign keys", code);
+    }
+}
+
+std::vector<std::string> load_appearance_list(
+    sqlite3 *database, std::string_view table, std::string_view value_column,
+    sqlite3_int64 appearance_id) {
+    const auto sql = "SELECT ordinal, " + std::string(value_column) +
+                     " FROM " + std::string(table) +
+                     " WHERE appearance_id = ? ORDER BY ordinal";
+    auto statement =
+        prepare(database, sql, "prepare raw appearance evidence read");
+    check(database, "bind raw appearance evidence owner",
+          sqlite3_bind_int64(statement.get(), 1, appearance_id));
+    std::vector<std::string> values;
+    for (;;) {
+        const auto code = sqlite3_step(statement.get());
+        if (code == SQLITE_DONE) {
+            return values;
+        }
+        if (code != SQLITE_ROW) {
+            throw_error(database, "read raw appearance evidence", code);
+        }
+        require_contiguous_ordinal(
+            column_size(statement.get(), 0,
+                        "read raw appearance evidence ordinal"),
+            values.size(), "read raw appearance evidence");
+        values.push_back(column_text(database, statement.get(), 1,
+                                     "read raw appearance evidence text"));
+    }
+}
+
+std::vector<TranslationUnitArtifact> load_translation_unit_artifacts(
+    sqlite3 *database) {
+    validate_foreign_keys(database);
+    auto units = prepare(database,
+                         "SELECT id, ordinal, project_file, command_hash "
+                         "FROM translation_units ORDER BY ordinal",
+                         "read translation-unit artifact owners");
+    std::vector<TranslationUnitArtifact> artifacts;
+    for (;;) {
+        const auto code = sqlite3_step(units.get());
+        if (code == SQLITE_DONE) {
+            break;
+        }
+        if (code != SQLITE_ROW) {
+            throw_error(database, "read translation-unit artifact owners",
+                        code);
+        }
+        const auto owner = sqlite3_column_int64(units.get(), 0);
+        require_contiguous_ordinal(
+            column_size(units.get(), 1, "read artifact owner ordinal"),
+            artifacts.size(), "read translation-unit artifacts");
+        TranslationUnitArtifact artifact;
+        artifact.project_file = column_text(
+            database, units.get(), 2, "read artifact owner project file");
+        artifact.command_hash = column_text(
+            database, units.get(), 3, "read artifact owner command hash");
+
+        auto appearances = prepare(
+            database,
+            "SELECT id, ordinal, usr, kind, qualified_name, "
+            "unqualified_name, signature, documentation, source_file, "
+            "begin_line, begin_column, begin_byte_offset, end_line, "
+            "end_column, end_byte_offset, body "
+            "FROM translation_unit_appearances "
+            "WHERE translation_unit_id = ? ORDER BY ordinal",
+            "read translation-unit appearances");
+        check(database, "bind translation-unit appearance owner",
+              sqlite3_bind_int64(appearances.get(), 1, owner));
+        for (;;) {
+            const auto appearance_code = sqlite3_step(appearances.get());
+            if (appearance_code == SQLITE_DONE) {
+                break;
+            }
+            if (appearance_code != SQLITE_ROW) {
+                throw_error(database, "read translation-unit appearances",
+                            appearance_code);
+            }
+            const auto appearance_id =
+                sqlite3_column_int64(appearances.get(), 0);
+            require_contiguous_ordinal(
+                column_size(appearances.get(), 1,
+                            "read translation-unit appearance ordinal"),
+                artifact.appearances.size(),
+                "read translation-unit appearances");
+            DefinitionRecord record;
+            record.usr = column_text(database, appearances.get(), 2,
+                                     "read appearance USR");
+            record.kind = parse_kind(column_text(
+                database, appearances.get(), 3, "read appearance kind"));
+            record.qualified_name = column_text(
+                database, appearances.get(), 4,
+                "read appearance qualified name");
+            record.unqualified_name = column_text(
+                database, appearances.get(), 5,
+                "read appearance unqualified name");
+            record.signature = column_text(database, appearances.get(), 6,
+                                           "read appearance signature");
+            record.documentation = column_text(
+                database, appearances.get(), 7,
+                "read appearance documentation");
+            record.source_range.file = column_text(
+                database, appearances.get(), 8,
+                "read appearance source file");
+            record.source_range.begin.line = column_size(
+                appearances.get(), 9, "read appearance begin line");
+            record.source_range.begin.column = column_size(
+                appearances.get(), 10, "read appearance begin column");
+            record.source_range.begin.byte_offset = column_size(
+                appearances.get(), 11,
+                "read appearance begin byte offset");
+            record.source_range.end.line = column_size(
+                appearances.get(), 12, "read appearance end line");
+            record.source_range.end.column = column_size(
+                appearances.get(), 13, "read appearance end column");
+            record.source_range.end.byte_offset = column_size(
+                appearances.get(), 14, "read appearance end byte offset");
+            record.body = column_text(database, appearances.get(), 15,
+                                      "read appearance body");
+            record.identifier_tokens = load_appearance_list(
+                database, "appearance_identifier_tokens", "token",
+                appearance_id);
+            record.direct_calls = load_appearance_list(
+                database, "appearance_direct_calls", "name", appearance_id);
+            record.referenced_fields = load_appearance_list(
+                database, "appearance_referenced_fields", "name",
+                appearance_id);
+            record.referenced_types = load_appearance_list(
+                database, "appearance_referenced_types", "name",
+                appearance_id);
+            artifact.appearances.push_back(std::move(record));
+        }
+        artifacts.push_back(std::move(artifact));
+    }
+    validate_translation_unit_artifacts(read_input_manifest(database),
+                                        artifacts,
+                                        "read translation-unit artifacts");
+    return artifacts;
 }
 
 sqlite3_int64 find_translation_unit_owner(
@@ -1662,18 +1850,32 @@ void DefinitionStorage::replace_index(
 }
 
 void DefinitionStorage::replace_translation_unit_artifacts(
+    const IndexInputManifest &manifest,
     const std::vector<TranslationUnitArtifact> &artifacts) {
     implementation_->require_writable("replace translation-unit artifacts");
-    validate_translation_unit_artifacts_for_write(artifacts);
+    validate_input_manifest_for_write(manifest);
+    validate_translation_unit_artifacts(
+        manifest, artifacts, "replace translation-unit artifacts");
 
     auto transaction = begin_transaction();
     auto *database = implementation_->database();
-    execute(database, "DELETE FROM translation_unit_appearances",
-            "remove stale translation-unit appearances");
+    execute(database, "DELETE FROM translation_units",
+            "remove stale reusable translation-unit inputs");
+    execute(database,
+            "DELETE FROM metadata WHERE key = 'input_manifest_version'",
+            "remove stale reusable input version");
+    insert_metadata(database, input_manifest_version_key,
+                    std::to_string(manifest.version));
+    insert_input_manifest(database, manifest);
     for (const auto &artifact : artifacts) {
         insert_translation_unit_artifact(database, artifact);
     }
     transaction.commit();
+}
+
+std::vector<TranslationUnitArtifact>
+DefinitionStorage::translation_unit_artifacts() const {
+    return load_translation_unit_artifacts(implementation_->database());
 }
 
 std::vector<DefinitionRecord> DefinitionStorage::definitions() const {
