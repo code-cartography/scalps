@@ -2,6 +2,7 @@
 
 #include "scalps/definition.hxx"
 #include "scalps/index_manifest.hxx"
+#include "scalps/merge.hxx"
 #include "scalps/search.hxx"
 #include "scalps/text_analysis.hxx"
 
@@ -177,6 +178,12 @@ public:
         const IncrementalUpdatePlan &plan,
         const std::vector<TranslationUnitIdentity> &current_order,
         const std::vector<TranslationUnitReplacement> &replacements);
+
+    // Re-merges every staged raw appearance and replaces all derived
+    // searchable rows together. A conflict returns diagnostics without
+    // changing the copied searchable rows, so the caller can refuse
+    // publication.
+    MergeResult rebuild_searchable_records();
 
 private:
     explicit StagedIndex(std::filesystem::path path);

@@ -494,6 +494,63 @@ void test_staged_translation_unit_replacements(
     remove_database(destination);
 }
 
+void test_staged_searchable_record_rebuild(
+    const std::filesystem::path &path) {
+    remove_database(path);
+    const auto destination = path.string() + ".destination";
+    remove_database(destination);
+    const scalps::IndexInputManifest manifest{
+        scalps::current_input_manifest_version,
+        {{"src/first.cxx", "sha256:first", {}},
+         {"src/second.cxx", "sha256:second", {}}}};
+
+    auto first = make_record("usr-shared");
+    first.identifier_tokens = {"stale"};
+    first.direct_calls = {"fixture::fromFirst"};
+    auto second = first;
+    second.direct_calls = {"fixture::fromSecond"};
+    const std::vector<scalps::TranslationUnitArtifact> artifacts{
+        {"src/first.cxx", "sha256:first", {first}},
+        {"src/second.cxx", "sha256:second", {second}},
+    };
+    auto stale = make_record("usr-stale");
+    stale.qualified_name = "fixture::staleSearchable";
+    stale.unqualified_name = "staleSearchable";
+    const auto identity = make_identity();
+    {
+        scalps::DefinitionStorage storage(path);
+        storage.replace_index({identity, manifest, artifacts, {stale}});
+    }
+
+    auto staged = scalps::StagedIndex::clone(path, destination, identity);
+    const auto merge = staged.rebuild_searchable_records();
+    auto expected = first;
+    expected.identifier_tokens = {"fixture", "editor", "set", "wrap",
+                                  "mode"};
+    expected.direct_calls = {"fixture::fromFirst", "fixture::fromSecond"};
+    expect(merge.input_appearances == 2 &&
+               merge.repeated_appearances == 1 &&
+               merge.conflicting_definitions == 0,
+           "staging re-merges every raw appearance");
+    expect(staged.storage().definitions() ==
+               std::vector<scalps::DefinitionRecord>{expected},
+           "staging replaces searchable definitions from the complete merge");
+    expect(table_row_count(staged.path(), "direct_calls") == 2 &&
+               table_row_count(staged.path(), "identifier_tokens") == 5 &&
+               fts_match_count(staged.path(), "names", "staleSearchable") ==
+                   0 &&
+               fts_match_count(staged.path(), "direct_calls", "fromSecond") ==
+                   1,
+           "staging recreates relationship, token, and FTS rows");
+
+    scalps::DefinitionStorage original(path,
+                                        scalps::StorageOpenMode::read_only);
+    expect(original.definitions() ==
+               std::vector<scalps::DefinitionRecord>{stale},
+           "derived-row rebuilding leaves the original generation unchanged");
+    remove_database(destination);
+}
+
 void test_translation_unit_artifact_tables(
     const std::filesystem::path &path) {
     remove_database(path);
@@ -1284,6 +1341,7 @@ int main(int argc, char **argv) {
     test_complete_index_replacement(path);
     test_staged_index_snapshot(path);
     test_staged_translation_unit_replacements(path);
+    test_staged_searchable_record_rebuild(path);
     test_translation_unit_artifact_tables(path);
     test_translation_unit_artifacts_round_trip(path);
     test_translation_unit_artifact_write_validation(path);

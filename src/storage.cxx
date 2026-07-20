@@ -1,5 +1,7 @@
 #include "scalps/storage.hxx"
 
+#include "scalps/indexing.hxx"
+
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
 
@@ -2260,6 +2262,37 @@ void StagedIndex::apply_translation_unit_replacements(
         insert_translation_unit_artifact(database, artifact);
     }
     transaction.commit();
+}
+
+MergeResult StagedIndex::rebuild_searchable_records() {
+    std::vector<ExtractedDefinition> appearances;
+    const auto artifacts = storage().translation_unit_artifacts();
+    for (std::size_t command_index = 0; command_index < artifacts.size();
+         ++command_index) {
+        const auto &artifact = artifacts[command_index];
+        for (const auto &definition : artifact.appearances) {
+            appearances.push_back(
+                {artifact.project_file, definition, command_index});
+        }
+    }
+
+    auto merge = merge_definitions(appearances);
+    if (merge.conflicting_definitions != 0) {
+        return merge;
+    }
+    populate_identifier_tokens(merge.definitions);
+
+    auto transaction = storage().begin_transaction();
+    auto *database = storage().implementation_->database();
+    execute(database, "DELETE FROM definition_fts",
+            "remove staged FTS5 definitions");
+    execute(database, "DELETE FROM definitions",
+            "remove staged derived definitions");
+    for (const auto &record : merge.definitions) {
+        storage().insert(record);
+    }
+    transaction.commit();
+    return merge;
 }
 
 StorageTransaction::StorageTransaction(
