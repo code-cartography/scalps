@@ -177,7 +177,8 @@ endfunction()
 
 run_scalps(result output error --help)
 require_equal("${result}" "0" "--help exit status")
-if(NOT output MATCHES "scalps index.*scalps status.*scalps search")
+if(NOT output MATCHES
+    "scalps index.*scalps status.*scalps search.*scalps context")
     message(FATAL_ERROR "--help does not describe all commands:\n${output}")
 endif()
 if(NOT output MATCHES "-v, --verbose  Include score explanations")
@@ -563,6 +564,92 @@ run_scalps(result output error search --limit 1 set line wrap mode)
 require_equal("${result}" "0" "repeated search exit status")
 require_equal("${output}" "${first_search_output}" "repeated search output")
 require_equal("${error}" "" "repeated search stderr")
+
+set(context_index "${TEST_DIRECTORY}/context.sqlite")
+execute_process(
+    COMMAND "${SCALPS_INDEX_PREPARE}" "${context_index}" context
+    RESULT_VARIABLE prepare_result
+    ERROR_VARIABLE prepare_error
+)
+require_equal("${prepare_result}" "0" "prepare context fixture index")
+require_equal("${prepare_error}" "" "prepare context fixture stderr")
+
+run_scalps(result output error context --index context.sqlite
+    --before 1 --after 1 fixture::target)
+require_equal("${result}" "0" "context exit status")
+require_equal("${error}" "" "context stderr")
+require_equal("${output}"
+    "previous: fixture::previous  function  context_source.cxx:1\nvoid previous() {}\n\ntarget: fixture::target  function  context_source.cxx:2-3\n/// Target documentation.\nvoid target() {}\n\nnext: fixture::overloaded  function  context_source.cxx:4\nint overloaded(int) { return 1; }\n"
+    "definition-aware context output")
+
+run_scalps(result output error context --index context.sqlite
+    fixture::overloaded)
+require_equal("${result}" "2" "ambiguous context exit status")
+require_equal("${output}" "" "ambiguous context stdout")
+if(NOT error MATCHES
+    "definition name is ambiguous: fixture::overloaded.*context_source.cxx:4.*context_source.cxx:5.*Use --file and --line")
+    message(FATAL_ERROR "ambiguous context error:\n${error}")
+endif()
+
+run_scalps(result output error context --index context.sqlite
+    --file context_source.cxx --line 5 fixture::overloaded)
+require_equal("${result}" "0" "selected overload context exit status")
+require_equal("${output}"
+    "target: fixture::overloaded  function  context_source.cxx:5\nint overloaded(double) { return 2; }\n"
+    "selected overload context output")
+require_equal("${error}" "" "selected overload context stderr")
+
+run_scalps(result output error context --index context.sqlite fixture::absent)
+require_equal("${result}" "2" "absent context exit status")
+require_equal("${output}" "" "absent context stdout")
+if(NOT error MATCHES "no indexed definition named 'fixture::absent'")
+    message(FATAL_ERROR "absent context error:\n${error}")
+endif()
+
+file(APPEND "${TEST_DIRECTORY}/context_source.cxx" "// stale\n")
+run_scalps(result output error context --index context.sqlite fixture::target)
+require_equal("${result}" "2" "stale context exit status")
+require_equal("${output}" "" "stale context stdout")
+if(NOT error MATCHES "indexed source has changed")
+    message(FATAL_ERROR "stale context error:\n${error}")
+endif()
+
+execute_process(
+    COMMAND "${SCALPS_INDEX_PREPARE}" "${context_index}" context
+    RESULT_VARIABLE prepare_result
+    ERROR_VARIABLE prepare_error
+)
+require_equal("${prepare_result}" "0" "restore context fixture index")
+require_equal("${prepare_error}" "" "restore context fixture stderr")
+execute_process(
+    COMMAND "${SCALPS_INDEX_PREPARE}" "${context_index}" extractor
+    RESULT_VARIABLE prepare_result
+    ERROR_VARIABLE prepare_error
+)
+require_equal("${prepare_result}" "0" "prepare incompatible context index")
+require_equal("${prepare_error}" "" "prepare incompatible context stderr")
+run_scalps(result output error context --index context.sqlite fixture::target)
+require_equal("${result}" "2" "incompatible context exit status")
+require_equal("${output}" "" "incompatible context stdout")
+if(NOT error MATCHES "index extractor version is incompatible")
+    message(FATAL_ERROR "incompatible context error:\n${error}")
+endif()
+
+run_scalps(result output error context --before)
+require_equal("${result}" "2" "missing context count exit status")
+if(NOT error MATCHES "--before requires a count")
+    message(FATAL_ERROR "missing context count error:\n${error}")
+endif()
+run_scalps(result output error context --before -1 fixture::target)
+require_equal("${result}" "2" "invalid context count exit status")
+if(NOT error MATCHES "invalid context before '-1'")
+    message(FATAL_ERROR "invalid context count error:\n${error}")
+endif()
+run_scalps(result output error context)
+require_equal("${result}" "2" "missing context name exit status")
+if(NOT error MATCHES "context requires a qualified name")
+    message(FATAL_ERROR "missing context name error:\n${error}")
+endif()
 
 run_scalps(result output error search --verbose --limit 1 set line wrap mode)
 require_equal("${result}" "0" "verbose search exit status")

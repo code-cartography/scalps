@@ -1,5 +1,6 @@
 #include <llvm/ADT/SmallString.h>
 #include <llvm/Support/FileSystem.h>
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cstdlib>
@@ -19,6 +20,7 @@
 
 #include "scalps/cli.hxx"
 #include "scalps/compilation_database.hxx"
+#include "scalps/context.hxx"
 #include "scalps/extraction.hxx"
 #include "scalps/indexing.hxx"
 #include "scalps/merge.hxx"
@@ -49,6 +51,9 @@ void print_help(std::ostream &output) {
               "[--project-root <path>] [--index <path>]\n"
               "  scalps search [--index <path>] [--limit <count>] "
               "[--format <human|json>] [-v|--verbose] <query>\n"
+              "  scalps context [--index <path>] [--project-root <path>] "
+              "[--before <count>] [--after <count>] [--file <path>] "
+              "[--line <line>] <qualified-name>\n"
               "  scalps --help\n"
               "  scalps --version\n"
               "\n"
@@ -56,6 +61,8 @@ void print_help(std::ostream &output) {
               "  index   Index C++ definitions from a compilation database.\n"
               "  status  Check whether the index inputs have changed.\n"
               "  search  Search the indexed definitions.\n"
+              "  context Print exact source for one definition and optional "
+              "neighbors.\n"
               "\n"
               "Index options:\n"
               "  --full  Rebuild without reusing translation-unit "
@@ -79,6 +86,17 @@ void print_help(std::ostream &output) {
               "  --format applies only to search; index and status remain "
               "human-readable.\n"
               "\n"
+              "Context options:\n"
+              "  --project-root <path>  Resolve indexed source paths from "
+              "this directory.\n"
+              "  --before <count>  Include preceding definitions in the "
+              "same file.\n"
+              "  --after <count>  Include following definitions in the same "
+              "file.\n"
+              "  --file <path>  Select an exact-name match by project-relative "
+              "file.\n"
+              "  --line <line>  Select an exact-name match by starting line.\n"
+              "\n"
               "Defaults:\n"
               "  compilation database: "
            << default_compile_commands << "\n"
@@ -99,7 +117,11 @@ void print_help(std::ostream &output) {
            << "\n"
            << "Search exit statuses:\n"
            << "  0  Results were printed or no definitions matched.\n"
-           << "  2  Arguments, the index, or the search operation failed.\n";
+           << "  2  Arguments, the index, or the search operation failed.\n"
+           << "\n"
+           << "Context exit statuses:\n"
+           << "  0  Definition context was printed.\n"
+           << "  2  Arguments, selection, source, or the operation failed.\n";
 }
 
 int report_error(std::ostream &error, std::string_view message) {
@@ -810,6 +832,190 @@ int run_index(const std::vector<std::string_view> &arguments,
     }
 }
 
+std::string context_role_name(DefinitionContextRole role) {
+    switch (role) {
+    case DefinitionContextRole::previous:
+        return "previous";
+    case DefinitionContextRole::target:
+        return "target";
+    case DefinitionContextRole::next:
+        return "next";
+    }
+    throw std::logic_error("unknown definition context role");
+}
+
+std::size_t displayed_last_line(const SourceRange &range) {
+    return range.end.column == 1 && range.end.line > range.begin.line
+               ? range.end.line - 1
+               : range.end.line;
+}
+
+void print_context_block(std::ostream &output,
+                         const DefinitionContextBlock &block, bool first) {
+    if (!first) {
+        output << '\n';
+    }
+    const auto range = block.definition.context_range();
+    output << context_role_name(block.role) << ": "
+           << block.definition.qualified_name << "  "
+           << display_definition_kind(block.definition.kind) << "  "
+           << range.file << ':' << range.begin.line;
+    const auto last_line = displayed_last_line(range);
+    if (last_line != range.begin.line) {
+        output << '-' << last_line;
+    }
+    output << '\n' << block.source;
+    if (block.source.empty() || block.source.back() != '\n') {
+        output << '\n';
+    }
+}
+
+int report_context_ambiguity(
+    std::ostream &error, std::string_view qualified_name,
+    const std::vector<DefinitionRecord> &matches) {
+    error << "scalps: error: definition name is ambiguous: "
+          << qualified_name << '\n';
+    for (const auto &match : matches) {
+        error << "  " << match.source_range.file << ':'
+              << match.source_range.begin.line << '\n';
+    }
+    error << "Use --file and --line to select one definition.\n";
+    return failure_status;
+}
+
+int run_context(const std::vector<std::string_view> &arguments,
+                const std::filesystem::path &working_directory,
+                std::ostream &output, std::ostream &error) {
+    std::filesystem::path index{std::string(default_index)};
+    std::filesystem::path project_root = working_directory;
+    std::filesystem::path selected_file;
+    std::size_t selected_line = 0;
+    std::size_t before = 0;
+    std::size_t after = 0;
+    bool has_selected_file = false;
+    bool has_selected_line = false;
+    std::optional<std::string_view> qualified_name;
+
+    for (std::size_t position = 0; position < arguments.size(); ++position) {
+        const auto argument = arguments[position];
+        if (argument == "--help") {
+            print_help(output);
+            return complete_status;
+        }
+        if (argument == "--index") {
+            if (!read_option_value(arguments, position, index)) {
+                return report_error(error, "--index requires a path");
+            }
+            continue;
+        }
+        if (argument == "--project-root") {
+            if (!read_option_value(arguments, position, project_root)) {
+                return report_error(error,
+                                    "--project-root requires a path");
+            }
+            continue;
+        }
+        if (argument == "--file") {
+            if (!read_option_value(arguments, position, selected_file)) {
+                return report_error(error, "--file requires a path");
+            }
+            has_selected_file = true;
+            continue;
+        }
+        if (argument == "--before" || argument == "--after" ||
+            argument == "--line") {
+            if (position + 1 >= arguments.size()) {
+                return report_error(error, std::string(argument) +
+                                               " requires a count");
+            }
+            const auto value = arguments[++position];
+            auto &parsed = argument == "--before"   ? before
+                           : argument == "--after" ? after
+                                                   : selected_line;
+            if (!parse_size(value, parsed) ||
+                (argument == "--line" && parsed == 0)) {
+                return report_error(error, "invalid context " +
+                                               std::string(argument.substr(2)) +
+                                               " '" + std::string(value) +
+                                               "'");
+            }
+            if (argument == "--line") {
+                has_selected_line = true;
+            }
+            continue;
+        }
+        if (argument.size() >= 2 && argument.substr(0, 2) == "--") {
+            return report_error(error, "unknown context option '" +
+                                           std::string(argument) + "'");
+        }
+        if (qualified_name) {
+            return report_error(error,
+                                "context accepts one qualified name");
+        }
+        qualified_name = argument;
+    }
+
+    if (!qualified_name) {
+        return report_error(error, "context requires a qualified name");
+    }
+    if (has_selected_file) {
+        if (selected_file.is_absolute()) {
+            return report_error(error,
+                                "--file requires a project-relative path");
+        }
+        selected_file = selected_file.lexically_normal();
+    }
+
+    try {
+        const auto index_path = resolve_index_path(index, working_directory);
+        check_search_index(index_path);
+        DefinitionStorage storage(index_path, StorageOpenMode::read_only);
+        const auto identity = storage.index_identity();
+        if (!identity) {
+            throw DefinitionContextError(
+                "index is incomplete: identity metadata is missing");
+        }
+        if (identity->extractor_version != current_extractor_version) {
+            throw DefinitionContextError(
+                "index extractor version is incompatible: found " +
+                std::to_string(identity->extractor_version) + ", expected " +
+                std::to_string(current_extractor_version));
+        }
+        auto matches = storage.definitions_named(*qualified_name);
+        matches.erase(
+            std::remove_if(matches.begin(), matches.end(),
+                           [&](const auto &definition) {
+                               return (has_selected_file &&
+                                       definition.source_range.file !=
+                                           selected_file.generic_string()) ||
+                                      (has_selected_line &&
+                                       definition.source_range.begin.line !=
+                                           selected_line);
+                           }),
+            matches.end());
+        if (matches.empty()) {
+            return report_failure(
+                error, "no indexed definition named '" +
+                           std::string(*qualified_name) +
+                           "'" +
+                           (has_selected_file || has_selected_line
+                                ? " at the requested location"
+                                : ""));
+        }
+        if (matches.size() != 1) {
+            return report_context_ambiguity(error, *qualified_name, matches);
+        }
+        const auto blocks = load_definition_context(
+            storage, project_root, matches.front(), before, after);
+        for (std::size_t position = 0; position < blocks.size(); ++position) {
+            print_context_block(output, blocks[position], position == 0);
+        }
+        return complete_status;
+    } catch (const std::exception &context_error) {
+        return report_failure(error, context_error.what());
+    }
+}
+
 int run_search(const std::vector<std::string_view> &arguments,
                const std::filesystem::path &working_directory,
                std::ostream &output, std::ostream &error) {
@@ -1038,6 +1244,10 @@ int run(int argc, char **argv, const std::filesystem::path &working_directory,
     }
     if (command == "search") {
         return run_search(command_arguments, working_directory, output, error);
+    }
+    if (command == "context") {
+        return run_context(command_arguments, working_directory, output,
+                           error);
     }
 
     return report_error(error,

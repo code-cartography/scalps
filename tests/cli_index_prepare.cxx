@@ -1,5 +1,6 @@
 #include <sqlite3.h>
 #include <filesystem>
+#include <fstream>
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -9,10 +10,12 @@
 #include <vector>
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
 
 #include "scalps/storage.hxx"
 #include "scalps/definition.hxx"
 #include "scalps/index_manifest.hxx"
+#include "scalps/indexing.hxx"
 #include "scalps/search.hxx"
 
 namespace {
@@ -83,6 +86,82 @@ void prepare_version1_index(const std::filesystem::path &path) {
     storage.replace_index({identity, {}, {}, definitions});
 }
 
+scalps::DefinitionRecord make_context_record(
+    std::string usr, std::string qualified_name, std::string_view source,
+    std::string_view written, std::size_t line,
+    std::size_t context_begin) {
+    const auto begin = source.find(written);
+    if (begin == std::string_view::npos) {
+        throw std::runtime_error("context fixture definition is missing");
+    }
+    scalps::DefinitionRecord record;
+    record.usr = std::move(usr);
+    record.qualified_name = std::move(qualified_name);
+    const auto separator = record.qualified_name.rfind("::");
+    record.unqualified_name = record.qualified_name.substr(separator + 2);
+    record.source_range = {
+        "context_source.cxx",
+        {line, 1, begin},
+        {line, written.size() + 1, begin + written.size()},
+    };
+    record.context_begin = {line, 1, context_begin};
+    return record;
+}
+
+void prepare_context_index(const std::filesystem::path &path) {
+    const std::string source =
+        "void previous() {}\n"
+        "/// Target documentation.\n"
+        "void target() {}\n"
+        "int overloaded(int) { return 1; }\n"
+        "int overloaded(double) { return 2; }\n"
+        "void next() {}\n";
+    const auto source_path = path.parent_path() / "context_source.cxx";
+    std::ofstream output(source_path, std::ios::binary | std::ios::trunc);
+    output << source;
+    output.close();
+    if (!output) {
+        throw std::runtime_error("cannot write context CLI fixture source");
+    }
+
+    const auto previous = make_context_record(
+        "usr-context-previous", "fixture::previous", source,
+        "void previous() {}", 1, 0);
+    const auto comment = source.find("/// Target documentation.");
+    auto target = make_context_record(
+        "usr-context-target", "fixture::target", source, "void target() {}",
+        3, comment);
+    target.context_begin.line = 2;
+    const auto overload_int = make_context_record(
+        "usr-context-overload-int", "fixture::overloaded", source,
+        "int overloaded(int) { return 1; }", 4,
+        source.find("int overloaded(int)"));
+    const auto overload_double = make_context_record(
+        "usr-context-overload-double", "fixture::overloaded", source,
+        "int overloaded(double) { return 2; }", 5,
+        source.find("int overloaded(double)"));
+    const auto next = make_context_record(
+        "usr-context-next", "fixture::next", source, "void next() {}", 6,
+        source.find("void next() {}"));
+    const std::vector<scalps::DefinitionRecord> definitions{
+        previous, target, overload_int, overload_double, next};
+    const auto hash = scalps::file_content_hash(source_path);
+    const scalps::IndexInputManifest manifest{
+        scalps::current_input_manifest_version,
+        {{"context_source.cxx",
+          "sha256:context-command",
+          {{scalps::InputPathKind::project, "context_source.cxx", hash}}}},
+    };
+    scalps::IndexIdentity identity;
+    identity.compilation_database_hash = "sha256:context-cli-fixture";
+    scalps::DefinitionStorage storage(path);
+    storage.replace_index(
+        {identity,
+         manifest,
+         {{"context_source.cxx", "sha256:context-command", definitions}},
+         definitions});
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -96,6 +175,10 @@ int main(int argc, char **argv) {
     const std::string_view mode = argv[2];
     if (mode == "version1") {
         prepare_version1_index(path);
+        return 0;
+    }
+    if (mode == "context") {
+        prepare_context_index(path);
         return 0;
     }
     if (mode == "incomplete") {
