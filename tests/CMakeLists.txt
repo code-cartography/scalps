@@ -157,6 +157,11 @@ add_executable(scalps_cli_index_prepare
 )
 target_link_libraries(scalps_cli_index_prepare PRIVATE scalps_core)
 
+add_executable(scalps_cli_json_check
+    cli_json_check.cxx
+)
+target_link_libraries(scalps_cli_json_check PRIVATE PkgConfig::SCALPS_JSONCPP)
+
 add_executable(scalps_cli_index_compare
     cli_index_compare.cxx
 )
@@ -168,6 +173,7 @@ add_test(
         -DSCALPS_EXECUTABLE=$<TARGET_FILE:scalps>
         -DSCALPS_INDEX_INSPECT=$<TARGET_FILE:scalps_cli_index_inspect>
         -DSCALPS_INDEX_PREPARE=$<TARGET_FILE:scalps_cli_index_prepare>
+        -DSCALPS_CLI_JSON_CHECK=$<TARGET_FILE:scalps_cli_json_check>
         -DPROJECT_VERSION=${PROJECT_VERSION}
         -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/cli-test
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake

@@ -4,7 +4,65 @@
 
 #include <filesystem>
 #include <iostream>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
+
+namespace {
+
+scalps::DefinitionRecord make_version1_record(
+    std::string usr, scalps::DefinitionKind kind, std::string qualified_name,
+    std::string unqualified_name, scalps::SourceRange range) {
+    scalps::DefinitionRecord record;
+    record.usr = std::move(usr);
+    record.kind = kind;
+    record.qualified_name = std::move(qualified_name);
+    record.unqualified_name = std::move(unqualified_name);
+    record.identifier_tokens = {"fixture", "schema"};
+    record.signature = "schema get signature";
+    record.documentation = "schema get documentation";
+    record.source_range = std::move(range);
+    record.body = "{ schema_get_body(); }";
+    record.direct_calls = {"fixture::schema_get_call"};
+    record.referenced_fields = {"fixture::schema_get_field"};
+    record.referenced_types = {"fixture::schema_get_type"};
+    return record;
+}
+
+void prepare_version1_index(const std::filesystem::path &path) {
+    scalps::IndexIdentity identity;
+    identity.compilation_database_hash = "sha256:version1-cli-fixture";
+    identity.source_revision = "version1-source-revision";
+
+    std::vector<scalps::DefinitionRecord> definitions;
+    definitions.push_back(make_version1_record(
+        "c:@F@SchemaFunction#", scalps::DefinitionKind::function,
+        "fixture::SchemaFunction", "SchemaFunction",
+        {"schema/function.cxx", {1, 1, 0}, {4, 2, 83}}));
+    definitions.push_back(make_version1_record(
+        "c:@S@SchemaType@F@SchemaMethod#", scalps::DefinitionKind::method,
+        "fixture::SchemaType::SchemaMethod", "SchemaMethod",
+        {"schema/type.cxx", {6, 3, 101}, {6, 38, 136}}));
+    definitions.push_back(make_version1_record(
+        "c:@S@SchemaType@F@SchemaType#", scalps::DefinitionKind::constructor,
+        "fixture::SchemaType::SchemaType", "SchemaType",
+        {"schema/type.cxx", {8, 1, 138}, {10, 2, 190}}));
+    definitions.push_back(make_version1_record(
+        "c:@S@SchemaType@F@~SchemaType#", scalps::DefinitionKind::destructor,
+        "fixture::SchemaType::~SchemaType", "~SchemaType",
+        {"schema/type.cxx", {12, 1, 192}, {12, 35, 226}}));
+    definitions.push_back(make_version1_record(
+        "c:@S@SchemaType@F@operator bool#1",
+        scalps::DefinitionKind::conversion_function,
+        "fixture::SchemaType::operator bool", "operator bool",
+        {"schema/type.cxx", {14, 1, 228}, {16, 2, 275}}));
+
+    scalps::DefinitionStorage storage(path);
+    storage.replace_index({identity, {}, {}, definitions});
+}
+
+} // namespace
 
 int main(int argc, char **argv) {
     if (argc != 3) {
@@ -15,6 +73,10 @@ int main(int argc, char **argv) {
     const std::filesystem::path path = argv[1];
     std::filesystem::create_directories(path.parent_path());
     const std::string_view mode = argv[2];
+    if (mode == "version1") {
+        prepare_version1_index(path);
+        return 0;
+    }
     if (mode == "incomplete") {
         scalps::DefinitionStorage storage(path);
         return 0;
@@ -58,6 +120,8 @@ int main(int argc, char **argv) {
         sql = "UPDATE translation_unit_appearances SET ordinal = ordinal + 100 "
               "WHERE id = (SELECT id FROM translation_unit_appearances "
               "ORDER BY id LIMIT 1)";
+    } else if (mode == "absent-revision") {
+        sql = "DELETE FROM metadata WHERE key = 'source_revision'";
     } else {
         std::cerr << "unknown index mode: " << mode << '\n';
         return 2;

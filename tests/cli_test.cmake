@@ -7,6 +7,9 @@ endif()
 if(NOT DEFINED SCALPS_INDEX_PREPARE)
     message(FATAL_ERROR "SCALPS_INDEX_PREPARE is required")
 endif()
+if(NOT DEFINED SCALPS_CLI_JSON_CHECK)
+    message(FATAL_ERROR "SCALPS_CLI_JSON_CHECK is required")
+endif()
 if(NOT DEFINED PROJECT_VERSION)
     message(FATAL_ERROR "PROJECT_VERSION is required")
 endif()
@@ -116,6 +119,19 @@ function(prepare_index mode)
     )
     require_equal("${result}" "0" "prepare ${mode} index")
     require_equal("${error}" "" "prepare ${mode} stderr")
+endfunction()
+
+function(check_cli_json document expected_revision description)
+    set(document_path "${TEST_DIRECTORY}/${description}.json")
+    file(WRITE "${document_path}" "${document}")
+    execute_process(
+        COMMAND "${SCALPS_CLI_JSON_CHECK}" "${document_path}"
+            "${expected_revision}"
+        RESULT_VARIABLE result
+        ERROR_VARIABLE error
+    )
+    require_equal("${result}" "0" "${description} structural check")
+    require_equal("${error}" "" "${description} structural check stderr")
 endfunction()
 
 function(require_equal actual expected description)
@@ -599,6 +615,33 @@ string(JSON json_result_count ERROR_VARIABLE json_error LENGTH "${output}"
     results)
 require_equal("${json_error}" "NOTFOUND" "JSON no-result parse error")
 require_equal("${json_result_count}" "0" "JSON no-result result count")
+
+set(version1_index "${TEST_DIRECTORY}/version1.sqlite")
+execute_process(
+    COMMAND "${SCALPS_INDEX_PREPARE}" "${version1_index}" version1
+    RESULT_VARIABLE prepare_result
+    ERROR_VARIABLE prepare_error
+)
+require_equal("${prepare_result}" "0" "prepare version 1 fixture index")
+require_equal("${prepare_error}" "" "prepare version 1 fixture index stderr")
+run_scalps(result output error search --format json --index version1.sqlite
+    --limit 5 get schema)
+require_equal("${result}" "0" "complete version 1 JSON exit status")
+require_equal("${error}" "" "complete version 1 JSON stderr")
+check_cli_json("${output}" "version1-source-revision" "version1-present")
+
+execute_process(
+    COMMAND "${SCALPS_INDEX_PREPARE}" "${version1_index}" absent-revision
+    RESULT_VARIABLE prepare_result
+    ERROR_VARIABLE prepare_error
+)
+require_equal("${prepare_result}" "0" "remove version 1 source revision")
+require_equal("${prepare_error}" "" "remove version 1 source revision stderr")
+run_scalps(result output error search --format json --index version1.sqlite
+    --limit 5 get schema)
+require_equal("${result}" "0" "absent revision JSON exit status")
+require_equal("${error}" "" "absent revision JSON stderr")
+check_cli_json("${output}" "null" "version1-absent")
 
 foreach(invalid_limit IN ITEMS -1 word 1.5)
     run_scalps(result output error search --limit "${invalid_limit}" wrap)
