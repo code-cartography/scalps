@@ -325,9 +325,7 @@ private:
 };
 
 void write_complete_index(const std::filesystem::path &index,
-                          const std::vector<DefinitionRecord> &definitions,
-                          const IndexIdentity &identity,
-                          const IndexInputManifest &manifest) {
+                          const CompleteIndexGeneration &generation) {
     std::error_code error;
     const bool existed = std::filesystem::exists(index, error);
     if (error) {
@@ -337,7 +335,7 @@ void write_complete_index(const std::filesystem::path &index,
     if (existed) {
         try {
             DefinitionStorage storage(index);
-            storage.replace_index(definitions, identity, manifest);
+            storage.replace_index(generation);
             return;
         } catch (const UnsupportedStorageSchemaError &) {
         }
@@ -346,7 +344,7 @@ void write_complete_index(const std::filesystem::path &index,
     TemporaryIndex temporary(index);
     {
         DefinitionStorage storage(temporary.path());
-        storage.replace_index(definitions, identity, manifest);
+        storage.replace_index(generation);
     }
     temporary.install(index);
 }
@@ -527,9 +525,12 @@ int run_index(const std::vector<std::string_view> &arguments,
             const auto identity = make_index_identity(database.database_file,
                                                       database.project_root);
             const auto manifest = make_input_manifest(database, extraction);
+            const auto artifacts = make_translation_unit_artifacts(
+                database, extraction, manifest);
             create_index_directory(index_path);
-            write_complete_index(index_path, merge.definitions, identity,
-                                 manifest);
+            write_complete_index(index_path,
+                                 {identity, manifest, artifacts,
+                                  merge.definitions});
         } catch (...) {
             print_index_summary(output, database, extraction, merge,
                                 std::chrono::steady_clock::now() -

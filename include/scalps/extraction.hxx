@@ -65,11 +65,13 @@ struct ExtractionExclusion {
 struct ExtractedDefinition {
     std::string translation_unit;
     DefinitionRecord definition;
+    std::size_t command_index = 0;
 
     friend bool operator==(const ExtractedDefinition &left,
                            const ExtractedDefinition &right) {
         return left.translation_unit == right.translation_unit &&
-               left.definition == right.definition;
+               left.definition == right.definition &&
+               left.command_index == right.command_index;
     }
 };
 

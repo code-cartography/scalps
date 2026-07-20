@@ -58,6 +58,19 @@ scalps::IndexInputManifest make_manifest(
     return manifest;
 }
 
+scalps::CompleteIndexGeneration make_generation(
+    std::vector<scalps::DefinitionRecord> definitions,
+    scalps::IndexIdentity identity,
+    scalps::IndexInputManifest manifest = {}) {
+    std::vector<scalps::TranslationUnitArtifact> artifacts;
+    artifacts.reserve(manifest.translation_units.size());
+    for (const auto &input : manifest.translation_units) {
+        artifacts.push_back({input.project_file, input.command_hash, {}});
+    }
+    return {std::move(identity), std::move(manifest), std::move(artifacts),
+            std::move(definitions)};
+}
+
 void expect_equal(const scalps::DefinitionRecord &actual,
                   const scalps::DefinitionRecord &expected,
                   std::string_view message) {
@@ -183,7 +196,7 @@ void test_field_aware_fts(const std::filesystem::path &path) {
     record.source_range.file = "fixtures/pathbeacon.cxx";
 
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({record}, make_identity(), {});
+    storage.replace_index(make_generation({record}, make_identity()));
 
     const std::vector<std::pair<std::string_view, std::string_view>> fields{
         {"names", "namebeacon"},
@@ -218,7 +231,7 @@ void test_empty_fts_fields(const std::filesystem::path &path) {
     record.body.clear();
 
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({record}, make_identity(), {});
+    storage.replace_index(make_generation({record}, make_identity()));
 
     for (const auto field : {"documentation", "signature", "direct_calls",
                              "referenced_fields", "referenced_types", "body"}) {
@@ -279,7 +292,8 @@ void test_complete_index_replacement(const std::filesystem::path &path) {
 
     {
         scalps::DefinitionStorage storage(path);
-        storage.replace_index({old_record}, old_identity, make_manifest());
+        storage.replace_index(
+            make_generation({old_record}, old_identity, make_manifest()));
         expect(storage.definitions() ==
                    std::vector<scalps::DefinitionRecord>{old_record},
                "the first replacement stores definitions");
@@ -287,7 +301,8 @@ void test_complete_index_replacement(const std::filesystem::path &path) {
                "the first replacement stores complete identity metadata");
 
         const auto new_manifest = make_manifest("sha256:new-command");
-        storage.replace_index({new_record}, new_identity, new_manifest);
+        storage.replace_index(
+            make_generation({new_record}, new_identity, new_manifest));
         expect(storage.definitions() ==
                    std::vector<scalps::DefinitionRecord>{new_record},
                "replacement removes stale definitions and evidence");
@@ -318,14 +333,16 @@ void test_translation_unit_artifact_tables(
     remove_database(path);
     scalps::DefinitionStorage storage(path);
     const auto manifest = make_manifest();
-    storage.replace_index({}, make_identity(), manifest);
+    storage.replace_index(make_generation({}, make_identity(), manifest));
 
     const auto record = make_record("usr-raw");
-    storage.replace_translation_unit_artifacts(
-        manifest,
-        {{manifest.translation_units[0].project_file,
-          manifest.translation_units[0].command_hash,
-          {record}}});
+    storage.replace_index(
+        {make_identity(),
+         manifest,
+         {{manifest.translation_units[0].project_file,
+           manifest.translation_units[0].command_hash,
+           {record}}},
+         {}});
     expect(table_row_count(path, "translation_unit_appearances") == 1,
            "one raw appearance is stored under its command");
     expect(table_row_count(path, "appearance_identifier_tokens") ==
@@ -341,7 +358,7 @@ void test_translation_unit_artifact_tables(
                record.referenced_types.size(),
            "raw referenced types are stored separately");
 
-    storage.replace_translation_unit_artifacts({}, {});
+    storage.replace_index(make_generation({}, make_identity()));
     expect(table_row_count(path, "translation_unit_appearances") == 0,
            "artifact replacement removes stale raw appearances");
     expect(table_row_count(path, "appearance_direct_calls") == 0 &&
@@ -381,8 +398,7 @@ void test_translation_unit_artifacts_round_trip(
 
     {
         scalps::DefinitionStorage storage(path);
-        storage.replace_index({}, make_identity(), {});
-        storage.replace_translation_unit_artifacts(manifest, artifacts);
+        storage.replace_index({make_identity(), manifest, artifacts, {}});
         expect(storage.input_manifest() == manifest,
                "artifact storage replaces its input manifest");
         expect(storage.translation_unit_artifacts() == artifacts,
@@ -401,7 +417,8 @@ void test_translation_unit_artifact_write_validation(
     const std::filesystem::path &path) {
     remove_database(path);
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({}, make_identity(), make_manifest());
+    storage.replace_index(
+        make_generation({}, make_identity(), make_manifest()));
 
     const auto expect_rejected = [&](const scalps::IndexInputManifest &manifest,
                                      const std::vector<
@@ -409,7 +426,8 @@ void test_translation_unit_artifact_write_validation(
                                          &artifacts,
                                      std::string_view message) {
         try {
-            storage.replace_translation_unit_artifacts(manifest, artifacts);
+            storage.replace_index(
+                {make_identity(), manifest, artifacts, {}});
         } catch (const scalps::StorageError &error) {
             expect(error.primary_code() == SQLITE_MISMATCH, message);
             return;
@@ -449,13 +467,12 @@ void test_translation_unit_artifact_write_validation(
     auto incompatible = manifest;
     ++incompatible.version;
     try {
-        storage.replace_translation_unit_artifacts(incompatible, {});
+        storage.replace_index({make_identity(), incompatible, {}, {}});
         expect(false, "incompatible artifact manifest version is rejected");
     } catch (const scalps::StorageError &error) {
-        expect(std::string_view(error.what()).find(
-                   "replace translation-unit artifacts failed") !=
+        expect(std::string_view(error.what()).find("replace index failed") !=
                    std::string_view::npos,
-               "artifact manifest validation names the artifact operation");
+               "artifact manifest validation names the generation operation");
     }
 
     expect(storage.input_manifest() == make_manifest(),
@@ -466,11 +483,12 @@ void test_empty_replacement_and_optional_revision(
     const std::filesystem::path &path) {
     remove_database(path);
     scalps::DefinitionStorage storage(path);
-    storage.replace_index({make_record()}, make_identity(), {});
+    storage.replace_index(
+        make_generation({make_record()}, make_identity()));
 
     auto identity = make_identity("sha256:empty-index");
     identity.source_revision.reset();
-    storage.replace_index({}, identity, {});
+    storage.replace_index(make_generation({}, identity));
 
     expect(storage.definitions().empty(),
            "an empty replacement removes every stale definition");
@@ -486,13 +504,13 @@ void test_failed_replacement_preserves_previous_index(
     scalps::DefinitionStorage storage(path);
     const auto old_record = make_record("usr-old");
     const auto old_identity = make_identity();
-    storage.replace_index({old_record}, old_identity, {});
+    storage.replace_index(make_generation({old_record}, old_identity));
 
     const auto duplicate = make_record("usr-duplicate");
     bool rejected_duplicate = false;
     try {
-        storage.replace_index({duplicate, duplicate},
-                              make_identity("sha256:duplicate"), {});
+        storage.replace_index(make_generation(
+            {duplicate, duplicate}, make_identity("sha256:duplicate")));
     } catch (const scalps::StorageError &error) {
         rejected_duplicate = error.primary_code() == SQLITE_CONSTRAINT;
     }
@@ -512,8 +530,8 @@ void test_failed_replacement_preserves_previous_index(
     invalid_evidence.direct_calls.push_back(std::string("before\0after", 12));
     bool rejected_evidence = false;
     try {
-        storage.replace_index({invalid_evidence},
-                              make_identity("sha256:invalid"), {});
+        storage.replace_index(make_generation(
+            {invalid_evidence}, make_identity("sha256:invalid")));
     } catch (const scalps::StorageError &error) {
         rejected_evidence = error.code() == SQLITE_MISMATCH;
     }
@@ -533,13 +551,13 @@ void test_invalid_identity_preserves_previous_index(
     scalps::DefinitionStorage storage(path);
     const auto old_record = make_record("usr-old");
     const auto old_identity = make_identity();
-    storage.replace_index({old_record}, old_identity, {});
+    storage.replace_index(make_generation({old_record}, old_identity));
 
     auto invalid = make_identity();
     invalid.compilation_database_hash.clear();
     bool rejected = false;
     try {
-        storage.replace_index({}, invalid, {});
+        storage.replace_index(make_generation({}, invalid));
     } catch (const scalps::StorageError &error) {
         rejected = error.code() == SQLITE_MISMATCH;
     }
@@ -704,12 +722,14 @@ void test_manifest_version_loading(const std::filesystem::path &path) {
     remove_database(path);
     {
         scalps::DefinitionStorage storage(path);
-        storage.replace_index({}, make_identity(), make_manifest());
+        storage.replace_index(
+            make_generation({}, make_identity(), make_manifest()));
         auto incompatible = make_manifest();
         ++incompatible.version;
         bool rejected = false;
         try {
-            storage.replace_index({}, make_identity(), incompatible);
+            storage.replace_index(
+                make_generation({}, make_identity(), incompatible));
         } catch (const scalps::StorageError &error) {
             rejected = error.primary_code() == SQLITE_MISMATCH;
         }
@@ -741,10 +761,11 @@ void test_artifact_read_validation(const std::filesystem::path &path) {
     const auto write_one_artifact = [&] {
         scalps::DefinitionStorage storage(path);
         const auto manifest = make_manifest();
-        storage.replace_index({}, make_identity(), {});
-        storage.replace_translation_unit_artifacts(
-            manifest,
-            {{"src/editor.cxx", "sha256:command", {make_record()}}});
+        storage.replace_index(
+            {make_identity(),
+             manifest,
+             {{"src/editor.cxx", "sha256:command", {make_record()}}},
+             {}});
     };
 
     remove_database(path);
@@ -859,7 +880,7 @@ void test_incomplete_and_malformed_identity_is_rejected(
     remove_database(path);
     {
         scalps::DefinitionStorage storage(path);
-        storage.replace_index({}, make_identity(), {});
+        storage.replace_index(make_generation({}, make_identity()));
     }
     execute_sql(path,
                 "UPDATE metadata SET value = 'not-an-integer' "
@@ -1047,7 +1068,8 @@ void test_read_only_open_requires_existing_index(
     remove_database(path);
     {
         scalps::DefinitionStorage storage(path);
-        storage.replace_index({make_record()}, make_identity(), {});
+        storage.replace_index(
+            make_generation({make_record()}, make_identity()));
     }
     scalps::DefinitionStorage storage(path, scalps::StorageOpenMode::read_only);
     expect(storage.definitions().size() == 1,
@@ -1074,11 +1096,8 @@ void test_read_only_open_requires_existing_index(
         [&] { storage.insert(make_record("usr-read-only")); },
         "read-only storage rejects inserts at the API boundary");
     expect_read_only_rejection(
-        [&] { storage.replace_index({}, make_identity(), {}); },
+        [&] { storage.replace_index(make_generation({}, make_identity())); },
         "read-only storage rejects replacement at the API boundary");
-    expect_read_only_rejection(
-        [&] { storage.replace_translation_unit_artifacts({}, {}); },
-        "read-only storage rejects artifact replacement at the API boundary");
     expect(storage.definitions().size() == 1,
            "rejected read-only writes leave the index unchanged");
 }

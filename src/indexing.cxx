@@ -343,6 +343,53 @@ IndexInputManifest make_input_manifest(
     return manifest;
 }
 
+std::vector<TranslationUnitArtifact> make_translation_unit_artifacts(
+    const LoadedCompilationDatabase &database,
+    const ExtractionResult &extraction,
+    const IndexInputManifest &manifest) {
+    std::vector<TranslationUnitArtifact> artifacts;
+    artifacts.reserve(manifest.translation_units.size());
+    using CommandIdentity = std::pair<std::string, std::string>;
+    std::map<CommandIdentity, std::size_t> owners;
+    for (const auto &input : manifest.translation_units) {
+        owners.emplace(std::pair{input.project_file, input.command_hash},
+                       artifacts.size());
+        artifacts.push_back(
+            {input.project_file, input.command_hash, {}});
+    }
+
+    std::map<CommandIdentity, std::size_t> first_command_indexes;
+    for (std::size_t command_index = 0;
+         command_index < database.commands.size(); ++command_index) {
+        const auto &command = database.commands[command_index];
+        first_command_indexes.emplace(
+            CommandIdentity{command.project_file,
+                            compilation_command_hash(command)},
+            command_index);
+    }
+    for (const auto &appearance : extraction.appearances) {
+        if (appearance.command_index >= database.commands.size()) {
+            throw std::runtime_error(
+                "cannot build translation-unit artifacts: command index is "
+                "invalid");
+        }
+        const auto &command = database.commands[appearance.command_index];
+        const CommandIdentity identity{command.project_file,
+                                       compilation_command_hash(command)};
+        const auto owner = owners.find(identity);
+        if (owner == owners.end()) {
+            throw std::runtime_error(
+                "cannot build translation-unit artifacts: appearance owner "
+                "is absent from the input manifest");
+        }
+        if (first_command_indexes.at(identity) != appearance.command_index) {
+            continue;
+        }
+        artifacts[owner->second].appearances.push_back(appearance.definition);
+    }
+    return artifacts;
+}
+
 FreshnessResult check_index_freshness(
     const IndexIdentity &identity, const IndexInputManifest &manifest,
     const LoadedCompilationDatabase &database) {

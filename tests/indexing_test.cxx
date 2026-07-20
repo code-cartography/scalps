@@ -192,6 +192,47 @@ void test_make_input_manifest(const fs::path &directory) {
            "changed response-file content makes the command stale");
 }
 
+void test_make_translation_unit_artifacts(const fs::path &directory) {
+    scalps::LoadedCompilationDatabase database;
+    database.project_root = directory;
+    database.commands = {
+        {directory,
+         directory / "editor.cxx",
+         "editor.cxx",
+         {"clang++", "-DFIRST", "-c", "editor.cxx"},
+         {}},
+        {directory,
+         directory / "editor.cxx",
+         "editor.cxx",
+         {"clang++", "-DSECOND", "-c", "editor.cxx"},
+         {}},
+    };
+    scalps::ExtractionResult extraction;
+    extraction.dependencies = {{0, {}}, {1, {}}};
+    auto first = make_definition("fixture::first", "first");
+    first.usr = "usr-first";
+    first.source_range.file = "editor.cxx";
+    auto second = make_definition("fixture::second", "second");
+    second.usr = "usr-second";
+    second.source_range.file = "editor.cxx";
+    extraction.appearances = {
+        {"editor.cxx", first, 0},
+        {"editor.cxx", second, 1},
+    };
+
+    const auto manifest = scalps::make_input_manifest(database, extraction);
+    const auto artifacts = scalps::make_translation_unit_artifacts(
+        database, extraction, manifest);
+    expect(artifacts.size() == 2 &&
+               artifacts[0].command_hash != artifacts[1].command_hash,
+           "distinct commands for one source produce separate artifacts");
+    expect(artifacts[0].appearances ==
+                   std::vector<scalps::DefinitionRecord>{first} &&
+               artifacts[1].appearances ==
+                   std::vector<scalps::DefinitionRecord>{second},
+           "each raw appearance retains its compile-command owner");
+}
+
 void test_freshness_check(const fs::path &directory) {
     fs::create_directories(directory / "include");
     const auto source = directory / "editor.cxx";
@@ -400,6 +441,7 @@ int main(int argc, char **argv) {
     test_identifier_tokens();
     test_input_manifest_records_command_and_file_identity();
     test_make_input_manifest(fs::absolute(argv[1]));
+    test_make_translation_unit_artifacts(fs::absolute(argv[1]));
     test_freshness_check(fs::absolute(argv[1]));
     test_duplicate_translation_unit_commands(fs::absolute(argv[1]));
     test_identity(fs::absolute(argv[1]));

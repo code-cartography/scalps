@@ -47,6 +47,23 @@ int main(int argc, char **argv) {
                     })) {
         fail("complete translation-unit input manifests were not stored");
     }
+    const auto artifacts = storage.translation_unit_artifacts();
+    if (artifacts.size() != manifest.translation_units.size()) {
+        fail("every translation-unit manifest is backed by an artifact");
+    }
+    std::size_t appearance_count = 0;
+    for (std::size_t index = 0; index < artifacts.size(); ++index) {
+        if (artifacts[index].project_file !=
+                manifest.translation_units[index].project_file ||
+            artifacts[index].command_hash !=
+                manifest.translation_units[index].command_hash) {
+            fail("artifact ownership does not match manifest order");
+        }
+        appearance_count += artifacts[index].appearances.size();
+    }
+    if (appearance_count != 11) {
+        fail("raw translation-unit appearances were not stored");
+    }
 
     const auto definitions = storage.definitions();
     const auto expected_count = static_cast<std::size_t>(std::stoul(argv[3]));

@@ -1832,11 +1832,12 @@ void DefinitionStorage::insert(const DefinitionRecord &record) {
 }
 
 void DefinitionStorage::replace_index(
-    const std::vector<DefinitionRecord> &records, const IndexIdentity &identity,
-    const IndexInputManifest &manifest) {
+    const CompleteIndexGeneration &generation) {
     implementation_->require_writable("replace index");
-    validate_index_identity(identity);
-    validate_input_manifest_for_write(manifest, "replace index");
+    validate_index_identity(generation.identity);
+    validate_input_manifest_for_write(generation.manifest, "replace index");
+    validate_translation_unit_artifacts(
+        generation.manifest, generation.translation_units, "replace index");
 
     auto transaction = begin_transaction();
     auto *database = implementation_->database();
@@ -1848,45 +1849,24 @@ void DefinitionStorage::replace_index(
     execute(database, "DELETE FROM metadata WHERE key <> 'schema_version'",
             "remove stale index identity");
     insert_metadata(database, extractor_version_key,
-                    std::to_string(identity.extractor_version));
+                    std::to_string(generation.identity.extractor_version));
     insert_metadata(database, compilation_database_hash_key,
-                    identity.compilation_database_hash);
+                    generation.identity.compilation_database_hash);
     insert_metadata(database, ranking_configuration_version_key,
-                    std::to_string(identity.ranking_configuration_version));
-    if (identity.source_revision) {
+                    std::to_string(
+                        generation.identity.ranking_configuration_version));
+    if (generation.identity.source_revision) {
         insert_metadata(database, source_revision_key,
-                        *identity.source_revision);
+                        *generation.identity.source_revision);
     }
     insert_metadata(database, input_manifest_version_key,
-                    std::to_string(manifest.version));
-    insert_input_manifest(database, manifest);
-    for (const auto &record : records) {
-        insert(record);
-    }
-    transaction.commit();
-}
-
-void DefinitionStorage::replace_translation_unit_artifacts(
-    const IndexInputManifest &manifest,
-    const std::vector<TranslationUnitArtifact> &artifacts) {
-    implementation_->require_writable("replace translation-unit artifacts");
-    validate_input_manifest_for_write(manifest,
-                                      "replace translation-unit artifacts");
-    validate_translation_unit_artifacts(
-        manifest, artifacts, "replace translation-unit artifacts");
-
-    auto transaction = begin_transaction();
-    auto *database = implementation_->database();
-    execute(database, "DELETE FROM translation_units",
-            "remove stale reusable translation-unit inputs");
-    execute(database,
-            "DELETE FROM metadata WHERE key = 'input_manifest_version'",
-            "remove stale reusable input version");
-    insert_metadata(database, input_manifest_version_key,
-                    std::to_string(manifest.version));
-    insert_input_manifest(database, manifest);
-    for (const auto &artifact : artifacts) {
+                    std::to_string(generation.manifest.version));
+    insert_input_manifest(database, generation.manifest);
+    for (const auto &artifact : generation.translation_units) {
         insert_translation_unit_artifact(database, artifact);
+    }
+    for (const auto &record : generation.definitions) {
+        insert(record);
     }
     transaction.commit();
 }

@@ -54,6 +54,16 @@ struct TranslationUnitArtifact {
     }
 };
 
+// Every part of one complete, searchable generation. Storage validates and
+// replaces these values together so raw reusable inputs cannot disagree with
+// the derived search records or identity metadata.
+struct CompleteIndexGeneration {
+    IndexIdentity identity;
+    IndexInputManifest manifest;
+    std::vector<TranslationUnitArtifact> translation_units;
+    std::vector<DefinitionRecord> definitions;
+};
+
 class StorageError : public std::runtime_error {
 public:
     StorageError(int code, const std::string &message);
@@ -105,23 +115,11 @@ public:
 
     // Low-level operations retained for focused storage use and tests. Normal
     // indexing should use replace_index() so records cannot become visible
-    // without their identity metadata.
+    // without their complete reusable inputs and identity metadata.
     StorageTransaction begin_transaction();
     void insert(const DefinitionRecord &record);
-    // Replaces definitions, manifest, and index identity in one transaction.
-    // This Session 2 interface deletes any raw artifacts already stored; do
-    // not compose it with replace_translation_unit_artifacts(). Session 3
-    // replaces both interfaces with one complete-generation write.
-    void replace_index(const std::vector<DefinitionRecord> &records,
-                       const IndexIdentity &identity,
-                       const IndexInputManifest &manifest);
-    // Replaces the reusable command manifest and raw appearances together.
     // Artifacts must match manifest entries in compilation-database order.
-    // This Session 2 interface does not update merged definitions or index
-    // identity; do not compose it with replace_index().
-    void replace_translation_unit_artifacts(
-        const IndexInputManifest &manifest,
-        const std::vector<TranslationUnitArtifact> &artifacts);
+    void replace_index(const CompleteIndexGeneration &generation);
     std::vector<TranslationUnitArtifact> translation_unit_artifacts() const;
     std::vector<DefinitionRecord> definitions() const;
     // Returns the deterministic union of exact-name, identifier-token, and

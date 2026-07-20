@@ -855,7 +855,8 @@ ExtractionResult compose_extraction_results(
                 command_index, std::move(translation_unit.dependencies)});
             for (auto &definition : translation_unit.appearances) {
                 result.appearances.push_back(
-                    {translation_unit.translation_unit, std::move(definition)});
+                    {translation_unit.translation_unit, std::move(definition),
+                     command_index});
             }
             result.exclusions.insert(
                 result.exclusions.end(),

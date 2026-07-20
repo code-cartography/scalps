@@ -29,7 +29,7 @@ int main(int argc, char **argv) {
         } else {
             ++identity.ranking_configuration_version;
         }
-        storage.replace_index({}, identity, {});
+        storage.replace_index({identity, {}, {}, {}});
         return 0;
     }
 

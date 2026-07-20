@@ -209,7 +209,7 @@ int main(int argc, char **argv) {
     scalps::IndexIdentity identity;
     identity.compilation_database_hash = "sha256:scalpel-editor-ranking";
     scalps::DefinitionStorage storage(path);
-    storage.replace_index(editor_records(), identity, {});
+    storage.replace_index({identity, {}, {}, editor_records()});
 
     const auto wrap =
         scalps::search_definitions(storage, "set line wrap mode", 22);

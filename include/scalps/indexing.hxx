@@ -27,6 +27,10 @@ std::string compilation_command_hash(const CompilationCommand &command);
 IndexInputManifest make_input_manifest(
     const LoadedCompilationDatabase &database,
     const ExtractionResult &extraction);
+std::vector<TranslationUnitArtifact> make_translation_unit_artifacts(
+    const LoadedCompilationDatabase &database,
+    const ExtractionResult &extraction,
+    const IndexInputManifest &manifest);
 FreshnessResult check_index_freshness(
     const IndexIdentity &identity, const IndexInputManifest &manifest,
     const LoadedCompilationDatabase &database);
