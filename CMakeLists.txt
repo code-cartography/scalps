@@ -109,6 +109,7 @@ target_link_libraries(scalps_sqlite INTERFACE SQLite::SQLite3)
 add_library(scalps_core STATIC
     src/cli.cxx
     src/compilation_database.cxx
+    src/context.cxx
     src/definition.cxx
     src/extraction.cxx
     src/indexing.cxx
