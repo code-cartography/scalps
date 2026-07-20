@@ -1,11 +1,13 @@
 #include "scalps/storage.hxx"
 
+#include <llvm/ADT/SmallString.h>
+#include <llvm/Support/FileSystem.h>
+
 #include <sqlite3.h>
 
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
-#include <iomanip>
 #include <limits>
 #include <map>
 #include <memory>
@@ -58,28 +60,17 @@ void check(sqlite3 *database, std::string_view operation, int code) {
     }
 }
 
-std::filesystem::path make_staging_path(
+std::filesystem::path create_staging_path(
     const std::filesystem::path &destination) {
-    for (int attempt = 0; attempt < 100; ++attempt) {
-        std::uint64_t suffix = 0;
-        sqlite3_randomness(sizeof(suffix), &suffix);
-        std::ostringstream name;
-        name << destination.filename().string() << ".stage-" << std::hex
-             << std::setw(16) << std::setfill('0') << suffix;
-        const auto candidate = destination.parent_path() / name.str();
-        std::error_code error;
-        if (!std::filesystem::exists(candidate, error)) {
-            if (error) {
-                throw std::runtime_error("cannot inspect staging path '" +
-                                         candidate.string() + "': " +
-                                         error.message());
-            }
-            return candidate;
-        }
+    llvm::SmallString<256> path;
+    const auto model = destination.string() + ".stage-%%%%%%%%";
+    const auto error = llvm::sys::fs::createUniqueFile(model, path);
+    if (error) {
+        throw std::runtime_error("cannot create staging database beside '" +
+                                 destination.string() + "': " +
+                                 error.message());
     }
-    throw std::runtime_error("cannot choose a temporary staging database "
-                             "beside '" +
-                             destination.string() + "'");
+    return std::string(path);
 }
 
 void remove_database_files(const std::filesystem::path &path) noexcept {
@@ -110,9 +101,7 @@ void copy_database_snapshot(const std::filesystem::path &source,
     sqlite3 *raw_destination = nullptr;
     const auto destination_text = destination.string();
     code = sqlite3_open_v2(destination_text.c_str(), &raw_destination,
-                          SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE |
-                              SQLITE_OPEN_EXCLUSIVE,
-                          nullptr);
+                          SQLITE_OPEN_READWRITE, nullptr);
     destination_database.reset(raw_destination);
     if (code != SQLITE_OK) {
         throw_error(destination_database.get(),
@@ -2079,7 +2068,7 @@ StagedIndex::StagedIndex(std::filesystem::path path)
 StagedIndex StagedIndex::clone(const std::filesystem::path &source,
                                const std::filesystem::path &destination,
                                const IndexIdentity &expected_identity) {
-    const auto staging_path = make_staging_path(destination);
+    const auto staging_path = create_staging_path(destination);
     try {
         copy_database_snapshot(source, staging_path);
         StagedIndex staged(staging_path);
@@ -2256,9 +2245,14 @@ void StagedIndex::apply_translation_unit_replacements(
     auto *database = storage().implementation_->database();
     execute(database, "DELETE FROM translation_units",
             "remove staged translation-unit inputs");
-    execute(database,
-            "DELETE FROM metadata WHERE key = 'input_manifest_version'",
-            "remove staged input manifest version");
+    auto remove_manifest_version =
+        prepare(database, "DELETE FROM metadata WHERE key = ?",
+                "prepare staged input manifest version removal");
+    bind_text(database, remove_manifest_version.get(), 1,
+              input_manifest_version_key,
+              "bind staged input manifest version key");
+    expect_done(database, remove_manifest_version.get(),
+                "remove staged input manifest version");
     insert_metadata(database, input_manifest_version_key,
                     std::to_string(new_manifest.version));
     insert_input_manifest(database, new_manifest);
