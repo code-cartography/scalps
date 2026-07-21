@@ -332,11 +332,10 @@ void test_freshness_check(const fs::path &directory) {
     write_file(header, "struct Editor { int mode; };\n");
     const auto stale =
         scalps::check_index_freshness(identity, manifest, database);
+    const std::vector<scalps::AffectedTranslationUnit> expected_affected{
+        {"editor.cxx", manifest.translation_units.front().command_hash}};
     expect(stale.freshness == scalps::IndexFreshness::stale &&
-               stale.affected_translation_units ==
-                   std::vector<scalps::AffectedTranslationUnit>{
-                       {"editor.cxx",
-                        manifest.translation_units.front().command_hash}} &&
+               stale.affected_translation_units == expected_affected &&
                stale.reasons.size() == 1 &&
                stale.reasons.front().kind ==
                    scalps::InvalidationReasonKind::dependency_changed,
@@ -539,10 +538,10 @@ void test_distinct_commands_for_one_source(const fs::path &directory) {
     identity.compilation_database_hash = "sha256:test";
     const auto freshness =
         scalps::check_index_freshness(identity, manifest, database);
+    const std::vector<scalps::AffectedTranslationUnit> expected_affected{
+        command_identity(new_changed)};
     expect(freshness.freshness == scalps::IndexFreshness::stale &&
-               freshness.affected_translation_units ==
-                   std::vector<scalps::AffectedTranslationUnit>{
-                       command_identity(new_changed)} &&
+               freshness.affected_translation_units == expected_affected &&
                freshness.reasons.size() == 1 &&
                freshness.reasons.front().kind ==
                    scalps::InvalidationReasonKind::command_changed,
@@ -555,14 +554,13 @@ void test_distinct_commands_for_one_source(const fs::path &directory) {
     prior.manifest = manifest;
     const auto plan =
         scalps::make_index_update_plan(prior, database, freshness);
+    const std::vector<scalps::TranslationUnitIdentity> expected_reusable{
+        command_identity(retained)};
+    const std::vector<scalps::ChangedTranslationUnit> expected_changed{
+        {command_identity(old_changed), command_identity(new_changed)}};
     expect(plan.kind == scalps::IndexUpdateKind::incremental &&
-               plan.incremental.reusable ==
-               std::vector<scalps::TranslationUnitIdentity>{
-                   command_identity(retained)} &&
-               plan.incremental.changed ==
-                   std::vector<scalps::ChangedTranslationUnit>{
-                       {command_identity(old_changed),
-                        command_identity(new_changed)}},
+               plan.incremental.reusable == expected_reusable &&
+               plan.incremental.changed == expected_changed,
            "distinct commands for one source remain separate plan entries");
 }
 
@@ -658,20 +656,19 @@ void test_update_decisions(const fs::path &directory) {
         mixed_prior.identity, mixed_prior.manifest, mixed_database);
     const auto mixed_update = scalps::make_index_update_plan(
         mixed_prior, mixed_database, mixed_freshness);
+    const std::vector<scalps::TranslationUnitIdentity> expected_reusable{
+        command_identity(reusable)};
+    const std::vector<scalps::ChangedTranslationUnit> expected_changed{
+        {command_identity(old_changed), command_identity(new_changed)}};
+    const std::vector<scalps::TranslationUnitIdentity> expected_removed{
+        command_identity(removed)};
+    const std::vector<scalps::TranslationUnitIdentity> expected_added{
+        command_identity(added)};
     expect(mixed_update.kind == scalps::IndexUpdateKind::incremental &&
-               mixed_update.incremental.reusable ==
-                   std::vector<scalps::TranslationUnitIdentity>{
-                       command_identity(reusable)} &&
-               mixed_update.incremental.changed ==
-                   std::vector<scalps::ChangedTranslationUnit>{
-                       {command_identity(old_changed),
-                        command_identity(new_changed)}} &&
-               mixed_update.incremental.removed ==
-                   std::vector<scalps::TranslationUnitIdentity>{
-                       command_identity(removed)} &&
-               mixed_update.incremental.added ==
-                   std::vector<scalps::TranslationUnitIdentity>{
-                       command_identity(added)},
+               mixed_update.incremental.reusable == expected_reusable &&
+               mixed_update.incremental.changed == expected_changed &&
+               mixed_update.incremental.removed == expected_removed &&
+               mixed_update.incremental.added == expected_added,
            "the planner carries mixed command changes into an incremental "
            "update");
 }

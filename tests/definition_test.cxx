@@ -57,6 +57,7 @@ scalps::DefinitionRecord make_record() {
         {},
         {"fixture::Editor::wrap_mode_"},
         {"int"},
+        {},
     };
 }
 
