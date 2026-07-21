@@ -12,15 +12,16 @@ scalps runs locally and does not require a model or remote service. It is experi
 
 ## Requirements
 
-- openSUSE Leap 16.0.
+Releases are built and tested on openSUSE Leap 16 x86-64 with official distribution packages. Other compatible configurations may build and run scalps, but they are not regularly tested or maintained by the project.
+
 - A C++ project with a usable `compile_commands.json` compilation database.
 - CMake 3.20 or newer.
-- GCC 15 with C++17 support.
+- A compiler with C++17 support.
 - LLVM and Clang 19.1.x development files, including Clang's builtin headers.
 - JsonCpp 1.9.6 development files (`jsoncpp-devel` on openSUSE; the installed executable uses the matching runtime library).
 - SQLite 3.35 or newer with FTS5 support and development files.
 
-These are the currently supported versions, not a portability claim. See the [supported-environment policy](docs/support.md) for the compatibility and upgrade policy.
+These are the current build requirements. See the [supported-environment policy](docs/support.md) for the tested configuration and maintenance policy.
 
 ## Build
 

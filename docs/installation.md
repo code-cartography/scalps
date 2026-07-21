@@ -1,10 +1,10 @@
 # Installation
 
-scalps supports a user-local installation and an openSUSE RPM installation. Direct system-wide installation with CMake is not supported because files installed that way are not owned by Zypper.
+The documented installation choices are a user-local CMake installation and an openSUSE RPM. Other compatible configurations may use the CMake installation, but the project does not maintain instructions for their system package managers. Direct system-wide installation with CMake is not recommended because those files are not owned by a system package manager.
 
 ## Build prerequisites
 
-Install the supported build environment on openSUSE Leap 16:
+Install the release-tested build environment on openSUSE Leap 16:
 
 ```sh
 sudo zypper install cmake gcc-c++ llvm19-devel clang19-devel jsoncpp-devel sqlite3-devel

@@ -1,8 +1,8 @@
 # Supported environment
 
-The only supported build and runtime environment is openSUSE Leap 16.0 on x86-64. Other systems may work, but they are not accepted as supported combinations and CMake rejects configurations outside the versions below.
+scalps releases are built and tested on openSUSE Leap 16.0 on x86-64. This is the only configuration the maintainers commit to supporting. Other compatible operating systems and toolchains may configure, build, and run scalps, but the project does not promise to test them or fix problems limited to them.
 
-| Component | Supported version |
+| Component | Release-tested version |
 | --- | --- |
 | Operating system | openSUSE Leap 16.0 |
 | C and C++ compiler | GCC 15.x from Leap 16 |
@@ -12,13 +12,15 @@ The only supported build and runtime environment is openSUSE Leap 16.0 on x86-64
 | SQLite | 3.35 or newer from Leap 16, built with FTS5 |
 | CMake | 3.20 or newer |
 
-CMake checks the operating-system identity, GCC major version, LLVM and Clang minor version, JsonCpp version, SQLite version, FTS5 availability, and the presence of Clang's builtin headers. A failed check names the unsupported or missing component.
+The normal CMake configuration does not reject an operating system or compiler merely because it differs from the release-tested configuration. It checks the actual build requirements: C++17, LLVM and Clang 19.1.x, JsonCpp 1.9.6, SQLite 3.35 or newer with FTS5, Clang's builtin headers, and linker support for position-independent executables. A missing requirement remains a configuration error.
 
 The LLVM and Clang 19.1 coupling is intentional and temporary. scalps links to Clang's C++ interface and uses its builtin headers, so a new LLVM or Clang minor version is not treated as an automatic compatible upgrade.
 
-## Version upgrade process
+Reports and portability changes from other configurations are welcome when they preserve the release-tested build, but acceptance does not add that configuration to the project's maintenance commitment.
 
-An environment-version change requires all of the following in one change:
+## Tested-environment and dependency changes
+
+A change to the release-tested environment or a required dependency requires all of the following in one change:
 
 1. Update the CMake version checks and package diagnostics.
 2. Update the openSUSE RPM build requirements and verify its generated runtime dependencies.
