@@ -22,7 +22,19 @@ ctest --test-dir build --output-on-failure
 
 ## User-local installation
 
-Install into the standard user-local prefix:
+From the checkout root, `./install.sh` configures a Release build in `build/release`, builds it, and moves the executable to `$HOME/.local/bin/scalps`:
+
+```sh
+./install.sh
+```
+
+Remove that executable with:
+
+```sh
+./uninstall.sh
+```
+
+Alternatively, install into the standard user-local prefix with CMake:
 
 ```sh
 cmake --install build --prefix "$HOME/.local"
