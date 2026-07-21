@@ -32,11 +32,8 @@ definitions using deterministic structural and lexical ranking.
 %ctest
 
 %files
-%license %{_docdir}/%{name}/LICENSE
-%doc %{_docdir}/%{name}/README.md
-%doc %{_docdir}/%{name}/context.md
-%doc %{_docdir}/%{name}/machine-readable-output.md
-%doc %{_docdir}/%{name}/fixtures/search-response-v1.json
+%license LICENSE
+%doc README.md
 %{_bindir}/scalps
 
 %changelog

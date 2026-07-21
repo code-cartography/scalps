@@ -28,16 +28,12 @@ Install into the standard user-local prefix:
 cmake --install build --prefix "$HOME/.local"
 ```
 
-This installs the executable at `$HOME/.local/bin/scalps`, the README and machine-readable output specification below `$HOME/.local/share/doc/scalps`, the version 1 consumer fixture at `$HOME/.local/share/doc/scalps/fixtures/search-response-v1.json`, and the license. Add `$HOME/.local/bin` to `PATH` if the desktop or shell configuration has not already done so.
+This installs only the executable at `$HOME/.local/bin/scalps`. Add `$HOME/.local/bin` to `PATH` if the desktop or shell configuration has not already done so.
 
 Repeat the install command to upgrade an existing user-local installation. Remove this installation with:
 
 ```sh
 rm "$HOME/.local/bin/scalps"
-rm "$HOME/.local/share/doc/scalps/LICENSE" "$HOME/.local/share/doc/scalps/README.md" "$HOME/.local/share/doc/scalps/machine-readable-output.md"
-rm "$HOME/.local/share/doc/scalps/fixtures/search-response-v1.json"
-rmdir --ignore-fail-on-non-empty "$HOME/.local/share/doc/scalps/fixtures"
-rmdir --ignore-fail-on-non-empty "$HOME/.local/share/doc/scalps"
 ```
 
 These commands remove only files owned by the current scalps install. Do not remove `$HOME/.local` itself because other applications may use it.
@@ -67,4 +63,4 @@ Zypper records the package's files and shared-library dependencies. Remove it, i
 sudo zypper remove scalps
 ```
 
-The RPM includes the README, machine-readable output specification, and version 1 consumer fixture. It links to the openSUSE LLVM, Clang, JsonCpp, SQLite, and C++ runtime packages. It does not bundle copies of those libraries or Clang's builtin headers. The current `libclang-cpp19` package supplies both `libclang-cpp.so.19.1` and the builtin headers below `/usr/lib64/clang/19`.
+The RPM installs the license at `/usr/share/licenses/scalps/LICENSE` and the README at `/usr/share/doc/packages/scalps/README.md`. It links to the openSUSE LLVM, Clang, JsonCpp, SQLite, and C++ runtime packages. It does not bundle copies of those libraries or Clang's builtin headers. The current `libclang-cpp19` package supplies both `libclang-cpp.so.19.1` and the builtin headers below `/usr/lib64/clang/19`.
