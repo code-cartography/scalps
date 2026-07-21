@@ -241,7 +241,7 @@ void check_verbose_cli(const Json::Value &document,
                index["extractor_version"].isInt() &&
                index["extractor_version"].asInt() == 5 &&
                index["ranking_configuration_version"].isInt() &&
-               index["ranking_configuration_version"].asInt() == 3 &&
+               index["ranking_configuration_version"].asInt() == 4 &&
                index["compilation_database_hash"].isString() &&
                index["compilation_database_hash"].asString() ==
                    "sha256:version1-cli-fixture",

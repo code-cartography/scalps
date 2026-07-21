@@ -12,7 +12,7 @@ namespace scalps {
 class DefinitionStorage;
 struct QueryAnalysis;
 
-inline constexpr int current_ranking_configuration_version = 3;
+inline constexpr int current_ranking_configuration_version = 4;
 inline constexpr std::size_t default_search_candidate_limit = 100;
 
 // Weights for structural and lexical evidence. Penalty weights are positive
@@ -28,8 +28,10 @@ struct ScoreConfiguration {
     double unsupported_identifier_token_penalty = 2.0;
     double operation_agreement_weight = 9.0;
     double operation_disagreement_penalty = 12.0;
-    // Lexical tiers favor names, documentation, and signatures. Resolved
-    // relationships are supporting evidence; bodies and paths are incidental.
+    // Lexical weights are upper bounds after BM25 strength is saturated and
+    // query coverage is applied. Names, documentation, and signatures are the
+    // strongest tiers. Resolved relationships are supporting evidence; bodies
+    // and paths are incidental.
     double lexical_names_weight = 6.0;
     double lexical_documentation_weight = 4.0;
     double lexical_signature_weight = 3.0;

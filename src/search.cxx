@@ -129,6 +129,10 @@ double field_coverage(const QueryAnalysis &query,
     return distinct_query_coverage(query, tokens);
 }
 
+double bounded_lexical_strength(double strength) {
+    return strength > 0.0 ? strength / (1.0 + strength) : 0.0;
+}
+
 } // namespace
 
 double LexicalMatchValues::total() const {
@@ -218,28 +222,32 @@ LexicalFieldScore score_lexical_fields(
     const auto &definition = candidate.definition;
     LexicalFieldScore score;
     score.names =
-        match.names * configuration.lexical_names_weight *
+        bounded_lexical_strength(match.names) *
+        configuration.lexical_names_weight *
         field_coverage(query,
                        std::vector<std::string>{definition.qualified_name,
                                                 definition.unqualified_name});
-    score.documentation = match.documentation *
+    score.documentation = bounded_lexical_strength(match.documentation) *
                           configuration.lexical_documentation_weight *
                           field_coverage(query, definition.documentation);
-    score.signature = match.signature * configuration.lexical_signature_weight *
+    score.signature = bounded_lexical_strength(match.signature) *
+                      configuration.lexical_signature_weight *
                       field_coverage(query, definition.signature);
-    score.direct_calls = match.direct_calls *
+    score.direct_calls = bounded_lexical_strength(match.direct_calls) *
                          configuration.lexical_direct_calls_weight *
                          field_coverage(query, definition.direct_calls);
     score.referenced_fields =
-        match.referenced_fields *
+        bounded_lexical_strength(match.referenced_fields) *
         configuration.lexical_referenced_fields_weight *
         field_coverage(query, definition.referenced_fields);
-    score.referenced_types = match.referenced_types *
+    score.referenced_types = bounded_lexical_strength(match.referenced_types) *
                              configuration.lexical_referenced_types_weight *
                              field_coverage(query, definition.referenced_types);
-    score.body = match.body * configuration.lexical_body_weight *
+    score.body = bounded_lexical_strength(match.body) *
+                 configuration.lexical_body_weight *
                  field_coverage(query, definition.body);
-    score.path = match.path * configuration.lexical_path_weight *
+    score.path = bounded_lexical_strength(match.path) *
+                 configuration.lexical_path_weight *
                  field_coverage(query, definition.source_range.file);
     return score;
 }
