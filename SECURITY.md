@@ -1,6 +1,6 @@
 # Security policy
 
-Report suspected vulnerabilities through [GitHub private vulnerability reporting](https://github.com/SuperCollaboration/scalps/security/advisories/new). Do not open a public issue for a vulnerability or include sensitive details in an ordinary bug report.
+Report suspected vulnerabilities through [GitHub private vulnerability reporting](https://github.com/code-cartography/scalps/security/advisories/new). Do not open a public issue for a vulnerability or include sensitive details in an ordinary bug report.
 
 Include the affected scalps version or commit, openSUSE Leap version, reproduction steps, expected impact, and any known workaround. Avoid attaching proprietary source code, compilation databases, indexes, credentials, or private paths unless the maintainers request them through the private report.
 

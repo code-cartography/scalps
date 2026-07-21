@@ -1,9 +1,5 @@
 # Roadmap
 
-## Prepare repository for publication on Github
-
-...
-
 ## Potential future enhancements 
 
 Current scalps roughly works like this:

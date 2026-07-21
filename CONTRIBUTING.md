@@ -1,6 +1,10 @@
 # Contributing
 
-scalps is an experimental C++ definition search tool. Contributions should preserve accurate source ranges, complete and recoverable index replacement, explainable ranking, and deterministic results.
+scalps is a C++ definition search tool. Contributions should preserve accurate source ranges, complete and recoverable index replacement, explainable ranking, and deterministic results.
+
+## The Golden Rule of Contribution
+
+A human should always build and manually test changes before submitting a PR.
 
 ## Build prerequisites
 
@@ -50,7 +54,7 @@ An incomplete extraction or failed database operation must not replace a prior u
 
 ## Reporting a useful search problem
 
-Open ordinary bug, indexing, and ranking reports in the planned [GitHub issue tracker](https://github.com/SuperCollaboration/scalps/issues). Follow the [security policy](SECURITY.md) instead when a report could describe a vulnerability.
+Open ordinary bug, indexing, and ranking reports in the [GitHub issue tracker](https://github.com/code-cartography/scalps/issues). Follow the [security policy](SECURITY.md) instead when a report could describe a vulnerability.
 
 Include the following information when describing a ranking or indexing problem:
 

@@ -50,15 +50,15 @@ To build the current package from a committed checkout:
 
 ```sh
 mkdir -p "$HOME/rpmbuild/SOURCES"
-git archive --format=tar.gz --prefix=scalps-0.1.0/ \
-    --output="$HOME/rpmbuild/SOURCES/scalps-0.1.0.tar.gz" HEAD
+git archive --format=tar.gz --prefix=scalps-1.0.0/ \
+    --output="$HOME/rpmbuild/SOURCES/scalps-1.0.0.tar.gz" HEAD
 rpmbuild -ba packaging/opensuse/scalps.spec
 ```
 
 Install the resulting local package through Zypper:
 
 ```sh
-sudo zypper install "$HOME"/rpmbuild/RPMS/*/scalps-0.1.0-*.rpm
+sudo zypper install "$HOME"/rpmbuild/RPMS/*/scalps-1.0.0-*.rpm
 ```
 
 Zypper records the package's files and shared-library dependencies. Remove it, including `/usr/bin/scalps`, with:
@@ -68,5 +68,3 @@ sudo zypper remove scalps
 ```
 
 The RPM includes the README, machine-readable output specification, and version 1 consumer fixture. It links to the openSUSE LLVM, Clang, JsonCpp, SQLite, and C++ runtime packages. It does not bundle copies of those libraries or Clang's builtin headers. The current `libclang-cpp19` package supplies both `libclang-cpp.so.19.1` and the builtin headers below `/usr/lib64/clang/19`.
-
-There is no published openSUSE Build Service repository yet. Publishing and repository enrollment belong to the first public release.

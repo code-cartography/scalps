@@ -4,11 +4,13 @@ scalps is a local C++ definition search tool. It incrementally indexes functions
 
 ## Why use it?
 
-Ordinary text search is excellent when you know the spelling you need. Search becomes harder when you know the operation but not its exact name, or when a subsystem contains many similar symbols such as `SetWrapMode`, `GetWrapMode`, and `SetWrapIndentMode`.
+Normally, coding agents start a session by groping their way around the repository with `grep`, and then use `sed` to look at best-guess slices of code. Semantic search tools like `grepai` are supposed to help with that, but in practice they produce inconsistent results that might end up just adding more noise.
 
-scalps searches definitions rather than arbitrary text windows. It uses C++ identifier structure, operation words, signatures, documentation, resolved relationships, bodies, and paths to distinguish nearby candidates. Every result includes an exact source range; verbose output includes the score contributions that put it there.
+scalps searches definitions rather than arbitrary text windows. It uses C++ identifier structure, operation words, signatures, documentation, resolved relationships, bodies, and paths to distinguish nearby candidates.
 
-scalps runs locally and does not require a model or remote service. It is experimental and currently supports C++ function and method definitions. Indexing plans no-op, selective, or clean full updates and publishes only a complete validated generation when an update is needed.
+`scalps search` returns a ranked list of functions and their exact line span. From there you can use `scalps context` to see the whole function and comment, and optionally the functions on either side for extra context.
+
+scalps runs locally and does not require a model or remote service. It currently supports C++ function and method definitions. Indexing plans no-op, selective, or clean full updates and publishes only a complete validated generation when an update is needed.
 
 ## Requirements
 
@@ -180,8 +182,6 @@ Use `scalps --help` for the complete command syntax and exit-status summary.
 - There is no editor integration, interactive interface, remote service, or learned retrieval.
 - Index storage is versioned. After extractor, schema, or ranking changes, an older index may be rejected and must be rebuilt.
 
-Machine-readable output and other project gaps are staged in the [roadmap](docs/roadmap.md).
-
 ## Documentation
 
 - [Indexing and index lifecycle](docs/indexing.md)
@@ -197,7 +197,7 @@ Machine-readable output and other project gaps are staged in the [roadmap](docs/
 
 ## Support
 
-Report ordinary bugs, indexing failures, and ranking problems in the planned [GitHub issue tracker](https://github.com/SuperCollaboration/scalps/issues). The [contribution guide](CONTRIBUTING.md) lists the information needed for a useful report. Report suspected vulnerabilities privately according to the [security policy](SECURITY.md).
+Report ordinary bugs, indexing failures, and ranking problems in the [GitHub issue tracker](https://github.com/code-cartography/scalps/issues). The [contribution guide](CONTRIBUTING.md) lists the information needed for a useful report. Report suspected vulnerabilities privately according to the [security policy](SECURITY.md).
 
 ## License
 
