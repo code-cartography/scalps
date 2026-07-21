@@ -133,16 +133,6 @@ install(
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
     COMPONENT Runtime
 )
-install(
-    FILES LICENSE README.md docs/context.md docs/machine-readable-output.md
-    DESTINATION "${CMAKE_INSTALL_DOCDIR}"
-    COMPONENT Runtime
-)
-install(
-    FILES docs/fixtures/search-response-v1.json
-    DESTINATION "${CMAKE_INSTALL_DOCDIR}/fixtures"
-    COMPONENT Runtime
-)
 
 if(BUILD_TESTING)
     add_subdirectory(tests)

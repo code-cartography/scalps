@@ -1,5 +1,5 @@
-foreach(required_variable IN ITEMS BUILD_DIRECTORY INSTALL_BINDIR INSTALL_DOCDIR
-                                   OBJDUMP CXX_COMPILER PROJECT_VERSION
+foreach(required_variable IN ITEMS BUILD_DIRECTORY INSTALL_BINDIR OBJDUMP
+                                   CXX_COMPILER PROJECT_VERSION
                                    TEST_DIRECTORY)
     if(NOT DEFINED ${required_variable})
         message(FATAL_ERROR "${required_variable} is required")
@@ -29,26 +29,16 @@ if(NOT install_result EQUAL 0)
 endif()
 
 set(executable "${prefix}/${INSTALL_BINDIR}/scalps")
-set(license "${prefix}/${INSTALL_DOCDIR}/LICENSE")
-set(readme "${prefix}/${INSTALL_DOCDIR}/README.md")
-set(output_specification
-    "${prefix}/${INSTALL_DOCDIR}/machine-readable-output.md")
-set(context_document "${prefix}/${INSTALL_DOCDIR}/context.md")
-set(consumer_fixture
-    "${prefix}/${INSTALL_DOCDIR}/fixtures/search-response-v1.json")
 if(NOT EXISTS "${executable}")
     message(FATAL_ERROR "installed executable does not exist: ${executable}")
 endif()
-if(NOT EXISTS "${license}")
-    message(FATAL_ERROR "installed license does not exist: ${license}")
+file(GLOB_RECURSE installed_files LIST_DIRECTORIES FALSE "${prefix}/*")
+list(LENGTH installed_files installed_file_count)
+if(NOT installed_file_count EQUAL 1 OR
+   NOT "${installed_files}" STREQUAL "${executable}")
+    message(FATAL_ERROR
+        "temporary-prefix install did not contain only the executable: ${installed_files}")
 endif()
-foreach(document IN ITEMS "${readme}" "${context_document}"
-                          "${output_specification}"
-                          "${consumer_fixture}")
-    if(NOT EXISTS "${document}")
-        message(FATAL_ERROR "installed documentation does not exist: ${document}")
-    endif()
-endforeach()
 
 execute_process(
     COMMAND "${OBJDUMP}" -p "${executable}"
@@ -60,14 +50,6 @@ if(NOT dependencies_result EQUAL 0 OR
    NOT dependencies_output MATCHES "NEEDED[ \t]+libjsoncpp\\.so")
     message(FATAL_ERROR
         "installed executable does not declare its JsonCpp runtime dependency:\n${dependencies_output}${dependencies_error}")
-endif()
-
-file(READ "${consumer_fixture}" fixture_document)
-string(JSON fixture_schema ERROR_VARIABLE fixture_error GET
-    "${fixture_document}" schema_version)
-if(NOT fixture_error STREQUAL "NOTFOUND" OR NOT fixture_schema EQUAL 1)
-    message(FATAL_ERROR
-        "installed consumer fixture is not a version 1 JSON document: ${fixture_error}")
 endif()
 
 execute_process(
