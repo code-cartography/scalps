@@ -91,7 +91,7 @@ contribution:
 
 ```text
 1. Scintilla::Internal::Editor::SetWrapMode  method  scintilla/src/EditorWrapping.cxx:48-55
-   score 31.56: identifier coverage 15.00, ordered identifier coverage 1.50, operation agreement 9.00, signature 3.64, referenced types 2.42
+   score 27.23: identifier coverage 15.00, ordered identifier coverage 1.50, operation agreement 9.00, documentation 0.77, signature 0.58, referenced types 0.38
 ```
 
 The explanation makes it possible to see whether a result won through its name,
@@ -122,7 +122,7 @@ scalps search --format json --limit 1 "set line wrap mode"
 ```
 
 ```json
-{"query":"set line wrap mode","results":[{"kind":"method","qualified_name":"Scintilla::Internal::Editor::SetWrapMode","range":{"begin":{"column":1,"line":48},"end":{"column":2,"line":56},"file":"scintilla/src/EditorWrapping.cxx"},"rank":1}],"schema_version":1}
+{"query":"set line wrap mode","results":[{"kind":"method","qualified_name":"Scintilla::Internal::Editor::SetWrapMode","range":{"begin":{"column":1,"line":48},"end":{"column":2,"line":55},"file":"scintilla/src/EditorWrapping.cxx"},"rank":1}],"schema_version":1}
 ```
 
 A successful JSON search writes one complete document followed by one newline to standard output, including an empty `results` array when nothing matches. Diagnostics use standard error, and a failed search leaves standard output empty. Search returns 0 for success and 2 for argument, index, storage, or search failures, matching human search mode.
@@ -161,7 +161,7 @@ Candidate generation takes the deterministic union of exact qualified or unquali
 
 The strongest structural evidence comes from the unqualified symbol name. The ranker rewards query-token coverage and order, penalizes extra symbol-name tokens, treats namespace and class matches as weaker evidence, rewards operation agreement, and applies a decisive penalty to explicit operation conflicts such as query `set` versus symbol `GetWrapMode`.
 
-Lexical evidence is weighted by field: names, documentation, and signatures are stronger than resolved relationships, while bodies and paths are supporting evidence. Each field's BM25 contribution is scaled by the fraction of distinct query tokens that field matched, preventing a strong one-token match from overwhelming fuller structural coverage.
+Lexical evidence is weighted by field: names, documentation, and signatures are stronger than resolved relationships, while bodies and paths are supporting evidence. Each field's BM25 strength is bounded and scaled by the fraction of distinct query tokens that field matched, preventing a rare or short lexical match from overwhelming fuller structural coverage.
 
 Equal totals are ordered by stable definition identity, so the same index and query produce the same result order. See [Ranking](docs/ranking.md) for the complete scoring pipeline and current configuration.
 

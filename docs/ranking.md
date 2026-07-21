@@ -1,6 +1,6 @@
 # Ranking
 
-scalps ranks complete C++ definitions with a deterministic combination of structural symbol evidence and field-aware lexical evidence. This document describes query analysis, candidate generation, scoring, and stable ordering for ranking configuration version 3.
+scalps ranks complete C++ definitions with a deterministic combination of structural symbol evidence and field-aware lexical evidence. This document describes query analysis, candidate generation, scoring, and stable ordering for ranking configuration version 4.
 
 ## Query analysis
 
@@ -54,9 +54,9 @@ Operation evidence is added only when both the query and symbol have a recognize
 
 ## Lexical field score
 
-SQLite returns a BM25 strength for each stored FTS field. scalps converts the better, more-negative SQLite BM25 values into positive strengths, applies a field weight, and multiplies that contribution by the fraction of distinct query tokens present in that field.
+SQLite returns a BM25 strength for each stored FTS field. scalps converts the better, more-negative SQLite BM25 values into positive strengths and bounds each strength `s` as `s / (1 + s)`. It then applies the field weight and multiplies the contribution by the fraction of distinct query tokens present in that field.
 
-The current lexical field weights are:
+The current lexical field weights are upper bounds before query coverage is applied:
 
 | Field | Weight |
 |---|---:|
@@ -69,7 +69,7 @@ The current lexical field weights are:
 | Body | 0.5 |
 | Path | 0.25 |
 
-Coverage scaling prevents a name or signature matching only one query token from dominating a definition with fuller structural coverage. Bodies and paths remain useful supporting evidence but have deliberately lower weights because their text often mentions related operations incidentally.
+Strength bounding preserves BM25 ordering while preventing corpus-dependent BM25 magnitudes from overwhelming structural name evidence. Coverage scaling prevents a field matching only one query token from receiving its full weight. Bodies and paths remain useful supporting evidence but have deliberately lower weights because their text often mentions related operations incidentally.
 
 ## Final score and ordering
 

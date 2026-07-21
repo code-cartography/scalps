@@ -18,7 +18,7 @@ A successful search writes one compact JSON object followed by one newline to st
       "range": {
         "file": "scintilla/src/EditorWrapping.cxx",
         "begin": {"line": 48, "column": 1},
-        "end": {"line": 56, "column": 2}
+        "end": {"line": 55, "column": 2}
       }
     }
   ]
@@ -39,7 +39,7 @@ The compact document is intended for ordinary editor and automation use. It cont
     "storage_schema_version": 6,
     "extractor_version": 5,
     "compilation_database_hash": "sha256:0123456789abcdef",
-    "ranking_configuration_version": 3,
+    "ranking_configuration_version": 4,
     "source_revision": "0123456789abcdef"
   },
   "results": [
@@ -51,11 +51,11 @@ The compact document is intended for ordinary editor and automation use. It cont
       "id": "definition:sha256:0123456789abcdef",
       "range": {
         "file": "scintilla/src/EditorWrapping.cxx",
-        "begin": {"line": 48, "column": 1, "byte_offset": 1836},
-        "end": {"line": 56, "column": 2, "byte_offset": 2041}
+        "begin": {"line": 48, "column": 1, "byte_offset": 1490},
+        "end": {"line": 55, "column": 2, "byte_offset": 1680}
       },
       "score": {
-        "total": 31.56,
+        "total": 27.23,
         "structural": {
           "exact_qualified_name": 0.0,
           "exact_unqualified_name": 0.0,
@@ -69,11 +69,11 @@ The compact document is intended for ordinary editor and automation use. It cont
         },
         "lexical": {
           "names": 0.0,
-          "documentation": 0.0,
-          "signature": 3.64,
+          "documentation": 0.77,
+          "signature": 0.58,
           "direct_calls": 0.0,
           "referenced_fields": 0.0,
-          "referenced_types": 2.42,
+          "referenced_types": 0.38,
           "body": 0.0,
           "path": 0.0
         }
