@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: BlueOak-1.0.0
 
 Name:           scalps
-Version:        0.1.0
+Version:        1.0.0
 Release:        0
 Summary:        Local C++ definition search tool
 License:        BlueOak-1.0.0
-URL:            https://github.com/SuperCollaboration/scalps
-Source0:        https://github.com/SuperCollaboration/%{name}/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
+URL:            https://github.com/code-cartography/scalps
+Source0:        https://github.com/code-cartography/%{name}/archive/refs/tags/%{version}.tar.gz#/%{name}-%{version}.tar.gz
 BuildRequires:  cmake >= 3.20
 BuildRequires:  gcc-c++ >= 15
 BuildRequires:  clang19-devel >= 19.1
@@ -40,5 +40,5 @@ definitions using deterministic structural and lexical ranking.
 %{_bindir}/scalps
 
 %changelog
-* Sun Jul 19 2026 SuperCollaboration <SuperCollaboration@users.noreply.github.com> - 0.1.0-0
+* Tue Jul 21 2026 code-cartography <code-cartography@users.noreply.github.com> - 1.0.0-0
 - Initial package
