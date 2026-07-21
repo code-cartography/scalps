@@ -7,26 +7,8 @@ include(CTest)
 include(GNUInstallDirs)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR
-        "scalps supports only openSUSE Leap 16; found ${CMAKE_SYSTEM_NAME}.")
-endif()
-if(NOT EXISTS "/etc/os-release")
-    message(FATAL_ERROR
-        "scalps supports only openSUSE Leap 16, but /etc/os-release is unavailable.")
-endif()
-file(READ "/etc/os-release" SCALPS_OS_RELEASE)
-if(NOT SCALPS_OS_RELEASE MATCHES "(^|\n)ID=\"?opensuse-leap\"?(\n|$)" OR
-   NOT SCALPS_OS_RELEASE MATCHES "(^|\n)VERSION_ID=\"?16\\.0\"?(\n|$)")
-    message(FATAL_ERROR
-        "scalps supports only openSUSE Leap 16; /etc/os-release does not identify that environment.")
-endif()
-if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR
-   CMAKE_CXX_COMPILER_VERSION VERSION_LESS 15 OR
-   NOT CMAKE_CXX_COMPILER_VERSION VERSION_LESS 16)
-    message(FATAL_ERROR
-        "scalps supports the openSUSE Leap 16 GCC 15 compiler; found ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}.")
-endif()
+message(STATUS
+    "scalps releases are tested on openSUSE Leap 16 with GCC 15; other compatible configurations are allowed but not maintained or tested.")
 
 option(SCALPS_STRICT_WARNINGS
     "Enable the project's warning set and treat warnings as errors"
