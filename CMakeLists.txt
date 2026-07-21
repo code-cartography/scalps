@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 # LLVM's CMake package runs C checks while configuring Clang dependencies.
-project(scalps VERSION 0.1.0 LANGUAGES C CXX)
+project(scalps VERSION 1.0.0 LANGUAGES C CXX)
 
 include(CTest)
 include(GNUInstallDirs)
