@@ -8,6 +8,12 @@ Read `README.md` for the project's purpose, supported workflow, and current limi
 
 See /.agents/skills/scalps-code-search/SKILL.md
 
+## Development
+
+If you spot a flaw or deficiency in the existing framework while implementing something, explicitly communicate its existence, rather than just working around it.
+
+Do not write code that calls into external APIs without reading the relevant source first. If you cannot access the source, stop and ask me to provide it. Do not fall back to inferring signatures, types, or behavior.
+
 ## Creating plans
 
 A roadmap phase should be broken down into sessions a coding agent will handle.
