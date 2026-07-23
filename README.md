@@ -187,7 +187,7 @@ Equal totals are ordered by stable definition identity, so the same index and qu
 
 `scalps index` returns 0 when a complete index is available, whether newly written or unchanged. It returns 1 when project command problems, failed translation units, skipped eligible definitions, or merge conflicts make the run incomplete. It returns 2 for command-line, loading, storage, or other indexing-operation failures. A nonzero result never publishes a partial replacement.
 
-Commands for source files deliberately outside the project root are reported but do not make the index incomplete. Intentional exclusions, such as fully macro-generated test definitions, are also reported separately from unexpected skips.
+Commands for source files deliberately outside the project root do not make the index incomplete. Intentional exclusions, such as fully macro-generated test definitions, are counted separately from unexpected skips. Pass `-v` or `--verbose` to `scalps index` to print warnings for these non-fatal conditions.
 
 Use `scalps --help` for the complete command syntax and exit-status summary.
 

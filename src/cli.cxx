@@ -46,7 +46,8 @@ enum class SearchOutputFormat { human, json };
 void print_help(std::ostream &output) {
     output << "Usage:\n"
               "  scalps index [--compile-commands <path>] "
-              "[--project-root <path>] [--index <path>] [--full]\n"
+              "[--project-root <path>] [--index <path>] [--full] "
+              "[-v|--verbose]\n"
               "  scalps status [--compile-commands <path>] "
               "[--project-root <path>] [--index <path>]\n"
               "  scalps search [--index <path>] [--limit <count>] "
@@ -67,6 +68,7 @@ void print_help(std::ostream &output) {
               "Index options:\n"
               "  --full  Rebuild without reusing translation-unit "
               "artifacts.\n"
+              "  -v, --verbose  Include non-fatal indexing warnings.\n"
               "  Indexing automatically reuses unaffected translation units "
               "when safe.\n"
               "  A current index reports 'Index unchanged' without "
@@ -137,12 +139,15 @@ int report_failure(std::ostream &error, std::string_view message) {
 
 void report_compilation_command_diagnostics(
     std::ostream &error,
-    const std::vector<CompilationCommandDiagnostic> &diagnostics) {
+    const std::vector<CompilationCommandDiagnostic> &diagnostics,
+    bool include_warnings = true) {
     for (const auto &diagnostic : diagnostics) {
-        const auto level =
-            diagnostic.issue == CompilationCommandIssue::external_source
-                ? "warning"
-                : "error";
+        const auto is_warning =
+            diagnostic.issue == CompilationCommandIssue::external_source;
+        if (is_warning && !include_warnings) {
+            continue;
+        }
+        const auto level = is_warning ? "warning" : "error";
         error << "scalps: " << level << ": compilation command "
               << diagnostic.command_index + 1 << " (" << diagnostic.file
               << "): " << diagnostic.message << '\n';
@@ -653,6 +658,7 @@ int run_index(const std::vector<std::string_view> &arguments,
     std::filesystem::path index{std::string(default_index)};
     std::filesystem::path project_root = working_directory;
     bool force_full = false;
+    bool verbose = false;
 
     for (std::size_t position = 0; position < arguments.size(); ++position) {
         const auto argument = arguments[position];
@@ -662,6 +668,10 @@ int run_index(const std::vector<std::string_view> &arguments,
         }
         if (argument == "--full") {
             force_full = true;
+            continue;
+        }
+        if (argument == "-v" || argument == "--verbose") {
+            verbose = true;
             continue;
         }
         if (argument == "--compile-commands") {
@@ -701,11 +711,13 @@ int run_index(const std::vector<std::string_view> &arguments,
         database = load_compilation_database(compile_commands, project_root,
                                              working_directory);
     } catch (const CompilationDatabaseError &load_error) {
-        report_compilation_command_diagnostics(error, load_error.diagnostics());
+        report_compilation_command_diagnostics(error, load_error.diagnostics(),
+                                               verbose);
         return report_failure(error, load_error.what());
     }
 
-    report_compilation_command_diagnostics(error, database.diagnostics);
+    report_compilation_command_diagnostics(error, database.diagnostics,
+                                           verbose);
     try {
         const auto prior = load_prior_index_planning_input(index_path);
         FreshnessResult freshness;
@@ -725,7 +737,10 @@ int run_index(const std::vector<std::string_view> &arguments,
                 database, update_plan.incremental, error);
             report_extraction_diagnostics(error,
                                           extracted.result.diagnostics);
-            report_extraction_exclusions(error, extracted.result.exclusions);
+            if (verbose) {
+                report_extraction_exclusions(error,
+                                             extracted.result.exclusions);
+            }
             if (extracted.result.failed_translation_units != 0 ||
                 extracted.result.skipped_definitions != 0) {
                 auto extracted_merge =
@@ -779,7 +794,9 @@ int run_index(const std::vector<std::string_view> &arguments,
                 report_extraction_progress(error, progress);
             });
         report_extraction_diagnostics(error, extraction.diagnostics);
-        report_extraction_exclusions(error, extraction.exclusions);
+        if (verbose) {
+            report_extraction_exclusions(error, extraction.exclusions);
+        }
         auto merge = merge_definitions(extraction.appearances);
         report_merge_diagnostics(error, merge.diagnostics);
 

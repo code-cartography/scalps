@@ -181,6 +181,10 @@ if(NOT output MATCHES
     "scalps index.*scalps status.*scalps search.*scalps context")
     message(FATAL_ERROR "--help does not describe all commands:\n${output}")
 endif()
+if(NOT output MATCHES
+    "-v, --verbose  Include non-fatal indexing warnings")
+    message(FATAL_ERROR "--help does not describe verbose indexing:\n${output}")
+endif()
 if(NOT output MATCHES "-v, --verbose  Include score explanations")
     message(FATAL_ERROR "--help does not describe verbose search:\n${output}")
 endif()
@@ -231,14 +235,9 @@ if(NOT error MATCHES
     "^Indexing 1/2: source.cxx\nIndexing 2/2: source_second.cxx\n")
     message(FATAL_ERROR "translation-unit progress:\n${error}")
 endif()
-if(NOT error MATCHES
-    "scalps: warning: shared.hxx:[0-9]+:[0-9]+: excluded macro-generated definition 'fixture::generatedByMacro'")
-    message(FATAL_ERROR "macro exclusion warning:\n${error}")
+if(error MATCHES "scalps: warning:")
+    message(FATAL_ERROR "default indexing warning:\n${error}")
 endif()
-string(REGEX MATCHALL "excluded macro-generated definition" macro_warnings
-    "${error}")
-list(LENGTH macro_warnings macro_warning_count)
-require_equal("${macro_warning_count}" "1" "deduplicated macro warning count")
 execute_process(
     COMMAND "${SCALPS_INDEX_INSPECT}"
         "${TEST_DIRECTORY}/.scalps/index.sqlite"
@@ -251,16 +250,31 @@ execute_process(
 require_equal("${inspect_result}" "0" "stored index inspection")
 require_equal("${inspect_error}" "" "stored index inspection stderr")
 
-run_scalps(result output error index --full)
-require_equal("${result}" "0" "forced full indexing exit status")
-if(NOT output MATCHES
-   "Index written: ${TEST_DIRECTORY}/.scalps/index.sqlite")
-    message(FATAL_ERROR "forced full indexing output:\n${output}")
-endif()
-if(NOT error MATCHES
-   "^Indexing 1/2: source.cxx\nIndexing 2/2: source_second.cxx\n")
-    message(FATAL_ERROR "forced full extraction progress:\n${error}")
-endif()
+foreach(verbose_option IN ITEMS --verbose -v)
+    run_scalps(result output error index --full "${verbose_option}")
+    require_equal("${result}" "0"
+        "${verbose_option} forced full indexing exit status")
+    if(NOT output MATCHES
+       "Index written: ${TEST_DIRECTORY}/.scalps/index.sqlite")
+        message(FATAL_ERROR
+            "${verbose_option} forced full indexing output:\n${output}")
+    endif()
+    if(NOT error MATCHES
+       "^Indexing 1/2: source.cxx\nIndexing 2/2: source_second.cxx\n")
+        message(FATAL_ERROR
+            "${verbose_option} forced full extraction progress:\n${error}")
+    endif()
+    if(NOT error MATCHES
+        "scalps: warning: shared.hxx:[0-9]+:[0-9]+: excluded macro-generated definition 'fixture::generatedByMacro'")
+        message(FATAL_ERROR
+            "${verbose_option} macro exclusion warning:\n${error}")
+    endif()
+    string(REGEX MATCHALL "excluded macro-generated definition"
+        macro_warnings "${error}")
+    list(LENGTH macro_warnings macro_warning_count)
+    require_equal("${macro_warning_count}" "1"
+        "${verbose_option} deduplicated macro warning count")
+endforeach()
 file(GLOB temporary_indexes
     "${TEST_DIRECTORY}/.scalps/index.sqlite.tmp-*")
 if(temporary_indexes)

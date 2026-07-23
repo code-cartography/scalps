@@ -7,13 +7,13 @@ This document describes how scalps chooses project definitions, builds a complet
 `scalps index` reads a compilation database, plans work against the prior complete generation, runs Clang only where required, merges repeated definitions across retained and newly extracted translation units, and replaces the SQLite index only when the complete run succeeds.
 
 ```text
-scalps index [--compile-commands <path>] [--project-root <path>] [--index <path>] [--full]
+scalps index [--compile-commands <path>] [--project-root <path>] [--index <path>] [--full] [-v|--verbose]
 scalps status [--compile-commands <path>] [--project-root <path>] [--index <path>]
 ```
 
 The compilation database defaults to `build/compile_commands.json`. `--compile-commands` accepts either that JSON file or its containing directory. The project root defaults to the current working directory, and the output index defaults to `.scalps/index.sqlite` below that directory.
 
-`--full` explicitly selects a clean rebuild and does not reuse translation-unit artifacts from an existing index. It is the stable comparison and recovery path for automatic incremental indexing.
+`--full` explicitly selects a clean rebuild and does not reuse translation-unit artifacts from an existing index. It is the stable comparison and recovery path for automatic incremental indexing. `-v` or `--verbose` prints non-fatal indexing warnings; they are hidden by default.
 
 Each compilation-database source path is resolved from its compile-command working directory. Missing files, invalid command entries, and project source files outside the selected project root are diagnosed rather than silently accepted.
 
@@ -33,7 +33,7 @@ The `Incremental work` summary reports counts for reusable, re-extracted, added,
 
 The project root is the ownership boundary for indexed source. Clang may parse compiler headers, standard-library headers, dependencies, and generated command-line inputs while processing a translation unit, but scalps records only eligible definitions written in project files.
 
-A compile command whose source file is deliberately outside the project root is reported as an external command and omitted. External commands do not make an otherwise complete project index fail. Missing, invalid, or unusable commands for project files do make indexing incomplete.
+A compile command whose source file is deliberately outside the project root is omitted. With verbose output, it is reported as an external command. External commands do not make an otherwise complete project index fail. Missing, invalid, or unusable commands for project files do make indexing incomplete.
 
 ## Indexed definitions
 
@@ -66,7 +66,7 @@ Definition identity is stable across full and incremental rebuilds: it is based 
 
 Compiler-generated declarations without a written project definition and function or member-template instantiations are outside the current index scope. They are counted separately and do not make a complete index fail.
 
-A function created entirely by a macro has no single contiguous written C++ definition range. scalps excludes it intentionally, emits one deduplicated warning at the expansion, and includes it in the macro-exclusion count. Catch-style test cases are a common example.
+A function created entirely by a macro has no single contiguous written C++ definition range. scalps excludes it intentionally and includes it in the macro-exclusion count. Verbose output emits one deduplicated warning at the expansion. Catch-style test cases are a common example.
 
 A normal written function that uses macros is still eligible. Macro-expanded type or body endpoints are accepted when Clang can map the complete definition to one contiguous project-file range.
 
@@ -86,7 +86,7 @@ Parse failures, invalid project commands, skipped eligible definitions, merge co
 - `1`: the run was incomplete because of invalid or missing project commands, translation-unit failures, skipped eligible definitions, or merge conflicts; no replacement index was committed.
 - `2`: command-line parsing, compilation-database loading, index opening, schema validation, or another indexing operation failed.
 
-Diagnostics and progress go to standard error. Work summaries, the successful index path, and `Index unchanged` go to standard output. The summary's elapsed time uses a monotonic clock and covers compilation-database loading through the completed index write. For an incomplete run, it covers work through extraction and merging before scalps decides not to write an index.
+Errors, verbose warnings, and progress go to standard error. Work summaries, the successful index path, and `Index unchanged` go to standard output. The summary's elapsed time uses a monotonic clock and covers compilation-database loading through the completed index write. For an incomplete run, it covers work through extraction and merging before scalps decides not to write an index.
 
 While extracting definitions, scalps writes the translation unit it is about to process to standard error and flushes the line immediately. The one-based position and total command count show overall progress, while the path identifies a translation unit if Clang takes unusually long to process it:
 
