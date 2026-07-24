@@ -67,7 +67,9 @@ function(build_baseline)
 endfunction()
 
 function(require_full_rebuild output error description)
-    if(output MATCHES "Incremental work:" OR
+    if(NOT output MATCHES
+       "translation units: 2 successful, 0 failed of 2" OR
+       output MATCHES "Incremental work:" OR
        NOT output MATCHES "Index written:" OR
        NOT error MATCHES "Indexing 1/2: first.cxx" OR
        NOT error MATCHES "Indexing 2/2: second.cxx" OR
@@ -123,7 +125,7 @@ foreach(case IN ITEMS previous-schema missing-manifest incompatible-manifest
     write_commands("")
     build_baseline()
     prepare_index(${case})
-    run_scalps(result output error index --project-root .)
+    run_scalps(result output error index -v --project-root .)
     require_equal("${result}" "0" "${case} recovery status")
     require_full_rebuild("${output}" "${error}" "${case} recovery")
 endforeach()
@@ -197,7 +199,7 @@ foreach(mode IN ITEMS modules pch)
         write_commands(
             ",\"-include-pch\",\"${project_directory}/shared.pch\"")
     endif()
-    run_scalps(result output error index --project-root .)
+    run_scalps(result output error index -v --project-root .)
     require_equal("${result}" "0" "unsupported ${mode} status")
     require_full_rebuild("${output}" "${error}" "unsupported ${mode}")
 endforeach()
@@ -208,7 +210,7 @@ write_commands("")
 build_baseline()
 file(APPEND "${project_directory}/first.cxx"
     "namespace fixture { int forcedFullAdded() { return 7; } }\n")
-run_scalps(result output error index --full --project-root .)
+run_scalps(result output error index --full -v --project-root .)
 require_equal("${result}" "0" "forced full status")
 require_full_rebuild("${output}" "${error}" "forced full")
 run_scalps(result output error search --limit 1 forcedFullAdded)
