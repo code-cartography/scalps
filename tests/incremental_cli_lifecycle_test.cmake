@@ -67,10 +67,11 @@ function(build_baseline)
 endfunction()
 
 function(require_full_rebuild output error description)
-    if(NOT output MATCHES "translation units: 2 successful, 0 failed of 2" OR
-       output MATCHES "Incremental work:" OR
+    if(output MATCHES "Incremental work:" OR
+       NOT output MATCHES "Index written:" OR
        NOT error MATCHES "Indexing 1/2: first.cxx" OR
-       NOT error MATCHES "Indexing 2/2: second.cxx")
+       NOT error MATCHES "Indexing 2/2: second.cxx" OR
+       NOT error MATCHES "Finalizing\\.\\.\\.")
         message(FATAL_ERROR "${description} did not rebuild fully:\n${output}\n${error}")
     endif()
 endfunction()
@@ -91,7 +92,7 @@ reset_fixture(extractor)
 write_commands("")
 build_baseline()
 prepare_index(extractor)
-run_scalps(result output error index --project-root .)
+run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "extractor change status")
 if(NOT output MATCHES "reused translation units: 0" OR
    NOT output MATCHES "re-extracted translation units: 2" OR
@@ -104,14 +105,16 @@ reset_fixture(ranking)
 write_commands("")
 build_baseline()
 prepare_index(ranking)
-run_scalps(result output error index --project-root .)
+run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "ranking change status")
 if(NOT output MATCHES "reused translation units: 2" OR
    NOT output MATCHES "re-extracted translation units: 0" OR
    NOT output MATCHES "extraction attempts: 0 successful, 0 failed of 0")
     message(FATAL_ERROR "ranking change work:\n${output}")
 endif()
-require_equal("${error}" "" "ranking change avoids extraction")
+if(NOT error MATCHES "^Finalizing\\.\\.\\.\n$")
+    message(FATAL_ERROR "ranking change progress:\n${error}")
+endif()
 
 foreach(case IN ITEMS previous-schema missing-manifest incompatible-manifest
                       corrupt-artifacts)
@@ -136,6 +139,9 @@ if(NOT output MATCHES "re-extracted translation units: 2" OR
    NOT output MATCHES "extraction attempts: 0 successful, 2 failed of 2")
     message(FATAL_ERROR "missing dependency re-extraction:\n${output}")
 endif()
+if(NOT error MATCHES "Finalizing\\.\\.\\.")
+    message(FATAL_ERROR "missing dependency finalizing:\n${error}")
+endif()
 require_old_index_searchable("missing dependency preserves index")
 
 set(scenario "response file expansion failure")
@@ -149,7 +155,8 @@ run_scalps(result output error index --project-root .)
 require_equal("${result}" "1" "response file expansion failure status")
 if(NOT output MATCHES "extraction attempts: 0 successful, 1 failed of 1" OR
    NOT error MATCHES "cannot expand response files" OR
-   NOT error MATCHES "indexing was incomplete; no index was written")
+   NOT error MATCHES "indexing was incomplete; no index was written" OR
+   NOT error MATCHES "Finalizing\\.\\.\\.")
     message(FATAL_ERROR
         "response file expansion failure result:\n${output}\n${error}")
 endif()
@@ -165,7 +172,8 @@ run_scalps(result output error index --project-root .)
 require_equal("${result}" "1" "unreadable dependency status")
 if(output MATCHES "Incremental work:" OR
    NOT output MATCHES "translation units: 0 successful, 2 failed of 2" OR
-   NOT error MATCHES "indexing was incomplete; no index was written")
+   NOT error MATCHES "indexing was incomplete; no index was written" OR
+   NOT error MATCHES "Finalizing\\.\\.\\.")
     message(FATAL_ERROR "unreadable dependency fallback:\n${output}\n${error}")
 endif()
 require_old_index_searchable("unreadable dependency preserves index")
@@ -223,7 +231,7 @@ endif()
 require_old_index_searchable("failed incremental preserves index")
 file(WRITE "${project_directory}/first.cxx"
     "namespace fixture { int retrySucceeded() { return 10; } }\n")
-run_scalps(result output error index --project-root .)
+run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "incremental retry status")
 if(NOT output MATCHES "extraction attempts: 1 successful, 0 failed of 1")
     message(FATAL_ERROR "incremental retry work:\n${output}")

@@ -175,6 +175,17 @@ function(remove_index_time output_variable input description)
     set(${output_variable} "${result}" PARENT_SCOPE)
 endfunction()
 
+function(remove_refreshed_time output_variable input description)
+    if(NOT "${input}" MATCHES
+        "Refreshed in: [0-9]+\\.[0-9][0-9] seconds\n")
+        message(FATAL_ERROR "${description} refresh time:\n${input}")
+    endif()
+    string(REGEX REPLACE
+        "Refreshed in: [0-9]+\\.[0-9][0-9] seconds\n" "" result
+        "${input}")
+    set(${output_variable} "${result}" PARENT_SCOPE)
+endfunction()
+
 run_scalps(result output error --help)
 require_equal("${result}" "0" "--help exit status")
 if(NOT output MATCHES
@@ -182,8 +193,13 @@ if(NOT output MATCHES
     message(FATAL_ERROR "--help does not describe all commands:\n${output}")
 endif()
 if(NOT output MATCHES
-    "-v, --verbose  Include non-fatal indexing warnings")
+    "-v, --verbose  Include non-fatal indexing warnings and detailed summaries")
     message(FATAL_ERROR "--help does not describe verbose indexing:\n${output}")
+endif()
+if(NOT output MATCHES
+    "Default completion reports refresh time and the index path")
+    message(FATAL_ERROR
+        "--help does not describe default index completion:\n${output}")
 endif()
 if(NOT output MATCHES "-v, --verbose  Include score explanations")
     message(FATAL_ERROR "--help does not describe verbose search:\n${output}")
@@ -227,12 +243,15 @@ require_equal("${error}" "" "--version stderr")
 
 run_scalps(result output error index)
 require_equal("${result}" "0" "index exit status")
-remove_index_time(output_without_time "${output}" "index defaults")
+remove_refreshed_time(output_without_time "${output}" "index defaults")
 require_equal("${output_without_time}"
-    "Indexing summary:\n  compilation commands: 2 accepted of 2\n  translation units: 2 successful, 0 failed of 2\n  extracted appearances: 11\n  repeated appearances: 1\n  ignored compiler-generated project definitions: 0\n  ignored project template instantiations: 0\n  excluded macro-generated definitions: 1\n  skipped project definitions: 0\n  conflicting definitions: 0\n  merged definitions: 10\nIndex written: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
+    "Index written: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
     "index defaults")
+if(output MATCHES "Indexing summary:" OR output MATCHES "Incremental work:")
+    message(FATAL_ERROR "default indexing printed a detailed report:\n${output}")
+endif()
 if(NOT error MATCHES
-    "^Indexing 1/2: source.cxx\nIndexing 2/2: source_second.cxx\n")
+    "^Indexing 1/2: source.cxx\nIndexing 2/2: source_second.cxx\nFinalizing\\.\\.\\.\n")
     message(FATAL_ERROR "translation-unit progress:\n${error}")
 endif()
 if(error MATCHES "scalps: warning:")
@@ -254,13 +273,13 @@ foreach(verbose_option IN ITEMS --verbose -v)
     run_scalps(result output error index --full "${verbose_option}")
     require_equal("${result}" "0"
         "${verbose_option} forced full indexing exit status")
-    if(NOT output MATCHES
-       "Index written: ${TEST_DIRECTORY}/.scalps/index.sqlite")
-        message(FATAL_ERROR
-            "${verbose_option} forced full indexing output:\n${output}")
-    endif()
+    remove_index_time(output_without_time "${output}"
+        "${verbose_option} forced full indexing")
+    require_equal("${output_without_time}"
+        "Indexing summary:\n  compilation commands: 2 accepted of 2\n  translation units: 2 successful, 0 failed of 2\n  extracted appearances: 11\n  repeated appearances: 1\n  ignored compiler-generated project definitions: 0\n  ignored project template instantiations: 0\n  excluded macro-generated definitions: 1\n  skipped project definitions: 0\n  conflicting definitions: 0\n  merged definitions: 10\nIndex written: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
+        "${verbose_option} forced full indexing")
     if(NOT error MATCHES
-       "^Indexing 1/2: source.cxx\nIndexing 2/2: source_second.cxx\n")
+       "^Indexing 1/2: source.cxx\nIndexing 2/2: source_second.cxx\nFinalizing\\.\\.\\.\n")
         message(FATAL_ERROR
             "${verbose_option} forced full extraction progress:\n${error}")
     endif()
@@ -288,16 +307,35 @@ require_equal("${error}" "" "fresh status stderr")
 
 run_scalps(result output error index)
 require_equal("${result}" "0" "no-op indexing exit status")
+require_equal("${output}"
+    "Index unchanged: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
+    "no-op indexing output")
+require_equal("${error}" "" "no-op indexing stderr")
+run_scalps(result output error index -v)
+require_equal("${result}" "0" "verbose no-op indexing exit status")
 if(NOT output MATCHES "reused translation units: 2" OR
    NOT output MATCHES "re-extracted translation units: 0" OR
    NOT output MATCHES "Index unchanged:")
-    message(FATAL_ERROR "no-op indexing summary:\n${output}")
+    message(FATAL_ERROR "verbose no-op indexing summary:\n${output}")
 endif()
-require_equal("${error}" "" "no-op indexing stderr")
+require_equal("${error}" "" "verbose no-op indexing stderr")
 
 file(APPEND "${TEST_DIRECTORY}/source.cxx" "// changed source input\n")
 run_scalps(result output error index)
 require_equal("${result}" "0" "incremental source indexing exit status")
+remove_refreshed_time(output_without_time "${output}"
+    "incremental source indexing")
+require_equal("${output_without_time}"
+    "Index written: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
+    "incremental source indexing")
+if(NOT error MATCHES
+   "^Indexing 1/1: source.cxx\nFinalizing\\.\\.\\.\n" OR
+   error MATCHES "source_second.cxx")
+    message(FATAL_ERROR "incremental source extraction progress:\n${error}")
+endif()
+file(APPEND "${TEST_DIRECTORY}/source.cxx" "// another source change\n")
+run_scalps(result output error index -v)
+require_equal("${result}" "0" "verbose incremental source indexing exit status")
 if(NOT output MATCHES "reused translation units: 1" OR
    NOT output MATCHES "re-extracted translation units: 1" OR
    NOT output MATCHES "added translation units: 0" OR
@@ -307,11 +345,14 @@ if(NOT output MATCHES "reused translation units: 1" OR
    NOT output MATCHES "compilation commands: 2 accepted of 2" OR
    NOT output MATCHES "translation units in complete generation: 2" OR
    NOT output MATCHES "extracted appearances: 11")
-    message(FATAL_ERROR "incremental source indexing summary:\n${output}")
+    message(FATAL_ERROR
+        "verbose incremental source indexing summary:\n${output}")
 endif()
-if(NOT error MATCHES "^Indexing 1/1: source.cxx\n" OR
+if(NOT error MATCHES
+   "^Indexing 1/1: source.cxx\nFinalizing\\.\\.\\.\n" OR
    error MATCHES "source_second.cxx")
-    message(FATAL_ERROR "incremental source extraction progress:\n${error}")
+    message(FATAL_ERROR
+        "verbose incremental source extraction progress:\n${error}")
 endif()
 run_scalps(result output error status)
 require_equal("${result}" "0" "post-incremental status exit status")
@@ -489,7 +530,8 @@ if(NOT error MATCHES
     "scalps: error: compilation command 2 \\(missing.cxx\\): translation-unit file does not exist or is not a regular file")
     message(FATAL_ERROR "missing source diagnostic:\n${error}")
 endif()
-if(NOT error MATCHES "Indexing 1/1: source.cxx")
+if(NOT error MATCHES
+    "Indexing 1/1: source.cxx\nFinalizing\\.\\.\\.\n")
     message(FATAL_ERROR "incomplete command progress:\n${error}")
 endif()
 if(NOT error MATCHES "indexing was incomplete; no index was written")
@@ -509,7 +551,8 @@ endif()
 if(NOT error MATCHES "malformed.cxx:[0-9]+:[0-9]+:")
     message(FATAL_ERROR "parse failure location:\n${error}")
 endif()
-if(NOT error MATCHES "^Indexing 1/1: malformed.cxx\n")
+if(NOT error MATCHES "^Indexing 1/1: malformed.cxx\n" OR
+   NOT error MATCHES "Finalizing\\.\\.\\.")
     message(FATAL_ERROR "parse failure progress:\n${error}")
 endif()
 execute_process(

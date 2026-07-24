@@ -113,10 +113,11 @@ use_standard_commands()
 build_baseline()
 file(APPEND "${project_directory}/first.cxx"
     "namespace fixture { int sourceEdit() { return 8; } }\n")
-run_scalps(result output error index --project-root .)
+run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "source edit exit status")
 require_incremental_counts("${output}" 1 1 0 0 "source edit")
-if(NOT error MATCHES "^Indexing 1/1: first.cxx\n" OR
+if(NOT error MATCHES
+   "^Indexing 1/1: first.cxx\nFinalizing\\.\\.\\.\n" OR
    error MATCHES "second.cxx")
     message(FATAL_ERROR "source edit extraction set:\n${error}")
 endif()
@@ -133,11 +134,12 @@ use_standard_commands()
 build_baseline()
 file(APPEND "${project_directory}/shared.hxx"
     "namespace fixture { inline int sharedAdded() { return 9; } }\n")
-run_scalps(result output error index --project-root .)
+run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "shared header edit exit status")
 require_incremental_counts("${output}" 0 2 0 0 "shared header edit")
 if(NOT error MATCHES "Indexing 1/2: first.cxx" OR
-   NOT error MATCHES "Indexing 2/2: second.cxx")
+   NOT error MATCHES "Indexing 2/2: second.cxx" OR
+   NOT error MATCHES "Finalizing\\.\\.\\.")
     message(FATAL_ERROR "shared header extraction set:\n${error}")
 endif()
 compare_with_full("shared header edit" sharedAdded firstValue)
@@ -153,10 +155,11 @@ foreach(input_kind IN ITEMS generated external)
         set(changed_input "${external_directory}/external.hxx")
     endif()
     file(APPEND "${changed_input}" "// changed ${input_kind} input\n")
-    run_scalps(result output error index --project-root .)
+    run_scalps(result output error index -v --project-root .)
     require_equal("${result}" "0" "${input_kind} input exit status")
     require_incremental_counts("${output}" 1 1 0 0 "${input_kind} input")
-    if(NOT error MATCHES "^Indexing 1/1: first.cxx\n" OR
+    if(NOT error MATCHES
+       "^Indexing 1/1: first.cxx\nFinalizing\\.\\.\\.\n" OR
        error MATCHES "second.cxx")
         message(FATAL_ERROR "${input_kind} extraction set:\n${error}")
     endif()
@@ -170,7 +173,7 @@ write_commands(
     "\"clang++\",\"-std=c++17\",\"-I${project_directory}\",\"-c\",\"second.cxx\"")
 build_baseline()
 file(APPEND "${project_directory}/options.rsp" "-DRESPONSE_CHANGED=1\n")
-run_scalps(result output error index --project-root .)
+run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "response file edit exit status")
 require_incremental_counts("${output}" 1 1 0 0 "response file edit")
 compare_with_full("response file edit" firstValue generatedValue)
@@ -184,7 +187,7 @@ set(common
 write_commands(
     "${common},\"-DMODE=2\",\"-c\",\"first.cxx\""
     "${common},\"-DMODE=1\",\"-c\",\"second.cxx\"")
-run_scalps(result output error index --project-root .)
+run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "compile option change exit status")
 require_incremental_counts("${output}" 1 1 0 0 "compile option change")
 compare_with_full("compile option change" firstValue sharedValue)
@@ -205,7 +208,7 @@ set(third
     "{\"directory\":\"${project_directory}\",\"file\":\"third.cxx\",\"arguments\":[${common},\"-DMODE=1\",\"-c\",\"third.cxx\"]}")
 file(WRITE "${project_directory}/build/compile_commands.json"
     "[${first},${second},${third}]")
-run_scalps(result output error index --project-root .)
+run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "new command exit status")
 require_incremental_counts("${output}" 2 0 1 0 "new command")
 run_scalps(result output error search --limit 1 thirdValue)
@@ -216,7 +219,7 @@ compare_with_full("new command" thirdValue firstValue)
 file(WRITE "${project_directory}/build/compile_commands.json"
     "[${first},${third}]")
 file(REMOVE "${project_directory}/second.cxx")
-run_scalps(result output error index --project-root .)
+run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "removed command exit status")
 require_incremental_counts("${output}" 2 0 0 1 "removed command")
 run_scalps(result output error search --limit 1 secondValue)
@@ -255,7 +258,7 @@ if(NOT output MATCHES "fixture::firstModeTwo")
 endif()
 file(WRITE "${project_directory}/build/compile_commands.json"
     "[${first_two},${second}]")
-run_scalps(result output error index --project-root .)
+run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "duplicate source command removal status")
 require_incremental_counts("${output}" 2 0 0 1
     "duplicate source command removal")
@@ -288,7 +291,7 @@ file(WRITE "${project_directory}/build/compile_commands.json" "[${commands}]")
 build_baseline()
 file(APPEND "${project_directory}/unit_7.cxx"
     "namespace fixture { int selectivelyExtracted() { return 77; } }\n")
-run_scalps(result output error index --project-root .)
+run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "selective extraction exit status")
 require_incremental_counts("${output}" 11 1 0 0 "selective extraction")
 if(NOT output MATCHES
@@ -300,7 +303,8 @@ endif()
 string(REGEX MATCHALL "Indexing [0-9]+/[0-9]+:"
     extraction_progress "${error}")
 list(LENGTH extraction_progress extraction_progress_count)
-if(NOT error MATCHES "(^|\n)Indexing 1/1: unit_7\\.cxx\n" OR
+if(NOT error MATCHES
+   "(^|\n)Indexing 1/1: unit_7\\.cxx\nFinalizing\\.\\.\\.\n" OR
    NOT extraction_progress_count EQUAL 1)
     message(FATAL_ERROR "selective extraction progress:\n${error}")
 endif()

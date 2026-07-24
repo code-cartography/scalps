@@ -68,14 +68,15 @@ void print_help(std::ostream &output) {
               "Index options:\n"
               "  --full  Rebuild without reusing translation-unit "
               "artifacts.\n"
-              "  -v, --verbose  Include non-fatal indexing warnings.\n"
+              "  -v, --verbose  Include non-fatal indexing warnings and "
+              "detailed summaries.\n"
               "  Indexing automatically reuses unaffected translation units "
               "when safe.\n"
               "  A current index reports 'Index unchanged' without "
               "replacing it.\n"
               "  Missing or incompatible reuse data causes a clean rebuild.\n"
-              "  Summaries report reused, re-extracted, added, and removed "
-              "work.\n"
+              "  Default completion reports refresh time and the index path; "
+              "verbose adds work and generation summaries.\n"
               "  Failed updates leave the previous complete index in place.\n"
               "\n"
               "Search options:\n"
@@ -202,6 +203,10 @@ void report_extraction_progress(std::ostream &error,
           << std::flush;
 }
 
+void report_finalizing(std::ostream &error) {
+    error << "Finalizing...\n" << std::flush;
+}
+
 void report_merge_diagnostics(std::ostream &error,
                               const std::vector<MergeDiagnostic> &diagnostics) {
     for (const auto &diagnostic : diagnostics) {
@@ -226,6 +231,12 @@ std::string format_index_duration(
     formatted.precision(2);
     formatted << std::chrono::duration<double>(duration).count();
     return formatted.str();
+}
+
+void print_index_refreshed(std::ostream &output,
+                           std::chrono::steady_clock::duration duration) {
+    output << "Refreshed in: " << format_index_duration(duration)
+           << " seconds\n";
 }
 
 void print_index_summary(std::ostream &output,
@@ -728,13 +739,17 @@ int run_index(const std::vector<std::string_view> &arguments,
         const auto update_plan =
             make_index_update_plan(prior, database, freshness, force_full);
         if (update_plan.kind == IndexUpdateKind::no_op) {
-            print_incremental_work_summary(output, update_plan.incremental);
+            if (verbose) {
+                print_incremental_work_summary(output,
+                                               update_plan.incremental);
+            }
             output << "Index unchanged: " << index_path.string() << "\n";
             return complete_status;
         }
         if (update_plan.kind == IndexUpdateKind::incremental) {
             auto extracted = extract_incremental_replacements(
                 database, update_plan.incremental, error);
+            report_finalizing(error);
             report_extraction_diagnostics(error,
                                           extracted.result.diagnostics);
             if (verbose) {
@@ -769,12 +784,15 @@ int run_index(const std::vector<std::string_view> &arguments,
             auto merge = staged.rebuild_searchable_records();
             inject_index_fault("after-derived-row-rebuild");
             report_merge_diagnostics(error, merge.diagnostics);
-            print_incremental_work_summary(output, update_plan.incremental,
-                                           &extracted.result);
-            print_incremental_generation_summary(
-                output, database, staged.storage().input_manifest(), merge,
-                std::chrono::steady_clock::now() - indexing_started);
+            const auto generation_manifest =
+                staged.storage().input_manifest();
             if (merge.conflicting_definitions != 0) {
+                print_incremental_work_summary(output,
+                                               update_plan.incremental,
+                                               &extracted.result);
+                print_incremental_generation_summary(
+                    output, database, generation_manifest, merge,
+                    std::chrono::steady_clock::now() - indexing_started);
                 error << "scalps: error: indexing was incomplete; no index "
                          "was written\n";
                 return incomplete_status;
@@ -785,6 +803,17 @@ int run_index(const std::vector<std::string_view> &arguments,
             staged.publish(index_path, identity, [] {
                 inject_index_fault("before-installation");
             });
+            const auto duration =
+                std::chrono::steady_clock::now() - indexing_started;
+            if (verbose) {
+                print_incremental_work_summary(output,
+                                               update_plan.incremental,
+                                               &extracted.result);
+                print_incremental_generation_summary(
+                    output, database, generation_manifest, merge, duration);
+            } else {
+                print_index_refreshed(output, duration);
+            }
             output << "Index written: " << index_path.string() << "\n";
             return complete_status;
         }
@@ -793,6 +822,7 @@ int run_index(const std::vector<std::string_view> &arguments,
             extract_definitions(database, [&error](const auto &progress) {
                 report_extraction_progress(error, progress);
             });
+        report_finalizing(error);
         report_extraction_diagnostics(error, extraction.diagnostics);
         if (verbose) {
             report_extraction_exclusions(error, extraction.exclusions);
@@ -839,9 +869,14 @@ int run_index(const std::vector<std::string_view> &arguments,
                                     indexing_started);
             throw;
         }
-        print_index_summary(output, database, extraction, merge,
-                            std::chrono::steady_clock::now() -
-                                indexing_started);
+        const auto duration =
+            std::chrono::steady_clock::now() - indexing_started;
+        if (verbose) {
+            print_index_summary(output, database, extraction, merge,
+                                duration);
+        } else {
+            print_index_refreshed(output, duration);
+        }
         output << "Index written: " << index_path.string() << "\n";
         return complete_status;
     } catch (const std::exception &index_error) {

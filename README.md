@@ -90,7 +90,7 @@ scalps search --index /tmp/scalpel-editor.sqlite --limit 5 "set line wrap mode"
 
 `--compile-commands` accepts either a `compile_commands.json` file or the directory containing it.
 
-`scalps index` plans the update automatically. It reports `Index unchanged` when every input is current, otherwise it reuses unaffected translation units and extracts only added, changed, or otherwise affected units. The summary reports reused, re-extracted, added, and removed translation units, followed by extraction work and the complete generation totals.
+`scalps index` plans the update automatically. It reports `Index unchanged` when every input is current, otherwise it reuses unaffected translation units and extracts only added, changed, or otherwise affected units. Default completion reports the refresh time and index path. Pass `-v` for the detailed work and generation summaries (reused, re-extracted, added, and removed translation units, extraction work, and complete generation totals).
 
 `scalps index --full` is the stable comparison and recovery switch. It requests a clean rebuild and ignores reusable translation-unit artifacts. A normal run also falls back to a clean rebuild when reuse cannot be proved safe, including a missing prior index, incompatible storage or artifact data, missing or incompatible manifest data, incomplete current commands, unreadable dependencies, and precompiled-header or module command modes whose complete inputs cannot yet be tracked.
 

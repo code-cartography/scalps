@@ -27,7 +27,7 @@ A normal indexing run matches current and stored commands by project-relative so
 
 A clean rebuild is selected for `--full`, an absent or suspect prior index, incompatible storage or artifact data, unavailable or incompatible manifest data, incomplete current compilation commands, unreadable dependencies, or freshness results that cannot support safe reuse. Precompiled-header and module options also require a clean rebuild because their complete dependency inputs are not yet recorded. An extractor-version change re-extracts every current command. A ranking-configuration-only change retains compatible raw artifacts and rebuilds the derived searchable rows.
 
-The `Incremental work` summary reports counts for reusable, re-extracted, added, and removed translation units. Re-extracted counts cover matching commands whose command or recorded inputs changed; added commands are reported separately even though they also require extraction. When extraction runs, the summary reports its attempts and appearances. The final `Indexing summary` describes the complete candidate generation, including retained work, and its elapsed time is diagnostic rather than a performance guarantee.
+With `-v` or `--verbose`, the `Incremental work` summary reports counts for reusable, re-extracted, added, and removed translation units. Re-extracted counts cover matching commands whose command or recorded inputs changed; added commands are reported separately even though they also require extraction. When extraction runs, the summary reports its attempts and appearances. The final `Indexing summary` describes the complete candidate generation, including retained work, and its elapsed time is diagnostic rather than a performance guarantee. Without verbose, a successful update prints only `Refreshed in` and `Index written`.
 
 ## Project boundary
 
@@ -86,13 +86,14 @@ Parse failures, invalid project commands, skipped eligible definitions, merge co
 - `1`: the run was incomplete because of invalid or missing project commands, translation-unit failures, skipped eligible definitions, or merge conflicts; no replacement index was committed.
 - `2`: command-line parsing, compilation-database loading, index opening, schema validation, or another indexing operation failed.
 
-Errors, verbose warnings, and progress go to standard error. Work summaries, the successful index path, and `Index unchanged` go to standard output. The summary's elapsed time uses a monotonic clock and covers compilation-database loading through the completed index write. For an incomplete run, it covers work through extraction and merging before scalps decides not to write an index.
+Errors, verbose warnings, and progress go to standard error. Default completion lines, verbose work and generation summaries, the successful index path, and `Index unchanged` go to standard output. Elapsed time uses a monotonic clock and covers compilation-database loading through the completed index write. For an incomplete run, it covers work through extraction and merging before scalps decides not to write an index.
 
-While extracting definitions, scalps writes the translation unit it is about to process to standard error and flushes the line immediately. The one-based position and total command count show overall progress, while the path identifies a translation unit if Clang takes unusually long to process it:
+While extracting definitions, scalps writes the translation unit it is about to process to standard error and flushes the line immediately. The one-based position and total command count show overall progress, while the path identifies a translation unit if Clang takes unusually long to process it. After the last unit, it reports that finalization has begun:
 
 ```text
 Indexing 1/2: src/editor.cxx
 Indexing 2/2: src/parser.cxx
+Finalizing...
 ```
 
 ## Index identity and compatibility
@@ -115,6 +116,15 @@ The command is intentionally separate from search because hashing all recorded d
 
 ## Example completion summary
 
+By default, a successful write prints only the refresh time and index path:
+
+```text
+Refreshed in: 1.27 seconds
+Index written: /work/project/.scalps/index.sqlite
+```
+
+Pass `-v` or `--verbose` for the detailed report. A full rebuild then prints:
+
 ```text
 Indexing summary:
   compilation commands: 2 accepted of 2
@@ -133,7 +143,7 @@ Index written: /work/project/.scalps/index.sqlite
 
 The counts distinguish repeated appearances and intentional exclusions from unexpected loss. A high repeated-appearance count is normal for definitions in commonly included headers.
 
-An incremental run first reports its selected work:
+An incremental run first reports its selected work under verbose mode:
 
 ```text
 Incremental work:
@@ -149,4 +159,4 @@ Incremental work:
   skipped project definitions this run: 0
 ```
 
-The `Indexing summary` printed after this block counts the full generation rather than only the extracted subset; it includes `translation units in complete generation` and the merged appearance and definition totals. A no-op prints the four planning counts followed by `Index unchanged` and does not print extraction attempts.
+The verbose `Indexing summary` printed after this block counts the full generation rather than only the extracted subset; it includes `translation units in complete generation` and the merged appearance and definition totals. A no-op reports `Index unchanged` by default; with verbose it also prints the four planning counts and does not print extraction attempts. Incomplete runs still print detailed summaries so the failure is diagnosable without requiring verbose mode.
