@@ -14,8 +14,10 @@
 #include "scalps/indexing.hxx"
 #include "scalps/compilation_database.hxx"
 #include "scalps/definition.hxx"
+#include "scalps/effective_command.hxx"
 #include "scalps/extraction.hxx"
 #include "scalps/merge.hxx"
+#include "scalps/query_driver.hxx"
 #include "scalps/search.hxx"
 #include "scalps/storage.hxx"
 
@@ -35,6 +37,55 @@ void write_file(const fs::path &path, std::string_view contents) {
     expect(output.good(), "test file can be opened");
     output << contents;
     expect(output.good(), "test file can be written");
+}
+
+void write_executable(const fs::path &path, std::string_view contents) {
+    write_file(path, contents);
+    fs::permissions(path, fs::perms::owner_all | fs::perms::group_read |
+                              fs::perms::group_exec | fs::perms::others_read |
+                              fs::perms::others_exec);
+}
+
+std::string_view g_resource_directory;
+
+scalps::TranslationUnitInput
+make_provenance(const scalps::CompilationCommand &command,
+                scalps::CompilerQueryService *query_service = nullptr) {
+    scalps::TranslationUnitInput unit;
+    unit.project_file = command.project_file;
+    const auto prepared = scalps::prepare_compilation_command(
+        command, query_service, g_resource_directory);
+    scalps::apply_command_provenance(unit, command, prepared);
+    return unit;
+}
+
+std::string shell_quote(const fs::path &path) {
+    return "'" + path.string() + "'";
+}
+
+std::string make_query_driver_script(const fs::path &log_file,
+                                     const std::string &target,
+                                     const std::vector<fs::path> &includes,
+                                     const fs::path &builtin_include) {
+    std::string script = "#!/bin/sh\n";
+    script += "printf '%s\\n' \"$0 $*\" >> " + shell_quote(log_file) + "\n";
+    script += "for arg in \"$@\"; do\n";
+    script += "  if [ \"$arg\" = '-print-file-name=include' ]; then\n";
+    script += "    printf '%s\\n' " + shell_quote(builtin_include) + "\n";
+    script += "    exit 0\n";
+    script += "  fi\n";
+    script += "done\n";
+    script += "cat <<'EOF'\n";
+    script += "Target: " + target + "\n";
+    script += "#include <...> search starts here:\n";
+    for (const auto &include : includes) {
+        script += " " + include.string() + "\n";
+    }
+    script += " " + builtin_include.string() + "\n";
+    script += "End of search list.\n";
+    script += "EOF\n";
+    script += "exit 0\n";
+    return script;
 }
 
 void test_completeness() {
@@ -542,12 +593,7 @@ void test_distinct_commands_for_one_source(const fs::path &directory) {
     const auto new_changed = test_command(directory, "same.cxx", "-DTHIRD");
     scalps::IndexInputManifest manifest;
     for (const auto *command : {&old_changed, &retained}) {
-        const auto identity = command_identity(*command);
-        scalps::TranslationUnitInput unit;
-        unit.project_file = identity.project_file;
-        unit.command_hash = identity.command_hash;
-        unit.effective_command_hash = identity.command_hash;
-        manifest.translation_units.push_back(std::move(unit));
+        manifest.translation_units.push_back(make_provenance(*command));
     }
     scalps::LoadedCompilationDatabase database;
     database.commands = {retained, new_changed};
@@ -588,12 +634,7 @@ scalps::PriorIndexPlanningInput ready_prior(
     prior.state = scalps::PriorIndexState::ready;
     prior.identity.compilation_database_hash = "sha256:test";
     for (const auto &command : commands) {
-        const auto identity = command_identity(command);
-        scalps::TranslationUnitInput unit;
-        unit.project_file = identity.project_file;
-        unit.command_hash = identity.command_hash;
-        unit.effective_command_hash = identity.command_hash;
-        prior.manifest.translation_units.push_back(std::move(unit));
+        prior.manifest.translation_units.push_back(make_provenance(command));
     }
     return prior;
 }
@@ -761,6 +802,10 @@ void test_full_rebuild_fallbacks(const fs::path &directory) {
              std::pair{
                  scalps::InvalidationReasonKind::unsupported_dependency_inputs,
                  scalps::FullRebuildReason::unsupported_dependency_inputs},
+             std::pair{scalps::InvalidationReasonKind::query_authorization_missing,
+                       scalps::FullRebuildReason::query_authorization_missing},
+             std::pair{scalps::InvalidationReasonKind::query_failed,
+                       scalps::FullRebuildReason::query_failed},
          }) {
         scalps::FreshnessResult unknown;
         unknown.freshness = scalps::IndexFreshness::unknown;
@@ -774,6 +819,125 @@ void test_full_rebuild_fallbacks(const fs::path &directory) {
     expect_fallback(ready, database, unexplained,
                     scalps::FullRebuildReason::freshness_unknown,
                     "unexplained unknown freshness requires a full rebuild");
+}
+
+void test_query_configuration_freshness(const fs::path &directory) {
+    fs::remove_all(directory);
+    fs::create_directories(directory / "include-a");
+    fs::create_directories(directory / "include-b");
+    fs::create_directories(directory / "builtin");
+    write_file(directory / "include-a/hidden.hxx", "struct HiddenA {};\n");
+    write_file(directory / "include-b/hidden.hxx", "struct HiddenB {};\n");
+    write_file(directory / "builtin/stddef.h", "typedef unsigned long size_t;\n");
+    write_file(directory / "first.cxx", "int first() { return 1; }\n");
+    write_file(directory / "second.cxx", "int second() { return 2; }\n");
+
+    const auto log = directory / "driver.log";
+    const auto driver = directory / "fake-driver";
+    write_executable(driver,
+                     make_query_driver_script(
+                         log, "x86_64-unknown-linux-gnu",
+                         {directory / "include-a"}, directory / "builtin"));
+
+    scalps::CompilationCommand first{
+        directory,
+        directory / "first.cxx",
+        "first.cxx",
+        {driver.string(), "-std=c++17", "-c", "first.cxx"},
+        {}};
+    scalps::CompilationCommand second{
+        directory,
+        directory / "second.cxx",
+        "second.cxx",
+        {driver.string(), "-std=c++17", "-c", "second.cxx"},
+        {}};
+
+    const auto patterns = std::vector<scalps::QueryDriverPattern>{
+        scalps::parse_query_driver_pattern(driver.string()),
+    };
+    scalps::CompilerQueryService service(patterns);
+    scalps::IndexInputManifest manifest;
+    manifest.translation_units.push_back(make_provenance(first, &service));
+    manifest.translation_units.push_back(make_provenance(second, &service));
+    expect(manifest.translation_units[0].query_protocol_version ==
+               scalps::compiler_query_protocol_version &&
+               !manifest.translation_units[0].query_configuration_hash.empty() &&
+               manifest.translation_units[0].query_configuration_hash ==
+                   manifest.translation_units[1].query_configuration_hash,
+           "queried units share a configuration hash for one driver result");
+
+    scalps::LoadedCompilationDatabase database;
+    database.project_root = directory;
+    database.commands = {first, second};
+    scalps::IndexIdentity identity;
+    identity.compilation_database_hash = "sha256:query-test";
+
+    const auto fresh =
+        scalps::check_index_freshness(identity, manifest, database, &service);
+    expect(fresh.freshness == scalps::IndexFreshness::fresh &&
+               fresh.reasons.empty(),
+           "unchanged query configuration remains fresh");
+
+    const auto without_auth =
+        scalps::check_index_freshness(identity, manifest, database, nullptr);
+    expect(without_auth.freshness == scalps::IndexFreshness::unknown &&
+               std::any_of(without_auth.reasons.begin(),
+                           without_auth.reasons.end(),
+                           [](const auto &reason) {
+                               return reason.kind ==
+                                      scalps::InvalidationReasonKind::
+                                          query_authorization_missing;
+                           }),
+           "a queried index without authorization has unknown freshness");
+    scalps::PriorIndexPlanningInput queried_prior;
+    queried_prior.state = scalps::PriorIndexState::ready;
+    queried_prior.identity = identity;
+    queried_prior.manifest = manifest;
+    const auto missing_auth_plan =
+        scalps::make_index_update_plan(queried_prior, database, without_auth);
+    expect(missing_auth_plan.kind == scalps::IndexUpdateKind::full_rebuild &&
+               std::find(missing_auth_plan.full_rebuild_reasons.begin(),
+                         missing_auth_plan.full_rebuild_reasons.end(),
+                         scalps::FullRebuildReason::
+                             query_authorization_missing) !=
+                   missing_auth_plan.full_rebuild_reasons.end(),
+           "missing query authorization refuses a silent unqueried rebuild");
+
+    write_executable(driver,
+                     make_query_driver_script(
+                         log, "x86_64-unknown-linux-gnu",
+                         {directory / "include-b"}, directory / "builtin"));
+    scalps::CompilerQueryService changed_service(patterns);
+    const auto stale = scalps::check_index_freshness(
+        identity, manifest, database, &changed_service);
+    expect(stale.freshness == scalps::IndexFreshness::stale &&
+               stale.affected_translation_units.size() == 2 &&
+               std::all_of(stale.reasons.begin(), stale.reasons.end(),
+                           [](const auto &reason) {
+                               return reason.kind ==
+                                      scalps::InvalidationReasonKind::
+                                          effective_command_changed;
+                           }),
+           "a changed query result invalidates every unit that shared it");
+    const auto plan =
+        scalps::make_index_update_plan(queried_prior, database, stale);
+    expect(plan.kind == scalps::IndexUpdateKind::incremental &&
+               plan.incremental.reextract.size() == 2 &&
+               plan.incremental.reusable.empty(),
+           "changed query configuration re-extracts only the affected units");
+
+    write_executable(driver, "#!/bin/sh\nexit 1\n");
+    scalps::CompilerQueryService failing_service(patterns);
+    const auto failed = scalps::check_index_freshness(
+        identity, manifest, database, &failing_service);
+    expect(failed.freshness == scalps::IndexFreshness::unknown &&
+               std::any_of(failed.reasons.begin(), failed.reasons.end(),
+                           [](const auto &reason) {
+                               return reason.kind ==
+                                      scalps::InvalidationReasonKind::
+                                          query_failed;
+                           }),
+           "a failed authorized query makes freshness unknown");
 }
 
 void test_identity(const fs::path &directory) {
@@ -818,7 +982,8 @@ void test_identity(const fs::path &directory) {
 } // namespace
 
 int main(int argc, char **argv) {
-    expect(argc == 2, "expected a test directory argument");
+    expect(argc == 3, "expected a test directory and resource directory");
+    g_resource_directory = argv[2];
     test_completeness();
     test_identifier_tokens();
     test_input_manifest_records_command_and_file_identity();
@@ -826,6 +991,8 @@ int main(int argc, char **argv) {
     test_make_translation_unit_artifacts(fs::absolute(argv[1]));
     test_exact_duplicate_translation_unit_artifacts(fs::absolute(argv[1]));
     test_freshness_check(fs::absolute(argv[1]));
+    test_query_configuration_freshness(fs::absolute(argv[1]) /
+                                       "query-freshness");
     test_duplicate_translation_unit_commands(fs::absolute(argv[1]));
     test_incremental_update_classification(fs::absolute(argv[1]));
     test_distinct_commands_for_one_source(fs::absolute(argv[1]));

@@ -81,6 +81,13 @@ enum class InvalidationReasonKind {
     dependency_unreadable,
     extractor_changed,
     ranking_configuration_changed,
+    // Recorded command matched but the prepared Clang arguments or query
+    // configuration differ from the stored generation.
+    effective_command_changed,
+    // Stored unit was queried; status/index lacks authorization to re-query.
+    query_authorization_missing,
+    // An authorized compiler query failed while checking freshness.
+    query_failed,
     current_inputs_incomplete,
     unsupported_dependency_inputs,
     manifest_unavailable,

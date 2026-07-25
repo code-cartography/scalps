@@ -49,6 +49,13 @@ enum class FullRebuildReason {
     dependency_unreadable,
     unsupported_dependency_inputs,
     freshness_unknown,
+    // Prior generation used compiler querying but the current run is not
+    // authorized to repeat it. Callers must not silently replace with an
+    // unqueried generation; an explicit full rebuild is required to disable
+    // discovery.
+    query_authorization_missing,
+    // An authorized compiler query failed; do not stage a replacement.
+    query_failed,
 };
 
 struct IndexUpdatePlan {
@@ -101,9 +108,16 @@ std::vector<TranslationUnitArtifact> make_translation_unit_artifacts(
     const LoadedCompilationDatabase &database,
     const ExtractionResult &extraction,
     const IndexInputManifest &manifest);
+// Compare the stored generation with the current compilation database.
+// When query_service is non-null, authorized drivers are re-queried so
+// effective-command and query-configuration fingerprints can be checked.
+// Query failures become unknown freshness with query_failed reasons rather
+// than throwing. Stored queried units without current authorization become
+// unknown with query_authorization_missing.
 FreshnessResult check_index_freshness(
     const IndexIdentity &identity, const IndexInputManifest &manifest,
-    const LoadedCompilationDatabase &database);
+    const LoadedCompilationDatabase &database,
+    CompilerQueryService *query_service = nullptr);
 IncrementalUpdatePlan classify_incremental_update(
     const IndexInputManifest &manifest,
     const LoadedCompilationDatabase &database,

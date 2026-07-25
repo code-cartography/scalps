@@ -203,6 +203,7 @@ add_test(
     NAME scalps_indexing
     COMMAND scalps_indexing_test
         ${CMAKE_CURRENT_BINARY_DIR}/indexing-test
+        ${SCALPS_CLANG_RESOURCE_DIRECTORY}
 )
 
 add_executable(scalps_cli_index_inspect

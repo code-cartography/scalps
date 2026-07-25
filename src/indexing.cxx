@@ -609,6 +609,13 @@ IndexUpdatePlan make_index_update_plan(
         case InvalidationReasonKind::manifest_incompatible:
             require_full_rebuild(FullRebuildReason::manifest_incompatible);
             break;
+        case InvalidationReasonKind::query_authorization_missing:
+            require_full_rebuild(
+                FullRebuildReason::query_authorization_missing);
+            break;
+        case InvalidationReasonKind::query_failed:
+            require_full_rebuild(FullRebuildReason::query_failed);
+            break;
         default:
             break;
         }
@@ -653,7 +660,8 @@ IndexUpdatePlan make_index_update_plan(
 
 FreshnessResult check_index_freshness(
     const IndexIdentity &identity, const IndexInputManifest &manifest,
-    const LoadedCompilationDatabase &database) {
+    const LoadedCompilationDatabase &database,
+    CompilerQueryService *query_service) {
     FreshnessResult result;
     std::set<std::pair<std::string, std::string>> affected;
     bool unknown = false;
@@ -666,7 +674,9 @@ FreshnessResult check_index_freshness(
             kind != InvalidationReasonKind::current_inputs_incomplete &&
             kind != InvalidationReasonKind::unsupported_dependency_inputs &&
             kind != InvalidationReasonKind::manifest_unavailable &&
-            kind != InvalidationReasonKind::manifest_incompatible) {
+            kind != InvalidationReasonKind::manifest_incompatible &&
+            kind != InvalidationReasonKind::query_authorization_missing &&
+            kind != InvalidationReasonKind::query_failed) {
             stale = true;
         }
         result.reasons.push_back({kind, std::move(translation_unit),
@@ -677,6 +687,21 @@ FreshnessResult check_index_freshness(
                                    std::string_view command_hash) {
         affected.emplace(project_file, command_hash);
     };
+
+    const auto find_command =
+        [&](const TranslationUnitIdentity &identity)
+        -> const CompilationCommand * {
+        for (const auto &command : database.commands) {
+            if (command.project_file == identity.project_file &&
+                compilation_command_hash(command) == identity.command_hash) {
+                return &command;
+            }
+        }
+        return nullptr;
+    };
+
+    const bool query_authorized =
+        query_service != nullptr && !query_service->patterns().empty();
 
     if (manifest.version == 0) {
         unknown = true;
@@ -755,6 +780,61 @@ FreshnessResult check_index_freshness(
                        "compilation command changed");
             mark_affected(current.project_file, current.command_hash);
             continue;
+        }
+
+        const bool stored_queried = stored.query_protocol_version != 0;
+        if (stored_queried && !query_authorized) {
+            unknown = true;
+            add_reason(InvalidationReasonKind::query_authorization_missing,
+                       stored.project_file, stored.resolved_driver,
+                       "stored index used compiler querying but current "
+                       "authorization is missing");
+            continue;
+        }
+
+        const auto *command = find_command(current);
+        if (command == nullptr) {
+            unknown = true;
+            add_reason(InvalidationReasonKind::current_inputs_incomplete,
+                       stored.project_file, stored.project_file,
+                       "current compilation command could not be located");
+            continue;
+        }
+
+        TranslationUnitInput current_provenance;
+        current_provenance.project_file = command->project_file;
+        try {
+            const auto prepared = prepare_compilation_command(
+                *command, query_service, SCALPS_CLANG_RESOURCE_DIRECTORY);
+            apply_command_provenance(current_provenance, *command, prepared);
+        } catch (const QueryDriverError &error) {
+            unknown = true;
+            add_reason(InvalidationReasonKind::query_failed,
+                       stored.project_file, stored.project_file, error.what());
+            continue;
+        }
+
+        if (stored_queried && current_provenance.query_protocol_version == 0) {
+            unknown = true;
+            add_reason(InvalidationReasonKind::query_authorization_missing,
+                       stored.project_file, stored.resolved_driver,
+                       "stored index used compiler querying but the current "
+                       "driver is not authorized");
+            continue;
+        }
+
+        if (current_provenance.effective_command_hash !=
+                stored.effective_command_hash ||
+            current_provenance.query_configuration_hash !=
+                stored.query_configuration_hash ||
+            current_provenance.resolved_driver != stored.resolved_driver ||
+            current_provenance.query_protocol_version !=
+                stored.query_protocol_version) {
+            add_reason(InvalidationReasonKind::effective_command_changed,
+                       stored.project_file, stored.project_file,
+                       "effective compilation command or query configuration "
+                       "changed");
+            mark_affected(current.project_file, current.command_hash);
         }
 
         for (const auto &dependency : stored.dependencies) {
