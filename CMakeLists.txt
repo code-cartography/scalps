@@ -38,16 +38,64 @@ if(NOT TARGET clang-cpp OR NOT TARGET LLVM)
 endif()
 message(STATUS "Using LLVM and Clang ${LLVM_PACKAGE_VERSION}")
 
-find_path(SCALPS_CLANG_RESOURCE_DIRECTORY
-    NAMES include/stddef.h
-    HINTS ${LLVM_LIBRARY_DIRS}
-    PATH_SUFFIXES clang/${LLVM_VERSION_MAJOR}
-    NO_DEFAULT_PATH
+set(SCALPS_CLANG_RESOURCE_DIRECTORY "" CACHE PATH
+    "Clang resource directory override; normally discovered from the Clang driver"
 )
+
 if(NOT SCALPS_CLANG_RESOURCE_DIRECTORY)
-    message(FATAL_ERROR
-        "Clang ${LLVM_VERSION_MAJOR} builtin headers were not found below the LLVM library directories.")
+    find_program(_SCALPS_CLANG_DRIVER
+        NAMES clang-${LLVM_VERSION_MAJOR} clang
+        HINTS "${LLVM_TOOLS_BINARY_DIR}"
+        NO_DEFAULT_PATH
+    )
+
+    if(NOT _SCALPS_CLANG_DRIVER)
+        find_program(_SCALPS_CLANG_DRIVER
+            NAMES clang-${LLVM_VERSION_MAJOR} clang
+        )
+    endif()
+
+    if(NOT _SCALPS_CLANG_DRIVER)
+        message(FATAL_ERROR
+            "A Clang ${LLVM_VERSION_MAJOR} driver was not found. "
+            "Install the matching Clang driver or set "
+            "SCALPS_CLANG_RESOURCE_DIRECTORY."
+        )
+    endif()
+
+    execute_process(
+        COMMAND "${_SCALPS_CLANG_DRIVER}" --print-resource-dir
+        RESULT_VARIABLE _SCALPS_CLANG_RESOURCE_RESULT
+        OUTPUT_VARIABLE _SCALPS_CLANG_RESOURCE_OUTPUT
+        ERROR_VARIABLE _SCALPS_CLANG_RESOURCE_ERROR
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_STRIP_TRAILING_WHITESPACE
+    )
+
+    if(NOT _SCALPS_CLANG_RESOURCE_RESULT EQUAL 0)
+        message(FATAL_ERROR
+            "${_SCALPS_CLANG_DRIVER} could not report its resource directory: "
+            "${_SCALPS_CLANG_RESOURCE_ERROR}"
+        )
+    endif()
+
+    file(TO_CMAKE_PATH
+        "${_SCALPS_CLANG_RESOURCE_OUTPUT}"
+        SCALPS_CLANG_RESOURCE_DIRECTORY
+    )
+    unset(_SCALPS_CLANG_DRIVER CACHE)
 endif()
+
+if(NOT EXISTS "${SCALPS_CLANG_RESOURCE_DIRECTORY}/include/stddef.h")
+    message(FATAL_ERROR
+        "The Clang resource directory does not contain include/stddef.h: "
+        "${SCALPS_CLANG_RESOURCE_DIRECTORY}"
+    )
+endif()
+
+message(STATUS
+    "Using Clang resource directory: ${SCALPS_CLANG_RESOURCE_DIRECTORY}"
+)
 
 find_package(SQLite3 3.35 QUIET)
 if(NOT SQLite3_FOUND)
