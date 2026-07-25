@@ -774,14 +774,6 @@ FreshnessResult check_index_freshness(
         }
         const auto &current = matches.current.at(
             *matches.stored_to_current[stored_index]);
-        if (!matches.exact[stored_index]) {
-            add_reason(InvalidationReasonKind::command_changed,
-                       stored.project_file, stored.project_file,
-                       "compilation command changed");
-            mark_affected(current.project_file, current.command_hash);
-            continue;
-        }
-
         const bool stored_queried = stored.query_protocol_version != 0;
         if (stored_queried && !query_authorized) {
             unknown = true;
@@ -801,20 +793,26 @@ FreshnessResult check_index_freshness(
             continue;
         }
 
-        TranslationUnitInput current_provenance;
-        current_provenance.project_file = command->project_file;
-        try {
-            const auto prepared = prepare_compilation_command(
-                *command, query_service, SCALPS_CLANG_RESOURCE_DIRECTORY);
-            apply_command_provenance(current_provenance, *command, prepared);
-        } catch (const QueryDriverError &error) {
-            unknown = true;
-            add_reason(InvalidationReasonKind::query_failed,
-                       stored.project_file, stored.project_file, error.what());
-            continue;
+        std::optional<TranslationUnitInput> current_provenance;
+        if (matches.exact[stored_index] || stored_queried) {
+            current_provenance.emplace();
+            current_provenance->project_file = command->project_file;
+            try {
+                const auto prepared = prepare_compilation_command(
+                    *command, query_service, SCALPS_CLANG_RESOURCE_DIRECTORY);
+                apply_command_provenance(*current_provenance, *command,
+                                         prepared);
+            } catch (const QueryDriverError &error) {
+                unknown = true;
+                add_reason(InvalidationReasonKind::query_failed,
+                           stored.project_file, stored.project_file,
+                           error.what());
+                continue;
+            }
         }
 
-        if (stored_queried && current_provenance.query_protocol_version == 0) {
+        if (stored_queried &&
+            current_provenance->query_protocol_version == 0) {
             unknown = true;
             add_reason(InvalidationReasonKind::query_authorization_missing,
                        stored.project_file, stored.resolved_driver,
@@ -823,12 +821,20 @@ FreshnessResult check_index_freshness(
             continue;
         }
 
-        if (current_provenance.effective_command_hash !=
+        if (!matches.exact[stored_index]) {
+            add_reason(InvalidationReasonKind::command_changed,
+                       stored.project_file, stored.project_file,
+                       "compilation command changed");
+            mark_affected(current.project_file, current.command_hash);
+            continue;
+        }
+
+        if (current_provenance->effective_command_hash !=
                 stored.effective_command_hash ||
-            current_provenance.query_configuration_hash !=
+            current_provenance->query_configuration_hash !=
                 stored.query_configuration_hash ||
-            current_provenance.resolved_driver != stored.resolved_driver ||
-            current_provenance.query_protocol_version !=
+            current_provenance->resolved_driver != stored.resolved_driver ||
+            current_provenance->query_protocol_version !=
                 stored.query_protocol_version) {
             add_reason(InvalidationReasonKind::effective_command_changed,
                        stored.project_file, stored.project_file,

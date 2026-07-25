@@ -903,6 +903,32 @@ void test_query_configuration_freshness(const fs::path &directory) {
                    missing_auth_plan.full_rebuild_reasons.end(),
            "missing query authorization refuses a silent unqueried rebuild");
 
+    auto changed_database = database;
+    changed_database.commands[0].arguments.insert(
+        changed_database.commands[0].arguments.begin() + 2, "-Wall");
+    const auto changed_without_auth = scalps::check_index_freshness(
+        identity, manifest, changed_database, nullptr);
+    expect(changed_without_auth.freshness ==
+                   scalps::IndexFreshness::unknown &&
+               std::any_of(changed_without_auth.reasons.begin(),
+                           changed_without_auth.reasons.end(),
+                           [](const auto &reason) {
+                               return reason.kind ==
+                                      scalps::InvalidationReasonKind::
+                                          query_authorization_missing;
+                           }),
+           "a changed queried command still requires query authorization");
+    const auto changed_without_auth_plan = scalps::make_index_update_plan(
+        queried_prior, changed_database, changed_without_auth);
+    expect(changed_without_auth_plan.kind ==
+                   scalps::IndexUpdateKind::full_rebuild &&
+               std::find(
+                   changed_without_auth_plan.full_rebuild_reasons.begin(),
+                   changed_without_auth_plan.full_rebuild_reasons.end(),
+                   scalps::FullRebuildReason::query_authorization_missing) !=
+                   changed_without_auth_plan.full_rebuild_reasons.end(),
+           "a changed queried command cannot become an unqueried update");
+
     write_executable(driver,
                      make_query_driver_script(
                          log, "x86_64-unknown-linux-gnu",
