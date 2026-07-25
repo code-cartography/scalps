@@ -12,32 +12,44 @@ set(project "${TEST_DIRECTORY}/project")
 set(index "${TEST_DIRECTORY}/index.sqlite")
 file(MAKE_DIRECTORY "${project}")
 
-set(install_command "${CMAKE_COMMAND}" --install "${BUILD_DIRECTORY}")
-if(NOT "${CONFIGURATION}" STREQUAL "")
-    list(APPEND install_command --config "${CONFIGURATION}")
-endif()
-list(APPEND install_command --prefix "${prefix}")
-execute_process(
-    COMMAND ${install_command}
-    RESULT_VARIABLE install_result
-    OUTPUT_VARIABLE install_output
-    ERROR_VARIABLE install_error
-)
-if(NOT install_result EQUAL 0)
-    message(FATAL_ERROR
-        "temporary-prefix install failed:\n${install_output}${install_error}")
-endif()
+# Absolute GNUInstallDirs destinations (common under Nix) ignore --prefix and
+# write outside the temporary tree. Fall back to the build-tree executable for
+# the functional checks and skip the temporary-prefix layout assertion.
+if(IS_ABSOLUTE "${INSTALL_BINDIR}")
+    set(executable "${BUILD_DIRECTORY}/scalps")
+    if(NOT EXISTS "${executable}")
+        message(FATAL_ERROR
+            "build-tree executable does not exist: ${executable}")
+    endif()
+else()
+    set(install_command "${CMAKE_COMMAND}" --install "${BUILD_DIRECTORY}")
+    if(NOT "${CONFIGURATION}" STREQUAL "")
+        list(APPEND install_command --config "${CONFIGURATION}")
+    endif()
+    list(APPEND install_command --prefix "${prefix}")
+    execute_process(
+        COMMAND ${install_command}
+        RESULT_VARIABLE install_result
+        OUTPUT_VARIABLE install_output
+        ERROR_VARIABLE install_error
+    )
+    if(NOT install_result EQUAL 0)
+        message(FATAL_ERROR
+            "temporary-prefix install failed:\n${install_output}${install_error}")
+    endif()
 
-set(executable "${prefix}/${INSTALL_BINDIR}/scalps")
-if(NOT EXISTS "${executable}")
-    message(FATAL_ERROR "installed executable does not exist: ${executable}")
-endif()
-file(GLOB_RECURSE installed_files LIST_DIRECTORIES FALSE "${prefix}/*")
-list(LENGTH installed_files installed_file_count)
-if(NOT installed_file_count EQUAL 1 OR
-   NOT "${installed_files}" STREQUAL "${executable}")
-    message(FATAL_ERROR
-        "temporary-prefix install did not contain only the executable: ${installed_files}")
+    set(executable "${prefix}/${INSTALL_BINDIR}/scalps")
+    if(NOT EXISTS "${executable}")
+        message(FATAL_ERROR
+            "installed executable does not exist: ${executable}")
+    endif()
+    file(GLOB_RECURSE installed_files LIST_DIRECTORIES FALSE "${prefix}/*")
+    list(LENGTH installed_files installed_file_count)
+    if(NOT installed_file_count EQUAL 1 OR
+       NOT "${installed_files}" STREQUAL "${executable}")
+        message(FATAL_ERROR
+            "temporary-prefix install did not contain only the executable: ${installed_files}")
+    endif()
 endif()
 
 execute_process(
