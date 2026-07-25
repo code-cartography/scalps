@@ -270,6 +270,18 @@ void test_process_bounds(const fs::path &root) {
     expect(capture.timed_out, "long-running drivers time out");
     expect(capture.exit_code != 0, "timeouts are failures");
 
+    const auto silent_sleeper = work / "silent-sleep.sh";
+    write_executable(silent_sleeper,
+                     "#!/bin/sh\n"
+                     "exec </dev/null >/dev/null 2>/dev/null\n"
+                     "exec sleep 30\n");
+    capture = scalps::run_compiler_query_process(
+        silent_sleeper, {silent_sleeper.string()}, work, 1, 1 << 20);
+    expect(capture.timed_out,
+           "drivers that close their output still time out");
+    expect(capture.exit_code != 0,
+           "timeouts after output EOF are failures");
+
     const auto noisy = work / "noisy.sh";
     write_executable(noisy,
                      "#!/bin/sh\n"

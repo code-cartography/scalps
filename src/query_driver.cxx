@@ -670,7 +670,8 @@ ProcessCapture run_compiler_query_process(
     capture.output.reserve(std::min<std::size_t>(output_limit_bytes, 4096));
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(timeout_seconds);
-    bool child_running = true;
+    bool child_reaped = false;
+    int status = 0;
 
     while (true) {
         const auto now = std::chrono::steady_clock::now();
@@ -723,6 +724,40 @@ ProcessCapture run_compiler_query_process(
                 break;
             }
             if (n == 0) {
+                close_fd(pipe_fds[0]);
+                if (timeout_seconds == 0) {
+                    break;
+                }
+                while (true) {
+                    const pid_t wait_result = waitpid(pid, &status, WNOHANG);
+                    if (wait_result == pid) {
+                        child_reaped = true;
+                        break;
+                    }
+                    if (wait_result < 0) {
+                        if (errno == EINTR) {
+                            continue;
+                        }
+                        capture.error_message =
+                            std::string("cannot wait for compiler query: ") +
+                            std::strerror(errno);
+                        break;
+                    }
+
+                    const auto wait_now = std::chrono::steady_clock::now();
+                    if (wait_now >= deadline) {
+                        capture.timed_out = true;
+                        kill(pid, SIGKILL);
+                        break;
+                    }
+                    const auto remaining =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            deadline - wait_now);
+                    const int wait_ms = static_cast<int>(
+                        std::min<std::chrono::milliseconds::rep>(
+                            remaining.count(), 10));
+                    poll(nullptr, 0, std::max(wait_ms, 1));
+                }
                 break;
             }
             const auto available =
@@ -741,18 +776,17 @@ ProcessCapture run_compiler_query_process(
 
     close_fd(pipe_fds[0]);
 
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) {
-            capture.error_message =
-                std::string("cannot wait for compiler query: ") +
-                std::strerror(errno);
-            capture.exit_code = -1;
-            return capture;
+    if (!child_reaped) {
+        while (waitpid(pid, &status, 0) < 0) {
+            if (errno != EINTR) {
+                capture.error_message =
+                    std::string("cannot wait for compiler query: ") +
+                    std::strerror(errno);
+                capture.exit_code = -1;
+                return capture;
+            }
         }
     }
-    child_running = false;
-    (void)child_running;
 
     if (capture.timed_out) {
         capture.exit_code = -1;
