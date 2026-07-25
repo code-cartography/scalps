@@ -46,13 +46,12 @@ For development, enter the environment containing CMake and all build dependenci
 
 ```sh
 nix develop
-cmake -S . -B build \
-    -DSCALPS_CLANG_RESOURCE_DIRECTORY="$SCALPS_CLANG_RESOURCE_DIRECTORY"
-cmake --build build
-ctest --test-dir build --output-on-failure
+cmake --preset nix
+cmake --build --preset nix
+ctest --preset nix
 ```
 
-The Nix package build runs the full test suite, including extraction through the build's compiler wrapper. For day-to-day indexing under Nix, `scalps index` and `scalps status` authorize exact `/nix/store/` compilers automatically when every compilation driver resolves there, or you can put `auto` in `.scalps/query-driver`. Run indexing from the project build environment (`nix develop` or equivalent) so package includes that wrappers inject from the environment are visible. See [Compiler configuration discovery](indexing.md#compiler-configuration-discovery).
+The `nix` preset writes `build/compile_commands.json` and uses the Clang resource directory supplied by the development shell. The Nix package build runs the full test suite, including extraction through the build's compiler wrapper. For day-to-day indexing under Nix, `scalps index` and `scalps status` authorize exact `/nix/store/` compilers automatically when every compilation driver resolves there, or you can put `auto` in `.scalps/query-driver`. Run indexing from the project build environment (`nix develop` or equivalent) so package includes that wrappers inject from the environment are visible. See [Compiler configuration discovery](indexing.md#compiler-configuration-discovery).
 
 ## User-local installation
 

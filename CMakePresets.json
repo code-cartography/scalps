@@ -2,6 +2,16 @@
   "version": 2,
   "configurePresets": [
     {
+      "name": "nix",
+      "displayName": "Nix development",
+      "description": "Configure with the Clang resource directory supplied by nix develop",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "SCALPS_CLANG_RESOURCE_DIRECTORY": "$env{SCALPS_CLANG_RESOURCE_DIRECTORY}"
+      }
+    },
+    {
       "name": "warnings",
       "displayName": "Strict warnings",
       "description": "Build every target with the checked warning set and warnings as errors",
@@ -15,11 +25,22 @@
   ],
   "buildPresets": [
     {
+      "name": "nix",
+      "configurePreset": "nix"
+    },
+    {
       "name": "warnings",
       "configurePreset": "warnings"
     }
   ],
   "testPresets": [
+    {
+      "name": "nix",
+      "configurePreset": "nix",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
     {
       "name": "warnings",
       "configurePreset": "warnings",
