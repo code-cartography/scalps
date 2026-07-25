@@ -134,6 +134,19 @@ add_test(
         ${SCALPS_CLANG_RESOURCE_DIRECTORY}
 )
 
+add_executable(scalps_wrapper_agreement_test
+    wrapper_agreement_test.cxx
+)
+target_link_libraries(scalps_wrapper_agreement_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_wrapper_agreement
+    COMMAND scalps_wrapper_agreement_test
+        ${CMAKE_CURRENT_BINARY_DIR}/wrapper-agreement-test
+        ${SCALPS_TEST_QUERY_DRIVER}
+        ${SCALPS_CLANG_RESOURCE_DIRECTORY}
+)
+
 add_executable(scalps_storage_test
     storage_test.cxx
 )
