@@ -21,14 +21,16 @@
 #include "scalps/cli.hxx"
 #include "scalps/compilation_database.hxx"
 #include "scalps/context.hxx"
+#include "scalps/definition.hxx"
+#include "scalps/effective_command.hxx"
 #include "scalps/extraction.hxx"
+#include "scalps/index_manifest.hxx"
 #include "scalps/indexing.hxx"
 #include "scalps/merge.hxx"
 #include "scalps/output_format.hxx"
+#include "scalps/query_driver.hxx"
 #include "scalps/search.hxx"
 #include "scalps/storage.hxx"
-#include "scalps/definition.hxx"
-#include "scalps/index_manifest.hxx"
 
 namespace scalps {
 namespace {
@@ -46,10 +48,11 @@ enum class SearchOutputFormat { human, json };
 void print_help(std::ostream &output) {
     output << "Usage:\n"
               "  scalps index [--compile-commands <path>] "
-              "[--project-root <path>] [--index <path>] [--full] "
-              "[-v|--verbose]\n"
+              "[--project-root <path>] [--index <path>] "
+              "[--query-driver <pattern>]... [--full] [-v|--verbose]\n"
               "  scalps status [--compile-commands <path>] "
-              "[--project-root <path>] [--index <path>]\n"
+              "[--project-root <path>] [--index <path>] "
+              "[--query-driver <pattern>]...\n"
               "  scalps search [--index <path>] [--limit <count>] "
               "[--format <human|json>] [-v|--verbose] <query>\n"
               "  scalps context [--index <path>] [--project-root <path>] "
@@ -65,6 +68,20 @@ void print_help(std::ostream &output) {
               "  context Print exact source for one definition and optional "
               "neighbors.\n"
               "\n"
+              "Index and status options:\n"
+              "  --query-driver <pattern>  Authorize GCC-compatible compiler "
+              "configuration discovery for absolute driver paths matching "
+              "the glob. Repeatable. Disabled by default.\n"
+              "  Patterns must be absolute. '*' matches within one path "
+              "component; '**' may cross separators.\n"
+              "  Bare compiler names resolve through PATH before matching. "
+              "An allowlist that matches no compilation command is an "
+              "error.\n"
+              "  status must re-authorize the same drivers to check a "
+              "queried index; without authorization freshness is unknown.\n"
+              "  Disabling discovery after a queried index requires "
+              "index --full.\n"
+              "\n"
               "Index options:\n"
               "  --full  Rebuild without reusing translation-unit "
               "artifacts.\n"
@@ -76,7 +93,8 @@ void print_help(std::ostream &output) {
               "replacing it.\n"
               "  Missing or incompatible reuse data causes a clean rebuild.\n"
               "  Default completion reports refresh time and the index path; "
-              "verbose adds work and generation summaries.\n"
+              "verbose adds work, generation, and query-configuration "
+              "summaries.\n"
               "  Failed updates leave the previous complete index in place.\n"
               "\n"
               "Search options:\n"
@@ -313,6 +331,78 @@ void print_incremental_generation_summary(
            << " seconds\n";
 }
 
+// True when at least one accepted command's resolved driver matches patterns.
+// Does not execute drivers.
+bool allowlist_matches_any_command(
+    const LoadedCompilationDatabase &database,
+    const std::vector<QueryDriverPattern> &patterns) {
+    for (const auto &command : database.commands) {
+        try {
+            const auto expanded = expand_response_files(command);
+            if (expanded.empty()) {
+                continue;
+            }
+            const auto authorization = authorize_compiler_driver(
+                expanded.front(), command.directory, patterns);
+            if (authorization.status == DriverAuthorization::authorized) {
+                return true;
+            }
+        } catch (const std::exception &) {
+            // Response-file expansion failures are reported during preparation.
+        }
+    }
+    return false;
+}
+
+// Print resolved drivers and derived configuration once per unique query key.
+// Preparation uses the per-invocation query cache.
+void print_query_configuration_summary(
+    std::ostream &output, const LoadedCompilationDatabase &database,
+    CompilerQueryService &query_service) {
+    output << "Compiler query configuration:\n";
+    for (const auto &pattern : query_service.patterns()) {
+        output << "  allowlist: " << pattern.pattern << '\n';
+    }
+
+    std::size_t authorized_commands = 0;
+    std::set<std::string> reported_keys;
+    for (const auto &command : database.commands) {
+        try {
+            const auto prepared = prepare_compilation_command(
+                command, &query_service, SCALPS_CLANG_RESOURCE_DIRECTORY);
+            if (!prepared.query_result || !prepared.resolved_driver ||
+                !prepared.query_key) {
+                continue;
+            }
+            ++authorized_commands;
+            const auto key = prepared.query_key->fingerprint();
+            if (!reported_keys.insert(key).second) {
+                continue;
+            }
+            output << "  driver: " << prepared.resolved_driver->string()
+                   << '\n'
+                   << "    target: " << prepared.query_result->target << '\n'
+                   << "    system includes:";
+            for (const auto &include :
+                 prepared.query_result->system_includes) {
+                output << ' ' << include.string();
+            }
+            output << '\n';
+        } catch (const QueryDriverError &) {
+            // Failures surface when freshness or extraction re-runs the query.
+        }
+    }
+    output << "  authorized commands: " << authorized_commands << " of "
+           << database.commands.size() << '\n';
+}
+
+bool plan_has_full_rebuild_reason(const IndexUpdatePlan &plan,
+                                  FullRebuildReason reason) {
+    return std::find(plan.full_rebuild_reasons.begin(),
+                     plan.full_rebuild_reasons.end(),
+                     reason) != plan.full_rebuild_reasons.end();
+}
+
 PriorIndexPlanningInput load_prior_index_planning_input(
     const std::filesystem::path &index) {
     std::error_code error;
@@ -374,7 +464,8 @@ struct IncrementalExtraction {
 
 IncrementalExtraction extract_incremental_replacements(
     const LoadedCompilationDatabase &database,
-    const IncrementalUpdatePlan &plan, std::ostream &error) {
+    const IncrementalUpdatePlan &plan, std::ostream &error,
+    CompilerQueryService *query_service) {
     using CommandIdentity = std::pair<std::string, std::string>;
     std::set<CommandIdentity> requested;
     for (const auto &identity : plan.reextract) {
@@ -409,11 +500,12 @@ IncrementalExtraction extract_incremental_replacements(
         report_extraction_progress(
             error, {position + 1, extracted.database.commands.size(),
                     command.project_file});
-        unit_results.push_back(extract_translation_unit(database, command));
+        unit_results.push_back(
+            extract_translation_unit(database, command, query_service));
     }
     extracted.result = compose_extraction_results(std::move(unit_results));
-    const auto manifest =
-        make_input_manifest(extracted.database, extracted.result);
+    const auto manifest = make_input_manifest(extracted.database,
+                                              extracted.result, query_service);
     const auto artifacts = make_translation_unit_artifacts(
         extracted.database, extracted.result, manifest);
     for (std::size_t position = 0; position < artifacts.size(); ++position) {
@@ -668,6 +760,7 @@ int run_index(const std::vector<std::string_view> &arguments,
         std::string(default_compile_commands)};
     std::filesystem::path index{std::string(default_index)};
     std::filesystem::path project_root = working_directory;
+    std::vector<QueryDriverPattern> query_patterns;
     bool force_full = false;
     bool verbose = false;
 
@@ -704,6 +797,19 @@ int run_index(const std::vector<std::string_view> &arguments,
             }
             continue;
         }
+        if (argument == "--query-driver") {
+            if (position + 1 >= arguments.size()) {
+                return report_error(error,
+                                    "--query-driver requires a pattern");
+            }
+            const auto pattern = arguments[++position];
+            try {
+                query_patterns.push_back(parse_query_driver_pattern(pattern));
+            } catch (const QueryDriverError &parse_error) {
+                return report_error(error, parse_error.what());
+            }
+            continue;
+        }
         return report_error(error, "unknown index option '" +
                                        std::string(argument) + "'");
     }
@@ -729,15 +835,54 @@ int run_index(const std::vector<std::string_view> &arguments,
 
     report_compilation_command_diagnostics(error, database.diagnostics,
                                            verbose);
+
+    std::optional<CompilerQueryService> query_service;
+    CompilerQueryService *query_service_pointer = nullptr;
+    if (!query_patterns.empty()) {
+        if (!allowlist_matches_any_command(database, query_patterns)) {
+            return report_error(
+                error,
+                "no compilation command matches the --query-driver "
+                "allowlist");
+        }
+        query_service.emplace(std::move(query_patterns));
+        query_service_pointer = &*query_service;
+    }
+
     try {
         const auto prior = load_prior_index_planning_input(index_path);
         FreshnessResult freshness;
         if (prior.state == PriorIndexState::ready) {
-            freshness =
-                check_index_freshness(prior.identity, prior.manifest, database);
+            freshness = check_index_freshness(prior.identity, prior.manifest,
+                                              database, query_service_pointer);
         }
         const auto update_plan =
             make_index_update_plan(prior, database, freshness, force_full);
+        if (!force_full && plan_has_full_rebuild_reason(
+                               update_plan,
+                               FullRebuildReason::query_authorization_missing)) {
+            return report_failure(
+                error,
+                "stored index used compiler querying but current "
+                "--query-driver authorization is missing; re-run with matching "
+                "--query-driver patterns or pass --full to rebuild without "
+                "querying");
+        }
+        if (plan_has_full_rebuild_reason(update_plan,
+                                         FullRebuildReason::query_failed)) {
+            std::string detail = "authorized compiler query failed";
+            for (const auto &reason : freshness.reasons) {
+                if (reason.kind == InvalidationReasonKind::query_failed) {
+                    detail = reason.detail;
+                    break;
+                }
+            }
+            return report_failure(error, detail);
+        }
+        if (verbose && query_service_pointer != nullptr) {
+            print_query_configuration_summary(output, database,
+                                              *query_service_pointer);
+        }
         if (update_plan.kind == IndexUpdateKind::no_op) {
             if (verbose) {
                 print_incremental_work_summary(output,
@@ -748,7 +893,8 @@ int run_index(const std::vector<std::string_view> &arguments,
         }
         if (update_plan.kind == IndexUpdateKind::incremental) {
             auto extracted = extract_incremental_replacements(
-                database, update_plan.incremental, error);
+                database, update_plan.incremental, error,
+                query_service_pointer);
             report_finalizing(error);
             report_extraction_diagnostics(error,
                                           extracted.result.diagnostics);
@@ -818,10 +964,12 @@ int run_index(const std::vector<std::string_view> &arguments,
             return complete_status;
         }
 
-        auto extraction =
-            extract_definitions(database, [&error](const auto &progress) {
+        auto extraction = extract_definitions(
+            database,
+            [&error](const auto &progress) {
                 report_extraction_progress(error, progress);
-            });
+            },
+            query_service_pointer);
         report_finalizing(error);
         report_extraction_diagnostics(error, extraction.diagnostics);
         if (verbose) {
@@ -842,7 +990,8 @@ int run_index(const std::vector<std::string_view> &arguments,
         try {
             const auto identity = make_index_identity(database.database_file,
                                                       database.project_root);
-            const auto manifest = make_input_manifest(database, extraction);
+            const auto manifest = make_input_manifest(
+                database, extraction, query_service_pointer);
             const auto artifacts = make_translation_unit_artifacts(
                 database, extraction, manifest);
             auto stored_merge = merge_definitions(
@@ -1174,6 +1323,7 @@ int run_status(const std::vector<std::string_view> &arguments,
         std::string(default_compile_commands)};
     std::filesystem::path index{std::string(default_index)};
     std::filesystem::path project_root = working_directory;
+    std::vector<QueryDriverPattern> query_patterns;
 
     for (std::size_t position = 0; position < arguments.size(); ++position) {
         const auto argument = arguments[position];
@@ -1200,6 +1350,19 @@ int run_status(const std::vector<std::string_view> &arguments,
             }
             continue;
         }
+        if (argument == "--query-driver") {
+            if (position + 1 >= arguments.size()) {
+                return report_error(error,
+                                    "--query-driver requires a pattern");
+            }
+            const auto pattern = arguments[++position];
+            try {
+                query_patterns.push_back(parse_query_driver_pattern(pattern));
+            } catch (const QueryDriverError &parse_error) {
+                return report_error(error, parse_error.what());
+            }
+            continue;
+        }
         return report_error(error, "unknown status option '" +
                                        std::string(argument) + "'");
     }
@@ -1211,6 +1374,19 @@ int run_status(const std::vector<std::string_view> &arguments,
             compile_commands, project_root, working_directory);
         report_compilation_command_diagnostics(error, database.diagnostics);
 
+        std::optional<CompilerQueryService> query_service;
+        CompilerQueryService *query_service_pointer = nullptr;
+        if (!query_patterns.empty()) {
+            if (!allowlist_matches_any_command(database, query_patterns)) {
+                return report_error(
+                    error,
+                    "no compilation command matches the --query-driver "
+                    "allowlist");
+            }
+            query_service.emplace(std::move(query_patterns));
+            query_service_pointer = &*query_service;
+        }
+
         DefinitionStorage storage(index_path, StorageOpenMode::read_only);
         const auto identity = storage.index_identity();
         if (!identity) {
@@ -1219,7 +1395,8 @@ int run_status(const std::vector<std::string_view> &arguments,
             return failure_status;
         }
         const auto freshness = check_index_freshness(
-            *identity, storage.input_manifest(), database);
+            *identity, storage.input_manifest(), database,
+            query_service_pointer);
         switch (freshness.freshness) {
         case IndexFreshness::fresh:
             output << "Index is fresh.\n";
