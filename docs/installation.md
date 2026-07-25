@@ -12,6 +12,8 @@ sudo zypper install cmake gcc-c++ llvm19-devel clang19-devel jsoncpp-devel sqlit
 
 `jsoncpp-devel` supplies the headers and link metadata used at build time. Installing scalps through Zypper records the matching JsonCpp runtime library dependency automatically; a user-local installation requires that runtime library to remain installed.
 
+These package versions are the release-tested configuration, not an allowlist. Other compatible LLVM, Clang, and JsonCpp releases may be used. Clang's CMake package must provide matching `clang-cpp` and `LLVM` targets. The matching Clang driver normally reports the location of its builtin headers; if an installation provides the development libraries and headers without that driver, pass their resource directory with `-DSCALPS_CLANG_RESOURCE_DIRECTORY=/path/to/lib/clang/version`.
+
 Configure, build, and test scalps before installing it:
 
 ```sh
@@ -75,4 +77,4 @@ Zypper records the package's files and shared-library dependencies. Remove it, i
 sudo zypper remove scalps
 ```
 
-The RPM installs the license at `/usr/share/licenses/scalps/LICENSE` and the README at `/usr/share/doc/packages/scalps/README.md`. It links to the openSUSE LLVM, Clang, JsonCpp, SQLite, and C++ runtime packages. It does not bundle copies of those libraries or Clang's builtin headers. The current `libclang-cpp19` package supplies both `libclang-cpp.so.19.1` and the builtin headers below `/usr/lib64/clang/19`.
+The RPM installs the license at `/usr/share/licenses/scalps/LICENSE` and the README at `/usr/share/doc/packages/scalps/README.md`. It links to the openSUSE LLVM, Clang, JsonCpp, SQLite, and C++ runtime packages. It does not bundle copies of those libraries or Clang's builtin headers. In the release-tested configuration, `clang-19 --print-resource-dir` reports the builtin headers supplied by `libclang-cpp19`; the build does not hard-code that package's `/usr/lib64/clang/19` layout.

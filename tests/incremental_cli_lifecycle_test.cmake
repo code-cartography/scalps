@@ -1,9 +1,8 @@
-foreach(required IN ITEMS SCALPS_EXECUTABLE SCALPS_INDEX_PREPARE)
+foreach(required IN ITEMS SCALPS_EXECUTABLE SCALPS_INDEX_PREPARE CLANG_COMPILER)
     if(NOT DEFINED ${required})
         message(FATAL_ERROR "${required} is required")
     endif()
 endforeach()
-find_program(CLANG_COMPILER NAMES clang++-19 clang++ REQUIRED)
 
 function(require_equal actual expected description)
     if(NOT "${actual}" STREQUAL "${expected}")
@@ -36,7 +35,7 @@ function(prepare_index mode)
 endfunction()
 
 function(write_commands first_extra)
-    set(common "\"clang++\",\"-std=c++17\",\"-I${project_directory}\"")
+    set(common "\"${CLANG_COMPILER}\",\"-std=c++17\",\"-I${project_directory}\"")
     set(first
         "{\"directory\":\"${project_directory}\",\"file\":\"first.cxx\",\"arguments\":[${common}${first_extra},\"-c\",\"first.cxx\"]}")
     set(second

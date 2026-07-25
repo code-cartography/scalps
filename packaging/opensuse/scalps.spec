@@ -11,7 +11,7 @@ BuildRequires:  cmake >= 3.20
 BuildRequires:  gcc-c++ >= 15
 BuildRequires:  clang19-devel >= 19.1
 BuildRequires:  llvm19-devel >= 19.1
-BuildRequires:  pkgconfig(jsoncpp) = 1.9.6
+BuildRequires:  pkgconfig(jsoncpp)
 BuildRequires:  sqlite3-devel >= 3.35
 
 %description

@@ -8,7 +8,7 @@ A human should always build and manually test changes before submitting a PR.
 
 ## Build prerequisites
 
-Release validation uses openSUSE Leap 16 with GCC 15, CMake 3.20 or newer, LLVM and Clang 19.1.x development files with builtin headers, and SQLite 3.35 or newer with FTS5 support. Contributions may be developed on other compatible configurations, but maintainers do not promise to test or fix those configurations. The [supported-environment policy](docs/support.md) defines the complete maintenance policy, and the main [README](README.md) contains the basic build commands.
+Release validation uses openSUSE Leap 16 with GCC 15, CMake 3.20 or newer, LLVM and Clang 19.1.x development files with builtin headers, JsonCpp 1.9.6, and SQLite 3.35 or newer with FTS5 support. These are tested versions rather than an allowlist. Contributions may be developed on other compatible configurations, but maintainers do not promise to test or fix those configurations. The [supported-environment policy](docs/support.md) defines the complete maintenance policy, and the main [README](README.md) contains the basic build commands.
 
 ## Configure, build, and test
 

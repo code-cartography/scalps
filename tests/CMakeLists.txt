@@ -1,3 +1,9 @@
+find_program(SCALPS_TEST_CLANG_COMPILER
+    NAMES clang++-${LLVM_VERSION_MAJOR} clang++
+    HINTS "${LLVM_TOOLS_BINARY_DIR}"
+    REQUIRED
+)
+
 add_library(scalps_fixture OBJECT
     fixtures/definitions.cxx
     fixtures/definitions_second.cxx
@@ -211,6 +217,7 @@ add_test(
     COMMAND ${CMAKE_COMMAND}
         -DSCALPS_EXECUTABLE=$<TARGET_FILE:scalps>
         -DSCALPS_INDEX_PREPARE=$<TARGET_FILE:scalps_cli_index_prepare>
+        -DCLANG_COMPILER=${SCALPS_TEST_CLANG_COMPILER}
         -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/incremental-cli-lifecycle
         -P ${CMAKE_CURRENT_SOURCE_DIR}/incremental_cli_lifecycle_test.cmake
 )

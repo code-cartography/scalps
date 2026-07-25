@@ -37,8 +37,8 @@ Releases are built and tested on openSUSE Leap 16 x86-64 with official distribut
 - A C++ project with a usable `compile_commands.json` compilation database.
 - CMake 3.20 or newer.
 - A compiler with C++17 support.
-- LLVM and Clang 19.1.x development files, including Clang's builtin headers.
-- JsonCpp 1.9.6 development files (`jsoncpp-devel` on openSUSE; the installed executable uses the matching runtime library).
+- Compatible LLVM and Clang development files whose Clang CMake package provides the matching `clang-cpp` and `LLVM` targets, plus the corresponding Clang driver and builtin headers.
+- Compatible JsonCpp development files with pkg-config metadata or a CMake package providing `JsonCpp::JsonCpp` (`jsoncpp-devel` on openSUSE; the installed executable uses the matching runtime library).
 - SQLite 3.35 or newer with FTS5 support and development files.
 
 These are the current build requirements. See the [supported-environment policy](docs/support.md) for the tested configuration and maintenance policy.
