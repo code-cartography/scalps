@@ -354,6 +354,33 @@ bool allowlist_matches_any_command(
     return false;
 }
 
+// Run every authorized query before indexing begins. This keeps driver-query
+// failures distinct from translation-unit extraction failures while priming
+// the per-invocation cache used by freshness and extraction.
+void preflight_authorized_compiler_queries(
+    const LoadedCompilationDatabase &database,
+    CompilerQueryService &query_service) {
+    for (const auto &command : database.commands) {
+        try {
+            const auto expanded = expand_response_files(command);
+            if (expanded.empty()) {
+                continue;
+            }
+            const auto authorization = authorize_compiler_driver(
+                expanded.front(), command.directory, query_service.patterns());
+            if (authorization.status != DriverAuthorization::authorized) {
+                continue;
+            }
+            (void)prepare_compilation_command(
+                command, &query_service, SCALPS_CLANG_RESOURCE_DIRECTORY);
+        } catch (const QueryDriverError &) {
+            throw;
+        } catch (const std::exception &) {
+            // Non-query preparation failures remain extraction diagnostics.
+        }
+    }
+}
+
 // Print resolved drivers and derived configuration once per unique query key.
 // Preparation uses the per-invocation query cache.
 void print_query_configuration_summary(
@@ -847,6 +874,11 @@ int run_index(const std::vector<std::string_view> &arguments,
         }
         query_service.emplace(std::move(query_patterns));
         query_service_pointer = &*query_service;
+        try {
+            preflight_authorized_compiler_queries(database, *query_service);
+        } catch (const QueryDriverError &query_error) {
+            return report_failure(error, query_error.what());
+        }
     }
 
     try {

@@ -388,6 +388,26 @@ run_scalps(result output error index
 require_equal("${result}" "0" "probe-fail baseline index")
 
 write_failing_driver("${driver_path}" "${driver_log}")
+
+set(first_failure_index "${workspace}/first-failure.sqlite")
+run_scalps(result output error index
+    --index "${first_failure_index}"
+    --query-driver "${allowlist_pattern}")
+require_equal("${result}" "2"
+    "failed first probe index exit status")
+require_match("${error}" "scalps: error:"
+    "failed first probe reports an error")
+require_not_match("${error}" "Indexing [0-9]"
+    "failed first probe does not start extraction")
+require_not_match("${error}" "Finalizing"
+    "failed first probe does not finalize extraction")
+require_not_match("${output}" "Index written:"
+    "failed first probe does not write an index")
+if(EXISTS "${first_failure_index}")
+    message(FATAL_ERROR
+        "failed first probe must not create an index:\n${output}\n${error}")
+endif()
+
 run_scalps(result output error index
     --query-driver "${allowlist_pattern}")
 require_equal("${result}" "2" "failed probe index exit status")
@@ -401,6 +421,21 @@ require_equal("${result}" "0"
     "prior index remains searchable after failed probe")
 require_match("${output}" "a_value"
     "failed probe leaves prior definitions searchable")
+
+run_scalps(result output error index --full
+    --query-driver "${allowlist_pattern}")
+require_equal("${result}" "2"
+    "failed full-rebuild probe exit status")
+require_not_match("${error}" "Indexing [0-9]"
+    "failed full-rebuild probe does not start extraction")
+require_not_match("${output}" "Index written:"
+    "failed full-rebuild probe does not replace the index")
+
+run_scalps(result output error search --limit 1 a_value)
+require_equal("${result}" "0"
+    "prior index remains searchable after failed full-rebuild probe")
+require_match("${output}" "a_value"
+    "failed full-rebuild probe preserves prior definitions")
 
 run_scalps(result output error status
     --query-driver "${allowlist_pattern}")
