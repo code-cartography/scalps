@@ -149,6 +149,7 @@ add_library(scalps_core STATIC
     src/compilation_database.cxx
     src/context.cxx
     src/definition.cxx
+    src/effective_command.cxx
     src/extraction.cxx
     src/indexing.cxx
     src/merge.cxx
