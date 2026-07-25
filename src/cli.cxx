@@ -4,19 +4,20 @@
 #include <charconv>
 #include <chrono>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
+#include <fstream>
+#include <functional>
 #include <locale>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <vector>
-#include <exception>
-#include <functional>
-#include <optional>
 #include <utility>
+#include <vector>
 
 #include "scalps/cli.hxx"
 #include "scalps/compilation_database.hxx"
@@ -70,17 +71,22 @@ void print_help(std::ostream &output) {
               "\n"
               "Index and status options:\n"
               "  --query-driver <pattern>  Authorize GCC-compatible compiler "
-              "configuration discovery for absolute driver paths matching "
-              "the glob. Repeatable. Disabled by default.\n"
-              "  Patterns must be absolute. '*' matches within one path "
-              "component; '**' may cross separators.\n"
+              "configuration discovery. Repeatable.\n"
+              "  <pattern> may be an absolute path glob ('*' one component, "
+              "'**' across separators), the keyword 'auto' (exact compilers "
+              "from the compilation database), or 'none' (disable discovery, "
+              "including automatic Nix store authorization).\n"
+              "  Patterns are also read from <project-root>/.scalps/"
+              "query-driver (one entry per line; '#' starts a comment).\n"
+              "  When every compilation driver resolves under /nix/store/ and "
+              "no patterns are configured, scalps authorizes those exact "
+              "drivers automatically and prints a note.\n"
               "  Bare compiler names resolve through PATH before matching. "
               "An allowlist that matches no compilation command is an "
               "error.\n"
-              "  status must re-authorize the same drivers to check a "
-              "queried index; without authorization freshness is unknown.\n"
-              "  Disabling discovery after a queried index requires "
-              "index --full.\n"
+              "  status reuses the same configuration sources as index. "
+              "Disabling discovery after a queried index requires "
+              "index --full without query authorization.\n"
               "\n"
               "Index options:\n"
               "  --full  Rebuild without reusing translation-unit "
@@ -352,6 +358,198 @@ bool allowlist_matches_any_command(
         }
     }
     return false;
+}
+
+bool is_nix_store_path(const std::filesystem::path &path) {
+    const auto text = path.generic_string();
+    return text.rfind("/nix/store/", 0) == 0;
+}
+
+// Exact absolute patterns for every distinct resolved driver in the database.
+// Does not execute drivers.
+std::vector<QueryDriverPattern> exact_driver_patterns_for_database(
+    const LoadedCompilationDatabase &database) {
+    std::set<std::string> seen;
+    std::vector<QueryDriverPattern> patterns;
+    for (const auto &command : database.commands) {
+        try {
+            const auto expanded = expand_response_files(command);
+            if (expanded.empty()) {
+                continue;
+            }
+            const auto resolved =
+                resolve_compiler_path(expanded.front(), command.directory);
+            const auto text = resolved.generic_string();
+            if (!text.empty() && seen.insert(text).second) {
+                patterns.push_back(parse_query_driver_pattern(text));
+            }
+        } catch (const std::exception &) {
+            // Unresolvable compilers are skipped; unmatched allowlists fail
+            // later if nothing remains.
+        }
+    }
+    return patterns;
+}
+
+bool every_resolved_driver_is_nix_store(
+    const LoadedCompilationDatabase &database) {
+    bool saw_driver = false;
+    for (const auto &command : database.commands) {
+        try {
+            const auto expanded = expand_response_files(command);
+            if (expanded.empty()) {
+                continue;
+            }
+            const auto resolved =
+                resolve_compiler_path(expanded.front(), command.directory);
+            saw_driver = true;
+            if (!is_nix_store_path(resolved)) {
+                return false;
+            }
+        } catch (const std::exception &) {
+            return false;
+        }
+    }
+    return saw_driver;
+}
+
+std::vector<std::string>
+load_query_driver_config_entries(const std::filesystem::path &project_root) {
+    const auto config_path = project_root / ".scalps" / "query-driver";
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(config_path, error)) {
+        return {};
+    }
+    std::ifstream input(config_path);
+    if (!input) {
+        throw std::runtime_error("cannot read query-driver config '" +
+                                 config_path.string() + "'");
+    }
+    std::vector<std::string> entries;
+    std::string line;
+    while (std::getline(input, line)) {
+        const auto comment = line.find('#');
+        if (comment != std::string::npos) {
+            line.resize(comment);
+        }
+        const auto begin = line.find_first_not_of(" \t\r");
+        if (begin == std::string::npos) {
+            continue;
+        }
+        const auto end = line.find_last_not_of(" \t\r");
+        entries.push_back(line.substr(begin, end - begin + 1));
+    }
+    return entries;
+}
+
+// Merge CLI entries with optional project config, expand "auto", and apply the
+// Nix store default when appropriate. "none" disables all discovery.
+struct ResolvedQueryDrivers {
+    std::vector<QueryDriverPattern> patterns;
+    bool disabled = false;
+    bool used_config = false;
+    bool used_auto = false;
+    bool used_nix_default = false;
+};
+
+ResolvedQueryDrivers resolve_query_driver_authorization(
+    const std::vector<std::string> &cli_entries,
+    const std::filesystem::path &project_root,
+    const LoadedCompilationDatabase &database, std::ostream &error) {
+    ResolvedQueryDrivers resolved;
+    std::vector<std::string> entries = cli_entries;
+    if (entries.empty()) {
+        entries = load_query_driver_config_entries(project_root);
+        resolved.used_config = !entries.empty();
+    }
+
+    bool want_auto = false;
+    std::vector<QueryDriverPattern> explicit_patterns;
+    for (const auto &entry : entries) {
+        if (entry == "none") {
+            if (entries.size() != 1) {
+                throw QueryDriverError(
+                    "query-driver 'none' cannot be combined with other "
+                    "patterns");
+            }
+            resolved.disabled = true;
+            return resolved;
+        }
+        if (entry == "auto") {
+            want_auto = true;
+            continue;
+        }
+        explicit_patterns.push_back(parse_query_driver_pattern(entry));
+    }
+
+    if (want_auto) {
+        resolved.used_auto = true;
+        auto exact = exact_driver_patterns_for_database(database);
+        if (exact.empty()) {
+            throw QueryDriverError(
+                "query-driver 'auto' found no resolvable compilers in the "
+                "compilation database");
+        }
+        resolved.patterns.insert(resolved.patterns.end(),
+                                 std::make_move_iterator(exact.begin()),
+                                 std::make_move_iterator(exact.end()));
+    }
+    resolved.patterns.insert(resolved.patterns.end(),
+                             explicit_patterns.begin(),
+                             explicit_patterns.end());
+
+    if (resolved.patterns.empty() &&
+        every_resolved_driver_is_nix_store(database)) {
+        resolved.patterns = exact_driver_patterns_for_database(database);
+        if (!resolved.patterns.empty()) {
+            resolved.used_nix_default = true;
+            error << "scalps: note: authorizing Nix store compilers for "
+                     "configuration discovery:\n";
+            for (const auto &pattern : resolved.patterns) {
+                error << "  " << pattern.pattern << '\n';
+            }
+            error << "scalps: note: add patterns to .scalps/query-driver or "
+                     "pass --query-driver to configure this explicitly; "
+                     "use --query-driver none to disable.\n";
+        }
+    }
+
+    // Drop duplicate patterns while preserving order.
+    std::set<std::string> seen;
+    std::vector<QueryDriverPattern> unique;
+    unique.reserve(resolved.patterns.size());
+    for (auto &pattern : resolved.patterns) {
+        if (seen.insert(pattern.pattern).second) {
+            unique.push_back(std::move(pattern));
+        }
+    }
+    resolved.patterns = std::move(unique);
+    return resolved;
+}
+
+void report_missing_query_driver_hint(
+    std::ostream &error, const ExtractionResult &extraction,
+    bool query_authorization_enabled) {
+    if (query_authorization_enabled ||
+        extraction.failed_translation_units == 0) {
+        return;
+    }
+    const bool missing_header = std::any_of(
+        extraction.diagnostics.begin(), extraction.diagnostics.end(),
+        [](const auto &diagnostic) {
+            return diagnostic.message.find("file not found") !=
+                   std::string::npos;
+        });
+    if (!missing_header) {
+        return;
+    }
+    error << "scalps: note: missing headers often mean compiler wrappers "
+             "inject include paths that are absent from compile_commands."
+             "\n"
+             "  On Nix, re-run from the project build environment (for "
+             "example `nix develop`) so package includes are visible, or "
+             "write .scalps/query-driver with 'auto' or absolute driver "
+             "paths.\n";
 }
 
 // Run every authorized query before indexing begins. This keeps driver-query
@@ -787,7 +985,7 @@ int run_index(const std::vector<std::string_view> &arguments,
         std::string(default_compile_commands)};
     std::filesystem::path index{std::string(default_index)};
     std::filesystem::path project_root = working_directory;
-    std::vector<QueryDriverPattern> query_patterns;
+    std::vector<std::string> query_driver_entries;
     bool force_full = false;
     bool verbose = false;
 
@@ -829,12 +1027,7 @@ int run_index(const std::vector<std::string_view> &arguments,
                 return report_error(error,
                                     "--query-driver requires a pattern");
             }
-            const auto pattern = arguments[++position];
-            try {
-                query_patterns.push_back(parse_query_driver_pattern(pattern));
-            } catch (const QueryDriverError &parse_error) {
-                return report_error(error, parse_error.what());
-            }
+            query_driver_entries.emplace_back(arguments[++position]);
             continue;
         }
         return report_error(error, "unknown index option '" +
@@ -863,16 +1056,26 @@ int run_index(const std::vector<std::string_view> &arguments,
     report_compilation_command_diagnostics(error, database.diagnostics,
                                            verbose);
 
+    ResolvedQueryDrivers query_drivers;
+    try {
+        query_drivers = resolve_query_driver_authorization(
+            query_driver_entries, database.project_root, database, error);
+    } catch (const QueryDriverError &parse_error) {
+        return report_error(error, parse_error.what());
+    } catch (const std::exception &config_error) {
+        return report_failure(error, config_error.what());
+    }
+
     std::optional<CompilerQueryService> query_service;
     CompilerQueryService *query_service_pointer = nullptr;
-    if (!query_patterns.empty()) {
-        if (!allowlist_matches_any_command(database, query_patterns)) {
+    if (!query_drivers.patterns.empty()) {
+        if (!allowlist_matches_any_command(database, query_drivers.patterns)) {
             return report_error(
                 error,
                 "no compilation command matches the --query-driver "
                 "allowlist");
         }
-        query_service.emplace(std::move(query_patterns));
+        query_service.emplace(std::move(query_drivers.patterns));
         query_service_pointer = &*query_service;
         try {
             preflight_authorized_compiler_queries(database, *query_service);
@@ -948,6 +1151,9 @@ int run_index(const std::vector<std::string_view> &arguments,
                                         indexing_started);
                 error << "scalps: error: indexing was incomplete; no index "
                          "was written\n";
+                report_missing_query_driver_hint(
+                    error, extracted.result,
+                    query_service_pointer != nullptr);
                 return incomplete_status;
             }
 
@@ -1016,6 +1222,8 @@ int run_index(const std::vector<std::string_view> &arguments,
                                     indexing_started);
             error << "scalps: error: indexing was incomplete; no index was "
                      "written\n";
+            report_missing_query_driver_hint(error, extraction,
+                                             query_service_pointer != nullptr);
             return incomplete_status;
         }
 
@@ -1355,7 +1563,7 @@ int run_status(const std::vector<std::string_view> &arguments,
         std::string(default_compile_commands)};
     std::filesystem::path index{std::string(default_index)};
     std::filesystem::path project_root = working_directory;
-    std::vector<QueryDriverPattern> query_patterns;
+    std::vector<std::string> query_driver_entries;
 
     for (std::size_t position = 0; position < arguments.size(); ++position) {
         const auto argument = arguments[position];
@@ -1387,12 +1595,7 @@ int run_status(const std::vector<std::string_view> &arguments,
                 return report_error(error,
                                     "--query-driver requires a pattern");
             }
-            const auto pattern = arguments[++position];
-            try {
-                query_patterns.push_back(parse_query_driver_pattern(pattern));
-            } catch (const QueryDriverError &parse_error) {
-                return report_error(error, parse_error.what());
-            }
+            query_driver_entries.emplace_back(arguments[++position]);
             continue;
         }
         return report_error(error, "unknown status option '" +
@@ -1406,16 +1609,25 @@ int run_status(const std::vector<std::string_view> &arguments,
             compile_commands, project_root, working_directory);
         report_compilation_command_diagnostics(error, database.diagnostics);
 
+        ResolvedQueryDrivers query_drivers;
+        try {
+            query_drivers = resolve_query_driver_authorization(
+                query_driver_entries, database.project_root, database, error);
+        } catch (const QueryDriverError &parse_error) {
+            return report_error(error, parse_error.what());
+        }
+
         std::optional<CompilerQueryService> query_service;
         CompilerQueryService *query_service_pointer = nullptr;
-        if (!query_patterns.empty()) {
-            if (!allowlist_matches_any_command(database, query_patterns)) {
+        if (!query_drivers.patterns.empty()) {
+            if (!allowlist_matches_any_command(database,
+                                               query_drivers.patterns)) {
                 return report_error(
                     error,
                     "no compilation command matches the --query-driver "
                     "allowlist");
             }
-            query_service.emplace(std::move(query_patterns));
+            query_service.emplace(std::move(query_drivers.patterns));
             query_service_pointer = &*query_service;
         }
 

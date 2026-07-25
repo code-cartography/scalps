@@ -15,7 +15,7 @@ The compilation database defaults to `build/compile_commands.json`. `--compile-c
 
 `--full` explicitly selects a clean rebuild and does not reuse translation-unit artifacts from an existing index. It is the stable comparison and recovery path for automatic incremental indexing. `-v` or `--verbose` prints non-fatal indexing warnings; they are hidden by default. With verbose indexing and `--query-driver`, scalps also prints the allowlist, each distinct resolved driver, its derived target and system includes, and how many accepted commands were authorized.
 
-`--query-driver` is a repeatable absolute path glob that authorizes GCC-compatible compiler configuration discovery. It is disabled by default. See [Compiler configuration discovery](#compiler-configuration-discovery) below.
+`--query-driver` authorizes GCC-compatible compiler configuration discovery. It accepts absolute path globs, the keyword `auto` (exact compilers from the current compilation database), or `none` (disable discovery). Patterns are also read from `<project-root>/.scalps/query-driver`. When every compilation driver resolves under `/nix/store/` and no patterns are configured, scalps authorizes those exact drivers automatically. See [Compiler configuration discovery](#compiler-configuration-discovery) below.
 
 Each compilation-database source path is resolved from its compile-command working directory. Missing files, invalid command entries, and project source files outside the selected project root are diagnosed rather than silently accepted.
 
@@ -112,27 +112,37 @@ The compilation-database hash and source revision describe what was indexed. Sea
 
 The command returns 0 when every command and recorded input matches, 1 when the index is definitely stale, and 2 when freshness is unknown or the check fails. A definite stale finding takes priority over an unrelated input that cannot be checked.
 
-Freshness is unknown when current compilation-database inputs are invalid or unreadable, or when the stored input-manifest version is missing or incompatible. It is also unknown for commands using precompiled-header or module options because the current Clang include callbacks do not provide a complete input list for those modes. When a stored unit was queried but the current invocation does not authorize that driver, or an authorized probe fails, freshness is unknown rather than silently treated as fresh or stale. A full rebuild remains the safe fallback when reuse cannot be proved; dropping discovery after a queried index requires an explicit `index --full` without `--query-driver`.
+Freshness is unknown when current compilation-database inputs are invalid or unreadable, or when the stored input-manifest version is missing or incompatible. It is also unknown for commands using precompiled-header or module options because the current Clang include callbacks do not provide a complete input list for those modes. When a stored unit was queried but the current invocation does not authorize that driver, or an authorized probe fails, freshness is unknown rather than silently treated as fresh or stale. A full rebuild remains the safe fallback when reuse cannot be proved; dropping discovery after a queried index requires an explicit `index --full` with discovery disabled (`--query-driver none` or config `none`).
 
 The command is intentionally separate from search because hashing all recorded dependencies has a cost. Incremental indexing consumes the same affected-translation-unit result during its automatic plan.
 
 ## Compiler configuration discovery
 
-Some build environments record a compiler wrapper in `compile_commands.json` but inject system-include, target, or sysroot arguments only when that wrapper executes. scalps indexes with an in-process Clang frontend and does not run those drivers unless you opt in.
+Some build environments record a compiler wrapper in `compile_commands.json` but inject system-include, target, or sysroot arguments only when that wrapper executes. scalps indexes with an in-process Clang frontend and does not run those drivers unless discovery is authorized.
 
 ```text
-scalps index --query-driver '/nix/store/**-gcc-wrapper-*/bin/g++'
-scalps status --query-driver '/nix/store/**-gcc-wrapper-*/bin/g++'
+# One-time project config (preferred)
+echo auto > .scalps/query-driver
+
+scalps index
+scalps status
+
+# Or pass patterns on the command line
+scalps index --query-driver auto
+scalps status --query-driver auto
 ```
+
+On Nix, if every driver in `compile_commands.json` already resolves under `/nix/store/`, `index` and `status` authorize those exact paths without flags and print a short note. Prefer checking `.scalps/query-driver` into the project when the layout is stable. Package includes that only appear when the build environment is active still require indexing from that environment (`nix develop` or equivalent).
 
 ### Trust boundary
 
-- Compiler querying is off unless at least one `--query-driver` pattern is supplied.
-- Patterns must be absolute path globs. `*` matches within one path component; `**` may cross separators.
+- Compiler querying is off unless patterns come from the CLI, `.scalps/query-driver`, or the Nix store default above. Use `--query-driver none` or a config line `none` to disable.
+- `auto` expands to the exact resolved absolute path of each distinct compiler in the compilation database (no broad globs).
+- Explicit patterns must be absolute path globs. `*` matches within one path component; `**` may cross separators.
 - Bare compiler names from the compilation database resolve through `PATH` before allowlist matching.
 - No executable named by a compilation database runs unless its resolved, normalized path matches the allowlist.
 - An allowlist that matches no accepted compilation command is an error, so a mis-typed pattern cannot silently leave discovery disabled.
-- Prefer narrow patterns that name the project's real wrappers. A broad glob such as `/nix/store/**` or `/**` would authorize any later matching path that appears in a compilation database, including drivers you did not intend to run.
+- Prefer `auto` or exact paths over broad globs. A pattern such as `/nix/store/**` or `/**` would authorize any later matching path that appears in a compilation database, including drivers you did not intend to run.
 - Authorized drivers are invoked directly (no shell), with empty standard input, a bounded runtime, a captured-output limit, the compilation command's working directory, and the current environment.
 - Only an audited set of discovery-related arguments is forwarded. Project plugins, specs files, and arbitrary program-search paths are not.
 
@@ -153,7 +163,7 @@ This recovers the target and system-header configuration needed for extraction. 
 
 Each accepted translation unit stores the recorded-command hash, the effective Clang-command hash (including derived query configuration), and optional query provenance: resolved driver path, protocol version, and configuration hash. A change in wrapper environment, resolved compiler, target, or discovered include list invalidates only the affected units.
 
-Later `index` and `status` runs must supply matching `--query-driver` patterns again. Without authorization, a previously queried index reports unknown freshness and does not execute the driver. A failed authorized query makes `status` unknown and makes `index` fail before staging or replacing an index, leaving the prior complete generation in place. To rebuild without discovery after a queried generation, pass `index --full` and omit `--query-driver`.
+Later `index` and `status` runs must authorize the same drivers again through the CLI, `.scalps/query-driver`, or the Nix store default. Without authorization, a previously queried index reports unknown freshness and does not execute the driver. A failed authorized query makes `status` unknown and makes `index` fail before staging or replacing an index, leaving the prior complete generation in place. To rebuild without discovery after a queried generation, pass `index --full` with discovery disabled (`--query-driver none` or config `none`).
 
 ## Example completion summary
 

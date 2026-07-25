@@ -40,7 +40,9 @@ function(reset_fixture name)
     set(project "${TEST_DIRECTORY}/${name}/project")
     set(external "${TEST_DIRECTORY}/${name}/external")
     file(REMOVE_RECURSE "${TEST_DIRECTORY}/${name}")
-    file(MAKE_DIRECTORY "${project}/build" "${project}/generated" "${external}")
+    file(MAKE_DIRECTORY "${project}/build" "${project}/generated" "${project}/.scalps"
+         "${external}")
+    file(WRITE "${project}/.scalps/query-driver" "none\n")
     file(WRITE "${project}/shared.hxx"
         "#pragma once\nnamespace fixture { inline int sharedValue() { return 1; } }\n")
     file(WRITE "${project}/generated/value.hxx"

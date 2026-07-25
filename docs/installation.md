@@ -52,7 +52,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The Nix package build runs the full test suite. Tests that extract from the package's compilation database authorize the build's resolved compiler wrapper through `--query-driver`. When indexing other projects whose compilation databases omit wrapper-injected include and sysroot arguments, pass the same opt-in allowlist; see [Compiler configuration discovery](indexing.md#compiler-configuration-discovery). Prefer the absolute path of the resolved wrapper (or a narrow store glob that matches only that wrapper family), and supply the same patterns to both `scalps index` and `scalps status`.
+The Nix package build runs the full test suite, including extraction through the build's compiler wrapper. For day-to-day indexing under Nix, `scalps index` and `scalps status` authorize exact `/nix/store/` compilers automatically when every compilation driver resolves there, or you can put `auto` in `.scalps/query-driver`. Run indexing from the project build environment (`nix develop` or equivalent) so package includes that wrappers inject from the environment are visible. See [Compiler configuration discovery](indexing.md#compiler-configuration-discovery).
 
 ## User-local installation
 

@@ -20,7 +20,7 @@ Reports and portability changes from other configurations are welcome when they 
 
 ## Compiler wrappers
 
-Environments that inject toolchain arguments through compiler wrappers (including Nix) can use the opt-in `--query-driver` facility on `index` and `status`. scalps then runs only allowlisted, GCC-compatible drivers to recover the effective target and ordered system includes. The facility is deliberately limited: it does not emulate arbitrary wrapper behavior, and without a matching allowlist a previously queried index reports unknown freshness rather than re-running drivers. See [Compiler configuration discovery](indexing.md#compiler-configuration-discovery) and the [security policy](../SECURITY.md).
+Environments that inject toolchain arguments through compiler wrappers (including Nix) use compiler configuration discovery on `index` and `status`. Configure `.scalps/query-driver` with `auto` or absolute patterns, or rely on the Nix store default when every compilation driver already resolves under `/nix/store/`. scalps then runs only allowlisted, GCC-compatible drivers to recover the effective target and ordered system includes. The facility is deliberately limited: it does not emulate arbitrary wrapper behavior, and without authorization a previously queried index reports unknown freshness rather than re-running drivers. Index from the build environment when package includes are environment-injected. See [Compiler configuration discovery](indexing.md#compiler-configuration-discovery) and the [security policy](../SECURITY.md).
 
 ## Tested-environment and dependency changes
 

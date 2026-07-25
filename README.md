@@ -98,16 +98,19 @@ scalps search --index /tmp/scalpel-editor.sqlite --limit 5 "set line wrap mode"
 
 Compilation databases record the compiler command selected by the build system. Compiler wrappers (common on Nix) may inject target, sysroot, and system-include arguments only when the named driver runs. scalps does not execute those drivers by default; it passes the recorded arguments to an in-process Clang frontend.
 
-To opt in to GCC-compatible discovery of the effective target and ordered system includes, pass a repeatable absolute allowlist glob:
+To opt in to GCC-compatible discovery of the effective target and ordered system includes:
 
 ```sh
-scalps index --query-driver '/nix/store/**-gcc-wrapper-*/bin/g++'
-scalps status --query-driver '/nix/store/**-gcc-wrapper-*/bin/g++'
+echo auto > .scalps/query-driver   # once per project
+scalps index
+scalps status
 ```
 
-Only a resolved driver path that matches the allowlist is executed, without a shell, with empty stdin, a bounded runtime, and a captured-output limit. Bare compiler names resolve through `PATH` before matching. An allowlist that matches no compilation command is an error. Prefer the narrowest pattern that covers the project's real drivers; a broad glob such as `/nix/store/**` would authorize any store path that later appears in a compilation database.
+`auto` authorizes the exact resolved compilers from `compile_commands.json`. On Nix, when every driver already resolves under `/nix/store/`, scalps does that automatically and prints the authorized paths. Prefer checking `.scalps/query-driver` into the project when the toolchain layout is stable; use `--query-driver none` to disable.
 
-The facility recovers GCC-compatible target and system-include configuration. It does not claim to reproduce every flag a wrapper might inject. Queried configuration participates in command identity and freshness. `scalps status` must re-authorize the same drivers with `--query-driver`; without that authorization, freshness of a previously queried index is unknown and the drivers are not run. To stop using discovery after a queried index was built, pass `scalps index --full` without `--query-driver`.
+Only a resolved driver path that matches the allowlist is executed, without a shell, with empty stdin, a bounded runtime, and a captured-output limit. Bare compiler names resolve through `PATH` before matching. An allowlist that matches no compilation command is an error. Prefer `auto` or exact paths over broad globs such as `/nix/store/**`.
+
+The facility recovers GCC-compatible target and system-include configuration. It does not claim to reproduce every flag a wrapper might inject. Queried configuration participates in command identity and freshness. `status` uses the same configuration sources as `index`. To stop using discovery after a queried index was built, pass `scalps index --full` with discovery disabled. Index from the same build environment that produced the compilation database when package includes are injected only through that environment.
 
 ## Reading a result
 

@@ -10,13 +10,14 @@ Private vulnerability reporting must be enabled on the GitHub repository before 
 
 ## Compiler query allowlists
 
-`scalps index` and `scalps status` accept an optional repeatable `--query-driver` allowlist so GCC-compatible compiler wrappers can report their effective target and system includes. This is a deliberate trust boundary:
+`scalps index` and `scalps status` authorize GCC-compatible compiler wrappers so they can report their effective target and system includes. This is a deliberate trust boundary:
 
-- Querying is disabled unless the user passes `--query-driver`.
+- Querying is off unless patterns come from `--query-driver`, `<project-root>/.scalps/query-driver`, or the Nix store default (every compilation driver resolves under `/nix/store/`, in which case those exact resolved paths are authorized and a note is printed). Use `--query-driver none` or a config line `none` to disable all of the above.
+- `auto` authorizes only the exact resolved absolute paths of compilers already listed in the compilation database.
 - Only the resolved, normalized path of a compilation-database driver is matched. Relative patterns are rejected.
 - Authorized drivers run without a shell, with empty stdin, a timeout, and an output-size limit. Arbitrary project flags that could load plugins or redirect program search are not forwarded.
 - An allowlist that matches no compilation command fails closed rather than appearing to enable discovery.
-- Prefer the narrowest absolute glob that covers the intended wrappers. Broad patterns such as `/nix/store/**` or `/**` authorize any matching executable that later appears in a compilation database.
-- `status` does not reuse stored query results from a previous run and does not re-run drivers unless the same class of allowlist is supplied again. Missing authorization yields unknown freshness instead of implicit execution.
+- Prefer `auto` or exact paths over broad globs. Patterns such as `/nix/store/**` or `/**` authorize any later matching path that appears in a compilation database.
+- `status` does not reuse stored query results from a previous run. It re-resolves authorization from the same sources as `index` and re-queries when authorized. Missing authorization yields unknown freshness instead of implicit execution.
 
-Treat compilation databases and allowlist patterns as sensitive configuration: both influence which local executables scalps may run.
+Treat compilation databases, project query-driver config, and allowlist patterns as sensitive configuration: they influence which local executables scalps may run.

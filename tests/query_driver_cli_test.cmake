@@ -149,8 +149,12 @@ require_match("${output}" "--query-driver <pattern>"
     "--help documents --query-driver")
 require_match("${output}" "Authorize GCC-compatible compiler"
     "--help describes query-driver purpose")
-require_match("${output}" "status must re-authorize"
-    "--help requires status re-authorization")
+require_match("${output}" "keyword 'auto'"
+    "--help documents auto exact-driver authorization")
+require_match("${output}" "\\.scalps/query-driver"
+    "--help documents project query-driver config")
+require_match("${output}" "/nix/store/"
+    "--help documents Nix store default authorization")
 require_match("${output}" "index --full"
     "--help documents disabling discovery with --full")
 
@@ -486,5 +490,44 @@ run_scalps(result output error status
 require_equal("${result}" "0" "status fresh after re-query")
 require_match("${output}" "Index is fresh\\."
     "re-queried index is fresh")
+
+# ---------------------------------------------------------------------------
+# auto authorizes exact resolved drivers; none disables discovery.
+# ---------------------------------------------------------------------------
+reset_workspace(auto-mode)
+write_driver("${driver_path}" "${driver_log}" "x86_64-unknown-linux-gnu"
+    "${sysinc}" "${builtin}" 0)
+compile_entry("${driver_path}" "a.cxx")
+write_compile_commands("${entry}")
+
+run_scalps(result output error index --query-driver auto -v)
+require_equal("${result}" "0" "auto query-driver indexes")
+require_match("${output}" "driver: .*/wrappers/bin/g\\+\\+"
+    "auto authorizes the exact resolved driver")
+require_match("${output}" "system includes: .*/sysinc"
+    "auto recovers system includes")
+
+run_scalps(result output error status --query-driver auto)
+require_equal("${result}" "0" "auto status is fresh")
+require_match("${output}" "Index is fresh\\."
+    "auto status re-authorizes")
+
+run_scalps(result output error status --query-driver none)
+require_equal("${result}" "2" "none leaves queried index unauthorized")
+require_match("${output}" "Index freshness is unknown\\."
+    "none reports unknown freshness for a queried index")
+
+file(WRITE "${project_directory}/.scalps/query-driver"
+    "# project allowlist\nauto\n")
+run_scalps(result output error status)
+require_equal("${result}" "0" "config auto status is fresh")
+require_match("${output}" "Index is fresh\\."
+    "config file supplies auto without CLI flags")
+
+file(WRITE "${project_directory}/.scalps/query-driver" "none\n")
+run_scalps(result output error status)
+require_equal("${result}" "2" "config none status is unauthorized")
+require_match("${output}" "Index freshness is unknown\\."
+    "config none disables discovery")
 
 message(STATUS "query-driver CLI tests passed")

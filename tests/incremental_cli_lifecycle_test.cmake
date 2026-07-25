@@ -49,6 +49,9 @@ function(reset_fixture name)
     set(directory "${TEST_DIRECTORY}/${name}")
     file(REMOVE_RECURSE "${directory}")
     file(MAKE_DIRECTORY "${directory}/build" "${directory}/.scalps")
+    # Lifecycle coverage is for unqueried incremental behavior. Disable Nix
+    # store auto-authorization when the test clang lives under /nix/store/.
+    file(WRITE "${directory}/.scalps/query-driver" "none\n")
     file(WRITE "${directory}/shared.hxx"
         "#pragma once\nnamespace fixture { inline int sharedValue() { return 4; } }\n")
     file(WRITE "${directory}/first.cxx" [=[#include "shared.hxx"

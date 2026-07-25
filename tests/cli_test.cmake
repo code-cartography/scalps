@@ -12,7 +12,11 @@ file(MAKE_DIRECTORY "${TEST_DIRECTORY}/build")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}/configured")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}/duplicate")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}/malformed")
+file(MAKE_DIRECTORY "${TEST_DIRECTORY}/.scalps")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}/.git/refs/heads")
+# Keep CLI coverage on the default unqueried path even when the build
+# compiler lives under /nix/store/ (which would otherwise auto-authorize).
+file(WRITE "${TEST_DIRECTORY}/.scalps/query-driver" "none\n")
 set(revision "0123456789abcdef0123456789abcdef01234567")
 file(WRITE "${TEST_DIRECTORY}/.git/HEAD" "ref: refs/heads/main\n")
 file(WRITE "${TEST_DIRECTORY}/.git/refs/heads/main" "${revision}\n")
