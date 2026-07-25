@@ -206,6 +206,20 @@ add_test(
         ${SCALPS_CLANG_RESOURCE_DIRECTORY}
 )
 
+add_executable(scalps_query_incremental_lifecycle_test
+    query_incremental_lifecycle_test.cxx
+)
+target_link_libraries(scalps_query_incremental_lifecycle_test
+    PRIVATE scalps_core
+)
+
+add_test(
+    NAME scalps_query_incremental_lifecycle
+    COMMAND scalps_query_incremental_lifecycle_test
+        ${CMAKE_CURRENT_BINARY_DIR}/query-incremental-lifecycle-test
+        ${SCALPS_CLANG_RESOURCE_DIRECTORY}
+)
+
 add_executable(scalps_cli_index_inspect
     cli_index_inspect.cxx
 )
