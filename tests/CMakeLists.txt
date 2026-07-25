@@ -93,6 +93,18 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/effective-command-test
 )
 
+add_executable(scalps_query_extraction_test
+    query_extraction_test.cxx
+)
+target_link_libraries(scalps_query_extraction_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_query_extraction
+    COMMAND scalps_query_extraction_test
+        ${CMAKE_CURRENT_BINARY_DIR}/query-extraction-test
+        ${SCALPS_CLANG_RESOURCE_DIRECTORY}
+)
+
 add_executable(scalps_storage_test
     storage_test.cxx
 )
