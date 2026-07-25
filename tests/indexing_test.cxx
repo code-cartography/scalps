@@ -125,19 +125,24 @@ void test_identifier_tokens() {
 
 void test_input_manifest_records_command_and_file_identity() {
     scalps::IndexInputManifest manifest;
-    manifest.translation_units.push_back(
-        {"src/editor.cxx",
-         "sha256:command",
-         {{scalps::InputPathKind::project, "include/editor.hxx",
-           "sha256:header"},
-          {scalps::InputPathKind::external, "/usr/include/stddef.h",
-           "sha256:system"}}});
+    scalps::TranslationUnitInput unit;
+    unit.project_file = "src/editor.cxx";
+    unit.command_hash = "sha256:command";
+    unit.effective_command_hash = "sha256:effective";
+    unit.dependencies = {
+        {scalps::InputPathKind::project, "include/editor.hxx", "sha256:header"},
+        {scalps::InputPathKind::external, "/usr/include/stddef.h",
+         "sha256:system"}};
+    manifest.translation_units.push_back(std::move(unit));
 
     const auto copy = manifest;
     expect(copy == manifest,
            "an input manifest retains commands and dependency identities");
     expect(copy.version == scalps::current_input_manifest_version,
            "a new manifest uses the current manifest version");
+    expect(copy.translation_units.front().effective_command_hash ==
+               "sha256:effective",
+           "an input manifest retains effective command hashes");
 }
 
 void test_make_input_manifest(const fs::path &directory) {
@@ -170,6 +175,13 @@ void test_make_input_manifest(const fs::path &directory) {
                input.command_hash ==
                    scalps::compilation_command_hash(database.commands.front()),
            "the manifest identifies the normalized compilation command");
+    expect(!input.effective_command_hash.empty() &&
+               input.effective_command_hash.rfind("sha256:", 0) == 0 &&
+               input.query_protocol_version == 0 &&
+               input.resolved_driver.empty() &&
+               input.query_configuration_hash.empty(),
+           "unqueried manifests store effective hashes without query "
+           "provenance");
     expect(input.dependencies.size() == 3 &&
                std::any_of(input.dependencies.begin(), input.dependencies.end(),
                            [](const auto &entry) {
@@ -490,8 +502,11 @@ void test_incremental_update_classification(const fs::path &directory) {
     for (const auto *command :
          {&reusable, &affected, &old_changed, &removed}) {
         const auto identity = command_identity(*command);
-        manifest.translation_units.push_back(
-            {identity.project_file, identity.command_hash, {}});
+        scalps::TranslationUnitInput unit;
+        unit.project_file = identity.project_file;
+        unit.command_hash = identity.command_hash;
+        unit.effective_command_hash = identity.command_hash;
+        manifest.translation_units.push_back(std::move(unit));
     }
     scalps::LoadedCompilationDatabase database;
     database.project_root = directory;
@@ -528,8 +543,11 @@ void test_distinct_commands_for_one_source(const fs::path &directory) {
     scalps::IndexInputManifest manifest;
     for (const auto *command : {&old_changed, &retained}) {
         const auto identity = command_identity(*command);
-        manifest.translation_units.push_back(
-            {identity.project_file, identity.command_hash, {}});
+        scalps::TranslationUnitInput unit;
+        unit.project_file = identity.project_file;
+        unit.command_hash = identity.command_hash;
+        unit.effective_command_hash = identity.command_hash;
+        manifest.translation_units.push_back(std::move(unit));
     }
     scalps::LoadedCompilationDatabase database;
     database.commands = {retained, new_changed};
@@ -571,8 +589,11 @@ scalps::PriorIndexPlanningInput ready_prior(
     prior.identity.compilation_database_hash = "sha256:test";
     for (const auto &command : commands) {
         const auto identity = command_identity(command);
-        prior.manifest.translation_units.push_back(
-            {identity.project_file, identity.command_hash, {}});
+        scalps::TranslationUnitInput unit;
+        unit.project_file = identity.project_file;
+        unit.command_hash = identity.command_hash;
+        unit.effective_command_hash = identity.command_hash;
+        prior.manifest.translation_units.push_back(std::move(unit));
     }
     return prior;
 }

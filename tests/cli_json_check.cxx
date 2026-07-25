@@ -237,7 +237,7 @@ void check_verbose_cli(const Json::Value &document,
                     "ranking_configuration_version", "source_revision"},
                    "index identity");
     expect(index["storage_schema_version"].isInt() &&
-               index["storage_schema_version"].asInt() == 6 &&
+               index["storage_schema_version"].asInt() == 7 &&
                index["extractor_version"].isInt() &&
                index["extractor_version"].asInt() == 5 &&
                index["ranking_configuration_version"].isInt() &&

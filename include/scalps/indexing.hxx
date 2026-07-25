@@ -9,10 +9,13 @@
 
 namespace scalps {
 struct CompilationCommand;
+class CompilerQueryService;
 struct DefinitionRecord;
 struct ExtractionResult;
 struct LoadedCompilationDatabase;
 struct MergeResult;
+struct PreparedCompilationCommand;
+struct CompilerQueryResult;
 
 enum class PriorIndexState {
     ready,
@@ -69,9 +72,31 @@ void populate_identifier_tokens(std::vector<DefinitionRecord> &definitions);
 
 std::string file_content_hash(const std::filesystem::path &path);
 std::string compilation_command_hash(const CompilationCommand &command);
+
+// Hash of the prepared Clang argument vector and command paths. Derived
+// target and include configuration participate so query changes invalidate
+// reusable artifacts.
+std::string effective_compilation_command_hash(
+    const CompilationCommand &command,
+    const PreparedCompilationCommand &prepared);
+
+// Hash of a successful query's target and ordered system-include list.
+std::string query_configuration_hash(const CompilerQueryResult &result);
+
+// Fill recorded and effective hashes plus optional query provenance on input.
+// input.project_file and dependencies are left unchanged.
+void apply_command_provenance(TranslationUnitInput &input,
+                              const CompilationCommand &command,
+                              const PreparedCompilationCommand &prepared);
+
+// Build the input manifest for successfully extracted commands. When
+// query_service is non-null, authorized drivers are queried so effective
+// hashes and query fingerprints match the extraction that produced the
+// artifacts. Query failures throw QueryDriverError.
 IndexInputManifest make_input_manifest(
     const LoadedCompilationDatabase &database,
-    const ExtractionResult &extraction);
+    const ExtractionResult &extraction,
+    CompilerQueryService *query_service = nullptr);
 std::vector<TranslationUnitArtifact> make_translation_unit_artifacts(
     const LoadedCompilationDatabase &database,
     const ExtractionResult &extraction,

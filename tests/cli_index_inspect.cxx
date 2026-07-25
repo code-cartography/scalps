@@ -50,6 +50,11 @@ int main(int argc, char **argv) {
         std::any_of(manifest.translation_units.begin(),
                     manifest.translation_units.end(), [](const auto &input) {
                         return input.command_hash.rfind("sha256:", 0) != 0 ||
+                               input.effective_command_hash.rfind("sha256:",
+                                                                 0) != 0 ||
+                               input.query_protocol_version != 0 ||
+                               !input.resolved_driver.empty() ||
+                               !input.query_configuration_hash.empty() ||
                                input.dependencies.empty();
                     })) {
         fail("complete translation-unit input manifests were not stored");

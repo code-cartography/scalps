@@ -22,7 +22,7 @@ ctest --test-dir build --output-on-failure
 
 ## Full scalpel-editor index
 
-The full evaluation project contains 111 accepted compilation commands. With schema version 6, extractor version 5, and ranking configuration version 4, indexing produced:
+The full evaluation project contains 111 accepted compilation commands. With schema version 7, extractor version 5, and ranking configuration version 4, indexing produced:
 
 - 111 successful translation units and no failed translation units.
 - 4,434 merged definitions.

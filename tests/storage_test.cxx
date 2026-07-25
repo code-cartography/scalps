@@ -53,14 +53,31 @@ scalps::IndexIdentity make_identity(std::string hash = "sha256:old-hash") {
     return identity;
 }
 
+scalps::TranslationUnitInput make_unit_input(
+    std::string project_file, std::string command_hash,
+    std::vector<scalps::InputFileIdentity> dependencies = {},
+    std::string effective_command_hash = {},
+    std::string resolved_driver = {}, int query_protocol_version = 0,
+    std::string query_configuration_hash = {}) {
+    if (effective_command_hash.empty()) {
+        effective_command_hash = command_hash;
+    }
+    return {std::move(project_file),
+            std::move(command_hash),
+            std::move(effective_command_hash),
+            std::move(resolved_driver),
+            query_protocol_version,
+            std::move(query_configuration_hash),
+            std::move(dependencies)};
+}
+
 scalps::IndexInputManifest make_manifest(
     std::string command_hash = "sha256:command") {
     scalps::IndexInputManifest manifest;
-    manifest.translation_units.push_back(
-        {"src/editor.cxx",
-         std::move(command_hash),
-         {{scalps::InputPathKind::project, "include/editor.hxx",
-           "sha256:header"}}});
+    manifest.translation_units.push_back(make_unit_input(
+        "src/editor.cxx", std::move(command_hash),
+        {{scalps::InputPathKind::project, "include/editor.hxx",
+          "sha256:header"}}));
     return manifest;
 }
 
@@ -470,18 +487,22 @@ void test_staged_translation_unit_replacements(
     remove_database(destination);
     const scalps::IndexInputManifest old_manifest{
         scalps::current_input_manifest_version,
-        {{"src/reusable.cxx", "sha256:reusable",
-          {{scalps::InputPathKind::project, "include/reusable.hxx",
-            "sha256:reusable-header"}}},
-         {"src/changed.cxx", "sha256:changed-old",
-          {{scalps::InputPathKind::project, "include/old.hxx",
-            "sha256:old-header"}}},
-         {"src/affected.cxx", "sha256:affected",
-          {{scalps::InputPathKind::project, "include/affected.hxx",
-            "sha256:affected-old"}}},
-         {"src/removed.cxx", "sha256:removed",
-          {{scalps::InputPathKind::external, "/sdk/removed.hxx",
-            "sha256:removed-header"}}}}};
+        {make_unit_input(
+             "src/reusable.cxx", "sha256:reusable",
+             {{scalps::InputPathKind::project, "include/reusable.hxx",
+               "sha256:reusable-header"}}),
+         make_unit_input(
+             "src/changed.cxx", "sha256:changed-old",
+             {{scalps::InputPathKind::project, "include/old.hxx",
+               "sha256:old-header"}}),
+         make_unit_input(
+             "src/affected.cxx", "sha256:affected",
+             {{scalps::InputPathKind::project, "include/affected.hxx",
+               "sha256:affected-old"}}),
+         make_unit_input(
+             "src/removed.cxx", "sha256:removed",
+             {{scalps::InputPathKind::external, "/sdk/removed.hxx",
+               "sha256:removed-header"}})}};
     const std::vector<scalps::TranslationUnitArtifact> old_artifacts{
         {"src/reusable.cxx", "sha256:reusable",
          {make_record("usr-reusable")}},
@@ -515,18 +536,21 @@ void test_staged_translation_unit_replacements(
         {"src/affected.cxx", "sha256:affected"},
     };
     const std::vector<scalps::TranslationUnitReplacement> replacements{
-        {{"src/changed.cxx", "sha256:changed-new",
-          {{scalps::InputPathKind::project, "include/new.hxx",
-            "sha256:new-header"}}},
+        {make_unit_input(
+             "src/changed.cxx", "sha256:changed-new",
+             {{scalps::InputPathKind::project, "include/new.hxx",
+               "sha256:new-header"}}),
          {"src/changed.cxx", "sha256:changed-new",
           {make_record("usr-changed-new")}}},
-        {{"src/added.cxx", "sha256:added",
-          {{scalps::InputPathKind::external, "/generated/added.hxx",
-            "sha256:added-header"}}},
+        {make_unit_input(
+             "src/added.cxx", "sha256:added",
+             {{scalps::InputPathKind::external, "/generated/added.hxx",
+               "sha256:added-header"}}),
          {"src/added.cxx", "sha256:added", {make_record("usr-added")}}},
-        {{"src/affected.cxx", "sha256:affected",
-          {{scalps::InputPathKind::project, "include/affected.hxx",
-            "sha256:affected-new"}}},
+        {make_unit_input(
+             "src/affected.cxx", "sha256:affected",
+             {{scalps::InputPathKind::project, "include/affected.hxx",
+               "sha256:affected-new"}}),
          {"src/affected.cxx", "sha256:affected",
           {make_record("usr-affected-new")}}},
     };
@@ -582,8 +606,8 @@ void test_staged_searchable_record_rebuild(
     remove_database(destination);
     const scalps::IndexInputManifest manifest{
         scalps::current_input_manifest_version,
-        {{"src/first.cxx", "sha256:first", {}},
-         {"src/second.cxx", "sha256:second", {}}}};
+        {make_unit_input("src/first.cxx", "sha256:first"),
+         make_unit_input("src/second.cxx", "sha256:second")}};
 
     auto first = make_record("usr-shared");
     first.identifier_tokens = {"stale"};
@@ -648,10 +672,9 @@ void test_staged_definition_identity_is_stable(
     remove_database(second_path);
     remove_database(destination);
     const auto identity = make_identity();
-    const scalps::TranslationUnitInput first_input{
-        "src/first.cxx", "sha256:first", {}};
-    const scalps::TranslationUnitInput second_input{
-        "src/second.cxx", "sha256:second", {}};
+    const auto first_input = make_unit_input("src/first.cxx", "sha256:first");
+    const auto second_input =
+        make_unit_input("src/second.cxx", "sha256:second");
     const auto first_record = make_record("usr-z");
     const auto second_record = make_record("usr-a");
     {
@@ -710,9 +733,9 @@ void test_staged_conflicts_reject_searchable_rebuild(
     second.signature = "void fixture::Editor::setWrapMode(long mode)";
     const scalps::IndexInputManifest manifest{
         scalps::current_input_manifest_version,
-        {{"src/shared.cxx", "sha256:first", {}},
-         {"src/shared.cxx", "sha256:second", {}},
-         {"src/other.cxx", "sha256:other", {}}}};
+        {make_unit_input("src/shared.cxx", "sha256:first"),
+         make_unit_input("src/shared.cxx", "sha256:second"),
+         make_unit_input("src/other.cxx", "sha256:other")}};
     const std::vector<scalps::TranslationUnitArtifact> artifacts{
         {"src/shared.cxx", "sha256:first", {first}},
         {"src/shared.cxx", "sha256:second", {second}},
@@ -753,10 +776,8 @@ void test_staged_deletion_removes_derived_evidence(
     const auto destination = path.string() + ".deletion-destination";
     remove_database(destination);
     const auto identity = make_identity();
-    const scalps::TranslationUnitInput retained_input{
-        "src/retained.cxx", "sha256:retained", {}};
-    const scalps::TranslationUnitInput removed_input{
-        "src/removed.cxx", "sha256:removed", {}};
+    const auto retained_input = make_unit_input("src/retained.cxx", "sha256:retained");
+    const auto removed_input = make_unit_input("src/removed.cxx", "sha256:removed");
     auto retained_header = make_record("usr-header");
     retained_header.direct_calls = {"fixture::retainedCall"};
     auto removed_header = retained_header;
@@ -823,12 +844,9 @@ void test_staged_replacement_conflict_appears_and_resolves(
     const auto destination = path.string() + ".replacement-destination";
     remove_database(destination);
     const auto identity = make_identity();
-    const scalps::TranslationUnitInput retained_input{
-        "src/retained.cxx", "sha256:retained", {}};
-    const scalps::TranslationUnitInput old_input{
-        "src/replaced.cxx", "sha256:old", {}};
-    const scalps::TranslationUnitInput new_input{
-        "src/replaced.cxx", "sha256:new", {}};
+    const auto retained_input = make_unit_input("src/retained.cxx", "sha256:retained");
+    const auto old_input = make_unit_input("src/replaced.cxx", "sha256:old");
+    const auto new_input = make_unit_input("src/replaced.cxx", "sha256:new");
     auto compatible = make_record("usr-replacement");
     auto conflicting = compatible;
     conflicting.body = "{\n    wrap_mode_ = mode + 1;\n}";
@@ -936,15 +954,18 @@ void test_translation_unit_artifacts_round_trip(
     remove_database(path);
     scalps::IndexInputManifest manifest;
     manifest.translation_units = {
-        {"src/first.cxx", "sha256:first",
-         {{scalps::InputPathKind::project, "include/shared.hxx",
-           "sha256:shared"}}},
-        {"src/second.cxx", "sha256:second",
-         {{scalps::InputPathKind::project, "include/shared.hxx",
-           "sha256:shared"}}},
-        {"src/first.cxx", "sha256:first-debug",
-         {{scalps::InputPathKind::external, "/opt/sdk/config.hxx",
-           "sha256:config"}}},
+        make_unit_input(
+            "src/first.cxx", "sha256:first",
+            {{scalps::InputPathKind::project, "include/shared.hxx",
+              "sha256:shared"}}),
+        make_unit_input(
+            "src/second.cxx", "sha256:second",
+            {{scalps::InputPathKind::project, "include/shared.hxx",
+              "sha256:shared"}}),
+        make_unit_input(
+            "src/first.cxx", "sha256:first-debug",
+            {{scalps::InputPathKind::external, "/opt/sdk/config.hxx",
+              "sha256:config"}}),
     };
 
     auto first_header = make_record("usr-inline-header");
@@ -1027,6 +1048,43 @@ void test_translation_unit_artifact_write_validation(
                     {{"src/editor.cxx", "sha256:command",
                       {incomplete_definition}}},
                     "incomplete raw definition identity is rejected");
+
+    auto missing_effective = make_manifest();
+    missing_effective.translation_units[0].effective_command_hash.clear();
+    expect_rejected(missing_effective, {},
+                    "missing effective command hash is rejected");
+
+    auto queried_incomplete = make_manifest();
+    queried_incomplete.translation_units[0].query_protocol_version = 1;
+    expect_rejected(queried_incomplete, {},
+                    "queried provenance without driver or config hash is "
+                    "rejected");
+
+    auto unqueried_with_driver = make_manifest();
+    unqueried_with_driver.translation_units[0].resolved_driver =
+        "/usr/bin/g++";
+    expect_rejected(unqueried_with_driver, {},
+                    "unqueried provenance with a resolved driver is rejected");
+
+    auto queried_complete = make_manifest();
+    queried_complete.translation_units[0].query_protocol_version = 1;
+    queried_complete.translation_units[0].resolved_driver = "/usr/bin/g++";
+    queried_complete.translation_units[0].query_configuration_hash =
+        "sha256:query-config";
+    queried_complete.translation_units[0].effective_command_hash =
+        "sha256:effective-queried";
+    storage.replace_index(
+        make_generation({}, make_identity(), queried_complete));
+    expect(storage.input_manifest() == queried_complete,
+           "queried command provenance round-trips through storage");
+    {
+        scalps::DefinitionStorage reopened(path,
+                                           scalps::StorageOpenMode::read_only);
+        expect(reopened.input_manifest() == queried_complete,
+               "reopened storage retains queried command provenance");
+    }
+    storage.replace_index(
+        make_generation({}, make_identity(), make_manifest()));
 
     auto incompatible = manifest;
     ++incompatible.version;
@@ -1302,13 +1360,13 @@ void test_manifest_version_loading(const std::filesystem::path &path) {
     }
 
     execute_sql(path,
-                "UPDATE metadata SET value = '2' "
+                "UPDATE metadata SET value = '99' "
                 "WHERE key = 'input_manifest_version'",
                 "test can change the stored manifest version");
     {
         scalps::DefinitionStorage storage(path,
                                           scalps::StorageOpenMode::read_only);
-        expect(storage.input_manifest().version == 2,
+        expect(storage.input_manifest().version == 99,
                "reading preserves an incompatible manifest version");
     }
 

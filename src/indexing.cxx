@@ -22,8 +22,10 @@
 #include "sha256.hxx"
 #include "scalps/compilation_database.hxx"
 #include "scalps/definition.hxx"
+#include "scalps/effective_command.hxx"
 #include "scalps/extraction.hxx"
 #include "scalps/merge.hxx"
+#include "scalps/query_driver.hxx"
 #include "scalps/search.hxx"
 #include "scalps/index_manifest.hxx"
 #include "scalps/storage.hxx"
@@ -237,6 +239,49 @@ std::string compilation_command_hash(const CompilationCommand &command) {
     return hash.finish();
 }
 
+std::string effective_compilation_command_hash(
+    const CompilationCommand &command,
+    const PreparedCompilationCommand &prepared) {
+    internal::Sha256 hash;
+    hash.add_part(command.directory.generic_string());
+    hash.add_part(command.file.generic_string());
+    hash.add_part(command.project_file);
+    for (const auto &argument : prepared.clang_arguments) {
+        hash.add_part(argument);
+    }
+    hash.add_part(command.output);
+    return hash.finish();
+}
+
+std::string query_configuration_hash(const CompilerQueryResult &result) {
+    internal::Sha256 hash;
+    hash.add_part(std::to_string(compiler_query_protocol_version));
+    hash.add_part(result.target);
+    hash.add_part(std::to_string(result.system_includes.size()));
+    for (const auto &include : result.system_includes) {
+        hash.add_part(include.generic_string());
+    }
+    return hash.finish();
+}
+
+void apply_command_provenance(TranslationUnitInput &input,
+                              const CompilationCommand &command,
+                              const PreparedCompilationCommand &prepared) {
+    input.command_hash = compilation_command_hash(command);
+    input.effective_command_hash =
+        effective_compilation_command_hash(command, prepared);
+    if (prepared.query_result && prepared.resolved_driver) {
+        input.resolved_driver = prepared.resolved_driver->generic_string();
+        input.query_protocol_version = compiler_query_protocol_version;
+        input.query_configuration_hash =
+            query_configuration_hash(*prepared.query_result);
+    } else {
+        input.resolved_driver.clear();
+        input.query_protocol_version = 0;
+        input.query_configuration_hash.clear();
+    }
+}
+
 bool has_unsupported_dependency_inputs(const CompilationCommand &command) {
     constexpr std::array<std::string_view, 8> unsupported{
         "-include-pch",      "-include-pth",          "-fmodules",
@@ -257,7 +302,8 @@ bool has_unsupported_dependency_inputs(const CompilationCommand &command) {
 
 IndexInputManifest make_input_manifest(
     const LoadedCompilationDatabase &database,
-    const ExtractionResult &extraction) {
+    const ExtractionResult &extraction,
+    CompilerQueryService *query_service) {
     IndexInputManifest manifest;
     std::map<std::string, std::string> content_hashes;
     std::set<std::pair<std::string, std::string>> seen_commands;
@@ -270,7 +316,9 @@ IndexInputManifest make_input_manifest(
         const auto &command = database.commands[extracted.command_index];
         TranslationUnitInput input;
         input.project_file = command.project_file;
-        input.command_hash = compilation_command_hash(command);
+        const auto prepared = prepare_compilation_command(
+            command, query_service, SCALPS_CLANG_RESOURCE_DIRECTORY);
+        apply_command_provenance(input, command, prepared);
         if (!seen_commands.emplace(input.project_file, input.command_hash)
                  .second) {
             continue;

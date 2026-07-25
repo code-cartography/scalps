@@ -5,7 +5,9 @@
 
 namespace scalps {
 
-inline constexpr int current_input_manifest_version = 1;
+// Version 2 records recorded and effective compilation-command hashes plus
+// optional compiler-query provenance for freshness planning.
+inline constexpr int current_input_manifest_version = 2;
 
 enum class InputPathKind {
     project,
@@ -24,15 +26,31 @@ struct InputFileIdentity {
     }
 };
 
+// One accepted translation unit's recorded inputs and command provenance.
+// command_hash is the recorded compilation-command identity used to match
+// stored and current commands. effective_command_hash identifies the Clang
+// argument vector that produced the stored artifacts, including any derived
+// query configuration. When the unit was indexed without compiler querying,
+// resolved_driver and query_configuration_hash are empty and
+// query_protocol_version is 0.
 struct TranslationUnitInput {
     std::string project_file;
     std::string command_hash;
+    std::string effective_command_hash;
+    std::string resolved_driver;
+    int query_protocol_version = 0;
+    std::string query_configuration_hash;
     std::vector<InputFileIdentity> dependencies;
 
     friend bool operator==(const TranslationUnitInput &left,
                            const TranslationUnitInput &right) {
         return left.project_file == right.project_file &&
                left.command_hash == right.command_hash &&
+               left.effective_command_hash == right.effective_command_hash &&
+               left.resolved_driver == right.resolved_driver &&
+               left.query_protocol_version == right.query_protocol_version &&
+               left.query_configuration_hash ==
+                   right.query_configuration_hash &&
                left.dependencies == right.dependencies;
     }
 };

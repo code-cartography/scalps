@@ -64,15 +64,21 @@ scalps::CompleteIndexGeneration make_generation(
     scalps::IndexIdentity identity;
     identity.compilation_database_hash = "sha256:context-database";
     scalps::IndexInputManifest manifest;
-    manifest.translation_units = {
-        {"src/context.cxx",
-         "sha256:first-command",
-         {{scalps::InputPathKind::project, "src/context.cxx", hash}}},
-        {"src/second.cxx",
-         "sha256:second-command",
-         {{scalps::InputPathKind::project, "src/context.cxx",
-           second_hash.empty() ? hash : std::move(second_hash)}}},
-    };
+    scalps::TranslationUnitInput first_unit;
+    first_unit.project_file = "src/context.cxx";
+    first_unit.command_hash = "sha256:first-command";
+    first_unit.effective_command_hash = "sha256:first-command";
+    first_unit.dependencies = {
+        {scalps::InputPathKind::project, "src/context.cxx", hash}};
+    scalps::TranslationUnitInput second_unit;
+    second_unit.project_file = "src/second.cxx";
+    second_unit.command_hash = "sha256:second-command";
+    second_unit.effective_command_hash = "sha256:second-command";
+    second_unit.dependencies = {
+        {scalps::InputPathKind::project, "src/context.cxx",
+         second_hash.empty() ? hash : std::move(second_hash)}};
+    manifest.translation_units = {std::move(first_unit),
+                                  std::move(second_unit)};
     return {
         identity,
         manifest,

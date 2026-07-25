@@ -349,6 +349,11 @@ CREATE TABLE translation_units (
     ordinal INTEGER NOT NULL UNIQUE CHECK (ordinal >= 0),
     project_file TEXT NOT NULL,
     command_hash TEXT NOT NULL,
+    effective_command_hash TEXT NOT NULL,
+    resolved_driver TEXT NOT NULL,
+    query_protocol_version INTEGER NOT NULL
+        CHECK (query_protocol_version >= 0),
+    query_configuration_hash TEXT NOT NULL,
     UNIQUE (project_file, command_hash)
 );
 CREATE TABLE translation_unit_dependencies (
@@ -685,8 +690,22 @@ void validate_input_manifest_entries(const IndexInputManifest &manifest,
     std::set<std::pair<std::string, std::string>> command_identities;
     for (const auto &translation_unit : manifest.translation_units) {
         if (translation_unit.project_file.empty() ||
-            translation_unit.command_hash.empty()) {
+            translation_unit.command_hash.empty() ||
+            translation_unit.effective_command_hash.empty()) {
             failure("translation-unit input is incomplete");
+        }
+        if (translation_unit.query_protocol_version < 0) {
+            failure("query protocol version is negative");
+        }
+        const bool queried = translation_unit.query_protocol_version != 0;
+        if (queried) {
+            if (translation_unit.resolved_driver.empty() ||
+                translation_unit.query_configuration_hash.empty()) {
+                failure("queried translation-unit provenance is incomplete");
+            }
+        } else if (!translation_unit.resolved_driver.empty() ||
+                   !translation_unit.query_configuration_hash.empty()) {
+            failure("unqueried translation-unit has query provenance");
         }
         if (!command_identities
                  .emplace(translation_unit.project_file,
@@ -750,6 +769,8 @@ void validate_schema(sqlite3 *database) {
             "validate FTS5 storage schema");
     prepare(database,
             "SELECT tu.ordinal, tu.project_file, tu.command_hash, "
+            "tu.effective_command_hash, tu.resolved_driver, "
+            "tu.query_protocol_version, tu.query_configuration_hash, "
             "dep.ordinal, dep.path_kind, dep.path, dep.content_hash "
             "FROM translation_units AS tu "
             "LEFT JOIN translation_unit_dependencies AS dep "
@@ -778,11 +799,13 @@ void validate_schema(sqlite3 *database) {
 
 void insert_input_manifest(sqlite3 *database,
                            const IndexInputManifest &manifest) {
-    auto insert_translation_unit =
-        prepare(database,
-                "INSERT INTO translation_units "
-                "(ordinal, project_file, command_hash) VALUES (?, ?, ?)",
-                "prepare translation-unit input insertion");
+    auto insert_translation_unit = prepare(
+        database,
+        "INSERT INTO translation_units "
+        "(ordinal, project_file, command_hash, effective_command_hash, "
+        "resolved_driver, query_protocol_version, query_configuration_hash) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "prepare translation-unit input insertion");
     auto insert_dependency =
         prepare(database,
                 "INSERT INTO translation_unit_dependencies "
@@ -803,6 +826,19 @@ void insert_input_manifest(sqlite3 *database,
         bind_text(database, insert_translation_unit.get(), 3,
                   translation_unit.command_hash,
                   "bind translation-unit command hash");
+        bind_text(database, insert_translation_unit.get(), 4,
+                  translation_unit.effective_command_hash,
+                  "bind translation-unit effective command hash");
+        bind_text(database, insert_translation_unit.get(), 5,
+                  translation_unit.resolved_driver,
+                  "bind translation-unit resolved driver");
+        bind_integer(database, insert_translation_unit.get(), 6,
+                     static_cast<std::size_t>(
+                         translation_unit.query_protocol_version),
+                     "bind translation-unit query protocol version");
+        bind_text(database, insert_translation_unit.get(), 7,
+                  translation_unit.query_configuration_hash,
+                  "bind translation-unit query configuration hash");
         expect_done(database, insert_translation_unit.get(),
                     "insert translation-unit input");
         const auto translation_unit_id = sqlite3_last_insert_rowid(database);
@@ -858,10 +894,13 @@ IndexInputManifest read_input_manifest(sqlite3 *database) {
         throw_error(database, "read input manifest version", version_code);
     }
 
-    auto units = prepare(database,
-                         "SELECT id, ordinal, project_file, command_hash "
-                         "FROM translation_units ORDER BY ordinal",
-                         "read translation-unit inputs");
+    auto units = prepare(
+        database,
+        "SELECT id, ordinal, project_file, command_hash, "
+        "effective_command_hash, resolved_driver, query_protocol_version, "
+        "query_configuration_hash "
+        "FROM translation_units ORDER BY ordinal",
+        "read translation-unit inputs");
     for (;;) {
         const auto code = sqlite3_step(units.get());
         if (code == SQLITE_DONE) {
@@ -881,6 +920,16 @@ IndexInputManifest read_input_manifest(sqlite3 *database) {
                                         "read translation-unit project file");
         unit.command_hash = column_text(database, units.get(), 3,
                                         "read translation-unit command hash");
+        unit.effective_command_hash = column_text(
+            database, units.get(), 4,
+            "read translation-unit effective command hash");
+        unit.resolved_driver = column_text(
+            database, units.get(), 5, "read translation-unit resolved driver");
+        unit.query_protocol_version = static_cast<int>(column_size(
+            units.get(), 6, "read translation-unit query protocol version"));
+        unit.query_configuration_hash = column_text(
+            database, units.get(), 7,
+            "read translation-unit query configuration hash");
         auto dependencies =
             prepare(database,
                     "SELECT ordinal, path_kind, path, content_hash "

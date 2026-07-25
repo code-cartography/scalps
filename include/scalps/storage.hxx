@@ -18,7 +18,7 @@
 namespace scalps {
 struct QueryAnalysis;
 
-inline constexpr int storage_schema_version = 6;
+inline constexpr int storage_schema_version = 7;
 inline constexpr int current_extractor_version = 5;
 
 // Identifies the inputs and code that produced one complete index. An absent

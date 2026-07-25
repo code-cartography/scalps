@@ -146,11 +146,15 @@ void prepare_context_index(const std::filesystem::path &path) {
     const std::vector<scalps::DefinitionRecord> definitions{
         previous, target, overload_int, overload_double, next};
     const auto hash = scalps::file_content_hash(source_path);
+    scalps::TranslationUnitInput unit;
+    unit.project_file = "context_source.cxx";
+    unit.command_hash = "sha256:context-command";
+    unit.effective_command_hash = "sha256:context-command";
+    unit.dependencies = {
+        {scalps::InputPathKind::project, "context_source.cxx", hash}};
     const scalps::IndexInputManifest manifest{
         scalps::current_input_manifest_version,
-        {{"context_source.cxx",
-          "sha256:context-command",
-          {{scalps::InputPathKind::project, "context_source.cxx", hash}}}},
+        {std::move(unit)},
     };
     scalps::IndexIdentity identity;
     identity.compilation_database_hash = "sha256:context-cli-fixture";

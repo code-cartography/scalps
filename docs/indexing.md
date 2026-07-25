@@ -76,7 +76,7 @@ A normal written function that uses macros is still eligible. Macro-expanded typ
 
 Full indexing collects and validates all records before starting replacement. Incremental indexing clones the prior complete database with SQLite's snapshot operation into a temporary database beside the destination, replaces affected translation-unit artifacts there, and derives all merged definitions, tokens, relationships, and FTS rows again from the complete staged appearance set. Stale rows are removed only in this staged generation.
 
-The same transaction stores an input manifest for each accepted translation unit. Each entry contains the normalized compilation-command identity and content hashes for the main source, headers reported by Clang's preprocessor, system and generated headers, and response files named by the command. Project inputs use project-relative paths; inputs outside the project use normalized absolute paths.
+The same transaction stores an input manifest for each accepted translation unit. Each entry contains the recorded compilation-command hash, the effective Clang-command hash (including any derived query configuration), optional compiler-query provenance (resolved driver, protocol version, and configuration hash), and content hashes for the main source, headers reported by Clang's preprocessor, system and generated headers, and response files named by the command. Project inputs use project-relative paths; inputs outside the project use normalized absolute paths.
 
 Parse failures, invalid project commands, skipped eligible definitions, merge conflicts, storage errors, and handled interruptions do not leave a partial index visible. The staged database is installed with a same-directory atomic rename only after all accepted translation units and derived records pass validation. Until that rename, readers continue to see the prior complete generation. Temporary databases are removed when a handled failure unwinds; an abandoned temporary file after process termination is never used as the searchable index and a later invocation can proceed normally.
 
@@ -100,7 +100,7 @@ Finalizing...
 
 The metadata stored with a complete index includes the schema version, extractor version, ranking-configuration version, compilation-database hash, and source revision when the project is in a readable Git checkout.
 
-The current versions are schema 5, extractor 4, and ranking configuration 3. A version change can make existing stored records or scores incompatible with the current executable. Search rejects an incompatible index with the found and expected versions; rerun indexing with the current executable to continue. Indexing chooses clean rebuilding or compatible artifact reuse according to which version changed.
+The current versions are schema 7, extractor 5, ranking configuration 4, and input-manifest version 2. A version change can make existing stored records or scores incompatible with the current executable. Search rejects an incompatible index with the found and expected versions; rerun indexing with the current executable to continue. Indexing chooses clean rebuilding or compatible artifact reuse according to which version changed.
 
 The compilation-database hash and source revision describe what was indexed. Search does not run a freshness check automatically. Run `scalps status` after relevant source or compile-command changes, then rerun `scalps index` when it reports a stale index. Running `scalps index` directly performs the same freshness planning itself.
 

@@ -36,7 +36,7 @@ The compact document is intended for ordinary editor and automation use. It cont
   "schema_version": 1,
   "query": "set line wrap mode",
   "index": {
-    "storage_schema_version": 6,
+    "storage_schema_version": 7,
     "extractor_version": 5,
     "compilation_database_hash": "sha256:0123456789abcdef",
     "ranking_configuration_version": 4,
