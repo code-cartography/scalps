@@ -4,6 +4,13 @@ find_program(SCALPS_TEST_CLANG_COMPILER
     REQUIRED
 )
 
+add_test(
+    NAME scalps_commit_message
+    COMMAND sh
+        ${CMAKE_CURRENT_SOURCE_DIR}/commit_message_test.sh
+        ${CMAKE_SOURCE_DIR}/tools/commit
+)
+
 add_library(scalps_fixture OBJECT
     fixtures/definitions.cxx
     fixtures/definitions_second.cxx

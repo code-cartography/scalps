@@ -1,0 +1,107 @@
+#!/bin/sh
+
+set -eu
+
+usage() {
+    cat >&2 <<'EOF'
+usage: tools/commit [--print] <subject> [<body-paragraph> ...]
+
+Wrap body paragraphs to 72 columns, validate the complete message with the
+repository commit-msg hook, and commit the staged changes. Use --print to
+write the validated message to standard output without committing.
+EOF
+}
+
+mode=commit
+case "${1-}" in
+--print)
+    mode=print
+    shift
+    ;;
+--help)
+    usage
+    exit 0
+    ;;
+--)
+    shift
+    ;;
+-*)
+    usage
+    exit 2
+    ;;
+esac
+
+if [ "$#" -eq 0 ]; then
+    usage
+    exit 2
+fi
+
+subject=$1
+shift
+case "$subject" in
+'')
+    echo "tools/commit: subject must not be empty" >&2
+    exit 2
+    ;;
+*'
+'*)
+    echo "tools/commit: subject must contain exactly one line" >&2
+    exit 2
+    ;;
+esac
+
+script_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repository_root=$(CDPATH= cd -- "$script_directory/.." && pwd)
+commit_hook="$repository_root/.githooks/commit-msg"
+if [ ! -x "$commit_hook" ]; then
+    echo "tools/commit: commit-msg hook is not executable: $commit_hook" >&2
+    exit 1
+fi
+
+message_file=$(mktemp "${TMPDIR:-/tmp}/scalps-commit-message.XXXXXX")
+trap 'rm -f "$message_file"' EXIT HUP INT TERM
+
+printf '%s\n' "$subject" >"$message_file"
+if [ "$#" -ne 0 ]; then
+    printf '\n' >>"$message_file"
+fi
+
+first_paragraph=true
+for paragraph do
+    if [ "$first_paragraph" = false ]; then
+        printf '\n' >>"$message_file"
+    fi
+    first_paragraph=false
+    printf '%s\n' "$paragraph" |
+        awk -v width=72 '
+            {
+                for (field = 1; field <= NF; ++field) {
+                    word = $field
+                    if (line == "") {
+                        line = word
+                    } else if (length(line) + 1 + length(word) <= width) {
+                        line = line " " word
+                    } else {
+                        print line
+                        line = word
+                    }
+                }
+            }
+            END {
+                if (line != "") {
+                    print line
+                }
+            }
+        ' >>"$message_file"
+done
+
+if ! "$commit_hook" "$message_file" >&2; then
+    exit 1
+fi
+if [ "$mode" = print ]; then
+    cat "$message_file"
+    exit 0
+fi
+
+cd "$repository_root"
+git commit -F "$message_file"
