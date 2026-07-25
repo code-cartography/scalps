@@ -4,6 +4,34 @@ find_program(SCALPS_TEST_CLANG_COMPILER
     REQUIRED
 )
 
+# Prefer the Clang package's unwrapped driver so PCH fixtures match the
+# embedded frontend's resource directory and predefined macros. Nix compiler
+# wrappers inject PIC/optimize flags that the in-process frontend does not.
+find_program(SCALPS_TEST_CLANG_UNWRAPPED
+    NAMES clang++-${LLVM_VERSION_MAJOR} clang++
+    HINTS
+        "${CLANG_INSTALL_PREFIX}/bin"
+        "${LLVM_TOOLS_BINARY_DIR}"
+    NO_DEFAULT_PATH
+)
+if(NOT SCALPS_TEST_CLANG_UNWRAPPED)
+    set(SCALPS_TEST_CLANG_UNWRAPPED "${SCALPS_TEST_CLANG_COMPILER}")
+endif()
+message(STATUS "Test PCH compiler: ${SCALPS_TEST_CLANG_UNWRAPPED}")
+
+# Resolve the build compiler to the path matching will use after symlink
+# normalization. Nix wrappers often expose c++ -> clang++; the allowlist must
+# name the resolved executable so extraction and CLI tests can authorize it.
+get_filename_component(SCALPS_TEST_QUERY_DRIVER
+    "${CMAKE_CXX_COMPILER}" REALPATH
+)
+if(NOT EXISTS "${SCALPS_TEST_QUERY_DRIVER}")
+    set(SCALPS_TEST_QUERY_DRIVER "${CMAKE_CXX_COMPILER}")
+endif()
+message(STATUS
+    "Test compiler query-driver allowlist: ${SCALPS_TEST_QUERY_DRIVER}"
+)
+
 add_test(
     NAME scalps_commit_message
     COMMAND sh
@@ -48,6 +76,7 @@ add_test(
         ${CMAKE_BINARY_DIR}/compile_commands.json
         ${CMAKE_SOURCE_DIR}
         ${CMAKE_CXX_COMPILER}
+        ${SCALPS_TEST_QUERY_DRIVER}
 )
 
 add_executable(scalps_merge_test
@@ -248,6 +277,7 @@ add_test(
         -DSCALPS_INDEX_PREPARE=$<TARGET_FILE:scalps_cli_index_prepare>
         -DSCALPS_CLI_JSON_CHECK=$<TARGET_FILE:scalps_cli_json_check>
         -DPROJECT_VERSION=${PROJECT_VERSION}
+        -DQUERY_DRIVER=${SCALPS_TEST_QUERY_DRIVER}
         -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/cli-test
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake
 )
@@ -282,16 +312,10 @@ add_test(
         -DSCALPS_EXECUTABLE=$<TARGET_FILE:scalps>
         -DSCALPS_INDEX_PREPARE=$<TARGET_FILE:scalps_cli_index_prepare>
         -DCLANG_COMPILER=${SCALPS_TEST_CLANG_COMPILER}
+        -DCLANG_PCH_COMPILER=${SCALPS_TEST_CLANG_UNWRAPPED}
+        -DCLANG_RESOURCE_DIRECTORY=${SCALPS_CLANG_RESOURCE_DIRECTORY}
         -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/incremental-cli-lifecycle
         -P ${CMAKE_CURRENT_SOURCE_DIR}/incremental_cli_lifecycle_test.cmake
-)
-
-add_test(
-    NAME scalps_fixture_compilation_database
-    COMMAND ${CMAKE_COMMAND}
-        -DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json
-        -DFIXTURE_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/definitions.cxx
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/compilation_database_test.cmake
 )
 
 add_test(
@@ -301,8 +325,16 @@ add_test(
         -DCONFIGURATION=$<CONFIG>
         -DINSTALL_BINDIR=${CMAKE_INSTALL_BINDIR}
         -DOBJDUMP=${CMAKE_OBJDUMP}
-        -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
+        -DCXX_COMPILER=${SCALPS_TEST_QUERY_DRIVER}
         -DPROJECT_VERSION=${PROJECT_VERSION}
         -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/install-test
         -P ${CMAKE_CURRENT_SOURCE_DIR}/install_test.cmake
+)
+
+add_test(
+    NAME scalps_fixture_compilation_database
+    COMMAND ${CMAKE_COMMAND}
+        -DCOMPILE_COMMANDS=${CMAKE_BINARY_DIR}/compile_commands.json
+        -DFIXTURE_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/fixtures/definitions.cxx
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/compilation_database_test.cmake
 )

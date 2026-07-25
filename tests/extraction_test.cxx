@@ -14,6 +14,7 @@
 #include "scalps/extraction.hxx"
 #include "scalps/merge.hxx"
 #include "scalps/definition.hxx"
+#include "scalps/query_driver.hxx"
 
 namespace {
 
@@ -338,11 +339,12 @@ void test_merged_definitions(const scalps::ExtractionResult &extraction) {
 }
 
 void test_translation_unit_extraction(
-    const scalps::LoadedCompilationDatabase &database) {
-    const auto first =
-        scalps::extract_translation_unit(database, database.commands.front());
-    const auto second =
-        scalps::extract_translation_unit(database, database.commands.back());
+    const scalps::LoadedCompilationDatabase &database,
+    scalps::CompilerQueryService *query_service) {
+    const auto first = scalps::extract_translation_unit(
+        database, database.commands.front(), query_service);
+    const auto second = scalps::extract_translation_unit(
+        database, database.commands.back(), query_service);
 
     expect(first.successful && second.successful,
            "accepted commands can be extracted independently");
@@ -364,11 +366,12 @@ void test_translation_unit_extraction(
 
 void test_composed_extraction(
     const scalps::LoadedCompilationDatabase &database,
-    const scalps::ExtractionResult &full_result) {
+    const scalps::ExtractionResult &full_result,
+    scalps::CompilerQueryService *query_service) {
     std::vector<scalps::TranslationUnitExtractionResult> translation_units;
     for (const auto &command : database.commands) {
         translation_units.push_back(
-            scalps::extract_translation_unit(database, command));
+            scalps::extract_translation_unit(database, command, query_service));
     }
     const auto composed =
         scalps::compose_extraction_results(std::move(translation_units));
@@ -400,7 +403,8 @@ void test_composed_extraction(
 
 void test_parse_failure(const scalps::CompilationCommand &valid_command,
                         const fs::path &compiler,
-                        const fs::path &project_root) {
+                        const fs::path &project_root,
+                        scalps::CompilerQueryService *query_service) {
     const auto fixture_directory = project_root / "tests/fixtures";
     const auto malformed = fixture_directory / "malformed.cxx";
 
@@ -418,11 +422,13 @@ void test_parse_failure(const scalps::CompilationCommand &valid_command,
 
     std::vector<scalps::ExtractionProgress> progress;
     const auto result = scalps::extract_definitions(
-        database, [&progress](const auto &update) { progress.push_back(update); });
+        database,
+        [&progress](const auto &update) { progress.push_back(update); },
+        query_service);
     std::vector<scalps::TranslationUnitExtractionResult> translation_units;
     for (const auto &command : database.commands) {
         translation_units.push_back(
-            scalps::extract_translation_unit(database, command));
+            scalps::extract_translation_unit(database, command, query_service));
     }
     const auto independently_composed =
         scalps::compose_extraction_results(std::move(translation_units));
@@ -473,7 +479,8 @@ void test_parse_failure(const scalps::CompilationCommand &valid_command,
 }
 
 void test_response_file_failure(
-    const scalps::LoadedCompilationDatabase &fixture_database) {
+    const scalps::LoadedCompilationDatabase &fixture_database,
+    scalps::CompilerQueryService *query_service) {
     auto database = fixture_database;
     const auto response_file =
         fs::current_path() / "scalps-recursive-response-test.rsp";
@@ -482,7 +489,7 @@ void test_response_file_failure(
         database.commands.front().arguments.begin() + 1,
         "@" + response_file.string());
 
-    const auto result = scalps::extract_definitions(database);
+    const auto result = scalps::extract_definitions(database, {}, query_service);
     std::error_code ignored;
     fs::remove(response_file, ignored);
     expect(result.attempted_translation_units == 2 &&
@@ -506,8 +513,9 @@ void test_response_file_failure(
            "response-file expansion failure is a clear unit diagnostic");
 }
 
-void test_unrepresentable_project_definition(const fs::path &compiler,
-                                             const fs::path &project_root) {
+void test_unrepresentable_project_definition(
+    const fs::path &compiler, const fs::path &project_root,
+    scalps::CompilerQueryService *query_service) {
     const auto source = project_root / "tests/fixtures/unrepresentable.cxx";
     scalps::LoadedCompilationDatabase database;
     database.project_root = project_root;
@@ -519,7 +527,7 @@ void test_unrepresentable_project_definition(const fs::path &compiler,
          {compiler.string(), "-std=c++17", "-c", source.string()},
          {}});
 
-    const auto result = scalps::extract_definitions(database);
+    const auto result = scalps::extract_definitions(database, {}, query_service);
     expect(result.successful_translation_units == 1 &&
                result.failed_translation_units == 0,
            "the unrepresentable fixture remains a valid translation unit");
@@ -541,7 +549,8 @@ void test_unrepresentable_project_definition(const fs::path &compiler,
 }
 
 void test_external_macro_prefix(const fs::path &compiler,
-                                const fs::path &project_root) {
+                                const fs::path &project_root,
+                                scalps::CompilerQueryService *query_service) {
     const auto external_directory =
         fs::temp_directory_path() / "scalps-external-macro-prefix";
     fs::create_directories(external_directory);
@@ -561,7 +570,7 @@ void test_external_macro_prefix(const fs::path &compiler,
           "-c", source.string()},
          {}});
 
-    const auto result = scalps::extract_definitions(database);
+    const auto result = scalps::extract_definitions(database, {}, query_service);
     const auto &record = find_one(result, "fixture::externallyMacroPrefixed");
     expect(record.source_range.file ==
                    "tests/fixtures/external_macro_prefix.cxx" &&
@@ -582,20 +591,29 @@ void test_external_macro_prefix(const fs::path &compiler,
 } // namespace
 
 int main(int argc, char **argv) {
-    expect(argc == 4,
-           "expected compile_commands, project root, and compiler arguments");
+    expect(argc == 5,
+           "expected compile_commands, project root, compiler, and "
+           "query-driver arguments");
     const fs::path compile_commands = fs::absolute(argv[1]);
     const fs::path project_root = fs::absolute(argv[2]);
     const fs::path compiler = fs::absolute(argv[3]);
+    const fs::path query_driver = fs::absolute(argv[4]);
+
+    // Authorize the build's resolved compiler so wrapper-injected system
+    // includes and targets are available under Nix and similar environments.
+    scalps::CompilerQueryService query_service(
+        {scalps::parse_query_driver_pattern(query_driver.string())});
 
     const auto database = fixture_database(compile_commands, project_root);
-    test_translation_unit_extraction(database);
-    const auto result = scalps::extract_definitions(database);
-    test_composed_extraction(database, result);
+    test_translation_unit_extraction(database, &query_service);
+    const auto result =
+        scalps::extract_definitions(database, {}, &query_service);
+    test_composed_extraction(database, result, &query_service);
     test_written_definitions(result, project_root);
     test_merged_definitions(result);
 
-    const auto repeated = scalps::extract_definitions(database);
+    const auto repeated =
+        scalps::extract_definitions(database, {}, &query_service);
     expect(result.appearances == repeated.appearances,
            "repeated extraction returns definitions in stable order");
     expect(result.diagnostics.size() == repeated.diagnostics.size(),
@@ -603,8 +621,10 @@ int main(int argc, char **argv) {
     expect(result.dependencies == repeated.dependencies,
            "repeated extraction returns dependencies in stable order");
 
-    test_parse_failure(database.commands.front(), compiler, project_root);
-    test_response_file_failure(database);
-    test_unrepresentable_project_definition(compiler, project_root);
-    test_external_macro_prefix(compiler, project_root);
+    test_parse_failure(database.commands.front(), compiler, project_root,
+                       &query_service);
+    test_response_file_failure(database, &query_service);
+    test_unrepresentable_project_definition(compiler, project_root,
+                                            &query_service);
+    test_external_macro_prefix(compiler, project_root, &query_service);
 }

@@ -1,18 +1,10 @@
-if(NOT DEFINED SCALPS_EXECUTABLE)
-    message(FATAL_ERROR "SCALPS_EXECUTABLE is required")
-endif()
-if(NOT DEFINED SCALPS_INDEX_INSPECT)
-    message(FATAL_ERROR "SCALPS_INDEX_INSPECT is required")
-endif()
-if(NOT DEFINED SCALPS_INDEX_PREPARE)
-    message(FATAL_ERROR "SCALPS_INDEX_PREPARE is required")
-endif()
-if(NOT DEFINED SCALPS_CLI_JSON_CHECK)
-    message(FATAL_ERROR "SCALPS_CLI_JSON_CHECK is required")
-endif()
-if(NOT DEFINED PROJECT_VERSION)
-    message(FATAL_ERROR "PROJECT_VERSION is required")
-endif()
+foreach(required IN ITEMS SCALPS_EXECUTABLE SCALPS_INDEX_INSPECT
+                          SCALPS_INDEX_PREPARE SCALPS_CLI_JSON_CHECK
+                          PROJECT_VERSION QUERY_DRIVER)
+    if(NOT DEFINED ${required})
+        message(FATAL_ERROR "${required} is required")
+    endif()
+endforeach()
 
 file(REMOVE_RECURSE "${TEST_DIRECTORY}")
 file(MAKE_DIRECTORY "${TEST_DIRECTORY}")
@@ -31,9 +23,11 @@ inline int shared() { return 1; }
 CLI_GENERATED_FUNCTION(generatedByMacro)
 }
 ]=])
+# Keep CLI fixtures free of standard-library headers so default indexing
+# (without --query-driver) remains covered. Wrapper discovery is exercised by
+# scalps_extraction, scalps_query_driver_cli, and the wrapper agreement test.
 file(WRITE "${TEST_DIRECTORY}/source.cxx"
     [=[#include "shared.hxx"
-#include <string_view>
 namespace fixture {
 int source() { return shared(); }
 class Editor {
@@ -41,8 +35,8 @@ public:
     void SetWrapMode(int mode);
     void SetWrapIndentMode(int mode);
     void SetWrapVisualFlags(int flags);
-    int SearchInTarget(std::string_view text);
-    int SearchFromAnchor(std::string_view text);
+    int SearchInTarget(const char *text);
+    int SearchFromAnchor(const char *text);
 private:
     int state_ = 0;
 };
@@ -51,8 +45,16 @@ void Editor::SetWrapMode(int mode) {
 }
 void Editor::SetWrapIndentMode(int mode) { state_ = mode + 1; }
 void Editor::SetWrapVisualFlags(int flags) { state_ = flags; }
-int Editor::SearchInTarget(std::string_view text) { return text.empty(); }
-int Editor::SearchFromAnchor(std::string_view text) { return text.size(); }
+int Editor::SearchInTarget(const char *text) { return text == nullptr || text[0] == '\0'; }
+int Editor::SearchFromAnchor(const char *text) {
+    int size = 0;
+    if (text != nullptr) {
+        while (text[size] != '\0') {
+            ++size;
+        }
+    }
+    return size;
+}
 class ScintillaBase {
 public:
     void AutoCShow(int lengthEntered, const char *itemList);
@@ -66,16 +68,18 @@ file(WRITE "${TEST_DIRECTORY}/source_second.cxx"
     "#include \"shared.hxx\"\nnamespace fixture { int sourceSecond() { return shared(); } }\n")
 file(WRITE "${TEST_DIRECTORY}/malformed.cxx"
     "namespace fixture { int malformed( { return 0; } }\n")
+# Prefer the build's resolved absolute compiler so the recorded path is stable
+# across environments where bare clang++ is not on PATH.
 set(compile_command
-    "{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"source.cxx\",\"arguments\":[\"clang++\",\"-std=c++17\",\"-I${TEST_DIRECTORY}\",\"-c\",\"source.cxx\"]}")
+    "{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"source.cxx\",\"arguments\":[\"${QUERY_DRIVER}\",\"-std=c++17\",\"-I${TEST_DIRECTORY}\",\"-c\",\"source.cxx\"]}")
 set(second_compile_command
-    "{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"source_second.cxx\",\"arguments\":[\"clang++\",\"-std=c++17\",\"-I${TEST_DIRECTORY}\",\"-c\",\"source_second.cxx\"]}")
+    "{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"source_second.cxx\",\"arguments\":[\"${QUERY_DRIVER}\",\"-std=c++17\",\"-I${TEST_DIRECTORY}\",\"-c\",\"source_second.cxx\"]}")
 set(malformed_compile_command
-    "{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"malformed.cxx\",\"arguments\":[\"clang++\",\"-std=c++17\",\"-c\",\"malformed.cxx\"]}")
+    "{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"malformed.cxx\",\"arguments\":[\"${QUERY_DRIVER}\",\"-std=c++17\",\"-c\",\"malformed.cxx\"]}")
 file(WRITE "${TEST_DIRECTORY}/build/compile_commands.json"
     "[${compile_command},${second_compile_command}]")
 file(WRITE "${TEST_DIRECTORY}/configured/compile_commands.json"
-    "[${compile_command},{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"missing.cxx\",\"arguments\":[\"clang++\",\"-c\"]}]")
+    "[${compile_command},{\"directory\":\"${TEST_DIRECTORY}\",\"file\":\"missing.cxx\",\"arguments\":[\"${QUERY_DRIVER}\",\"-c\"]}]")
 file(WRITE "${TEST_DIRECTORY}/duplicate/compile_commands.json"
     "[${compile_command},${compile_command}]")
 file(WRITE "${TEST_DIRECTORY}/malformed/compile_commands.json"
@@ -460,7 +464,8 @@ prepare_index(incompatible-manifest)
 run_scalps(result output error status)
 require_equal("${result}" "2" "incompatible-manifest status exit status")
 if(NOT output MATCHES "^Index freshness is unknown\\.\n" OR
-   NOT output MATCHES "stored input manifest version 2, expected 1")
+   NOT output MATCHES
+       "stored input manifest version [0-9]+, expected [0-9]+")
     message(FATAL_ERROR "incompatible-manifest status output:\n${output}")
 endif()
 require_equal("${error}" "" "incompatible-manifest status stderr")

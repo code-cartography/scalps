@@ -1,4 +1,5 @@
-foreach(required IN ITEMS SCALPS_EXECUTABLE SCALPS_INDEX_PREPARE CLANG_COMPILER)
+foreach(required IN ITEMS SCALPS_EXECUTABLE SCALPS_INDEX_PREPARE CLANG_COMPILER
+                          CLANG_PCH_COMPILER CLANG_RESOURCE_DIRECTORY)
     if(NOT DEFINED ${required})
         message(FATAL_ERROR "${required} is required")
     endif()
@@ -187,16 +188,27 @@ foreach(mode IN ITEMS modules pch)
     if(mode STREQUAL "modules")
         write_commands(",\"-fmodules\"")
     else()
+        # Build an empty PCH with the unwrapped Clang frontend and scalps'
+        # resource directory so predefined macros match in-process extraction.
+        # Using the project header as the PCH body conflicts with the normal
+        # #include, and Nix wrappers inject PIC/optimize flags that diverge.
+        file(WRITE "${project_directory}/empty.hxx" "")
         execute_process(
-            COMMAND "${CLANG_COMPILER}" -std=c++17 -x c++-header shared.hxx
-                -I "${project_directory}" -o shared.pch
+            COMMAND "${CLANG_PCH_COMPILER}"
+                -resource-dir "${CLANG_RESOURCE_DIRECTORY}"
+                -std=c++17
+                -x c++-header empty.hxx
+                -o empty.pch
             WORKING_DIRECTORY "${project_directory}"
             RESULT_VARIABLE pch_result
             ERROR_VARIABLE pch_error
         )
-        require_equal("${pch_result}" "0" "create precompiled header")
+        if(NOT pch_result EQUAL 0)
+            message(FATAL_ERROR
+                "create precompiled header failed:\n${pch_error}")
+        endif()
         write_commands(
-            ",\"-include-pch\",\"${project_directory}/shared.pch\"")
+            ",\"-include-pch\",\"${project_directory}/empty.pch\"")
     endif()
     run_scalps(result output error index -v --project-root .)
     require_equal("${result}" "0" "unsupported ${mode} status")

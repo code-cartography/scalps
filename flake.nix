@@ -40,8 +40,10 @@
               pkgs.sqlite
             ];
 
+            # doCheck leaves BUILD_TESTING on (cmake setup-hook) and runs ctest.
+            doCheck = true;
+
             cmakeFlags = [
-              "-DBUILD_TESTING=OFF"
               "-DSCALPS_CLANG_RESOURCE_DIRECTORY=${clangResourceDirectory}"
             ];
 
