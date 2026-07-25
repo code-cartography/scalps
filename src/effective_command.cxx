@@ -93,6 +93,9 @@ bool has_explicit_target(const std::vector<std::string> &arguments) {
         if (argument.rfind("--target=", 0) == 0) {
             return true;
         }
+        if (argument.rfind("-target=", 0) == 0) {
+            return true;
+        }
         if (is_separate_target_flag(argument)) {
             return true;
         }

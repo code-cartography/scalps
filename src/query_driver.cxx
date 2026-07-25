@@ -324,8 +324,15 @@ std::optional<CompilerQueryKey> make_compiler_query_key(
             key.target = std::string(argument.substr(std::string_view("--target=").size()));
             continue;
         }
-        if (consume_joined_or_separate(arguments, index, "-target", value)) {
-            key.target = std::move(value);
+        if (argument.rfind("-target=", 0) == 0) {
+            key.target =
+                std::string(argument.substr(std::string_view("-target=").size()));
+            continue;
+        }
+        if (argument == "-target" || argument == "--target") {
+            if (index + 1 < arguments.size()) {
+                key.target = arguments[++index];
+            }
             continue;
         }
         if (consume_joined_or_separate(arguments, index, "--stdlib=", value) ||

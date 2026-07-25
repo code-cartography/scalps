@@ -461,6 +461,18 @@ void test_query_key_construction() {
                joined_language->language == "c++-header",
            "joined -x forms are accepted");
 
+    for (const auto &arguments :
+         std::vector<std::vector<std::string>>{
+             {"clang", "-target=powerpc64le-linux", "-c", "file.cxx"},
+             {"clang", "--target", "powerpc64le-linux", "-c", "file.cxx"},
+         }) {
+        const auto target_key = scalps::make_compiler_query_key(
+            arguments, directory, source);
+        expect(target_key.has_value() &&
+                   target_key->target == "powerpc64le-linux",
+               "joined and separate target forms are recorded consistently");
+    }
+
     const auto discovery = scalps::discovery_arguments_for_query(*key);
     expect(discovery.size() >= 2 && discovery[0] == "-x" &&
                discovery[1] == "c++",

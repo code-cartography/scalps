@@ -165,6 +165,18 @@ void test_explicit_target_precedence() {
                               "aarch64-unknown-linux-gnu"),
                "queried target does not override --target=");
     }
+    {
+        const std::vector<std::string> expanded = {
+            "g++", "-target=x86_64-linux", "-c", "main.cxx"};
+        const auto clang_args =
+            scalps::build_clang_arguments(expanded, &query, "/res");
+        expect(std::find(clang_args.begin(), clang_args.end(),
+                         "-target=x86_64-linux") != clang_args.end(),
+               "recorded -target= is retained");
+        expect(!contains_pair(clang_args, "-target",
+                              "aarch64-unknown-linux-gnu"),
+               "queried target does not override -target=");
+    }
 }
 
 void test_insertion_before_terminator() {
@@ -306,6 +318,9 @@ void test_has_explicit_target() {
     expect(scalps::has_explicit_target(
                {"g++", "--target=aarch64-linux", "-c"}),
            "--target= is detected");
+    expect(scalps::has_explicit_target(
+               {"g++", "-target=aarch64-linux", "-c"}),
+           "-target= is detected");
     expect(!scalps::has_explicit_target({"g++", "-c", "main.cxx"}),
            "commands without a target are reported");
     expect(!scalps::has_explicit_target(
