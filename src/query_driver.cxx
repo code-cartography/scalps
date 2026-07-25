@@ -157,13 +157,14 @@ bool is_prefix_multilib_option(std::string_view argument) {
 }
 
 std::string infer_language(const fs::path &source_file) {
-    const auto extension =
-        llvm::sys::path::extension(source_file.filename().string());
-    llvm::StringRef ext = extension;
-    if (ext.starts_with(".")) {
-        ext = ext.drop_front();
+    // Keep filename storage alive: llvm::sys::path::extension returns a
+    // StringRef into its argument, so a temporary .string() would dangle.
+    const std::string filename = source_file.filename().string();
+    llvm::StringRef extension = llvm::sys::path::extension(filename);
+    if (extension.starts_with(".")) {
+        extension = extension.drop_front();
     }
-    const auto type = clang::driver::types::lookupTypeForExtension(ext);
+    const auto type = clang::driver::types::lookupTypeForExtension(extension);
     if (type == clang::driver::types::TY_INVALID) {
         return {};
     }

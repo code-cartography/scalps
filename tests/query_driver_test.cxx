@@ -435,6 +435,16 @@ void test_query_key_construction() {
     expect(key.has_value(), "a usable C++ command produces a query key");
     expect(key->language == "c++",
            "language is inferred from the source extension");
+    // Underscore-heavy basenames previously exposed a dangling StringRef in
+    // extension inference (temporary path.string() destroyed before use).
+    for (const auto *name :
+         {"output_format.cxx", "query_driver.cxx", "text_analysis.cxx",
+          "definition_test.cxx", "cli_json_check.cxx"}) {
+        const auto inferred = scalps::make_compiler_query_key(
+            {"g++", "-c", name}, directory, directory / "src" / name);
+        expect(inferred.has_value() && inferred->language == "c++",
+               "language inference is stable for multi-token basenames");
+    }
     expect(key->standard_includes, "standard includes remain enabled");
     expect(!key->standard_cxx_includes, "-nostdinc++ is recorded");
     expect(key->sysroot == "/sysroot", "--sysroot is recorded");
