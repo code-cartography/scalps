@@ -24,7 +24,7 @@ At the beginning of a session, a plan should be created as a sequence of commits
 
 The extended message should contain a concise description of what changed and why.
 
-Commit messages should be hard-wrapped.
+The subject and every extended-message line must be no more than 72 characters. Use `tools/commit <subject> [<body-paragraph> ...]` for ordinary commits; it wraps each body paragraph, validates the complete message with `.githooks/commit-msg`, and commits the staged changes through `git commit -F`. Use `tools/commit --print` with the same arguments to inspect or preflight a message without committing.
 
 ## Documentation
 

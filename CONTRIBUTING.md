@@ -38,6 +38,18 @@ clang-format -i path/to/changed-file.cxx
 
 Documentation in this repository is intentionally not hard-wrapped. Keep each prose paragraph and Markdown list item on one source line.
 
+## Commit messages
+
+Commit-message subjects and every line of the extended message must be no more than 72 characters. After staging the intended changes, use the repository helper and pass each body paragraph as a separate argument:
+
+```sh
+tools/commit \
+    "Add validated commit message helper" \
+    "Describe what changed and why in a concise paragraph."
+```
+
+The helper wraps body paragraphs, validates the complete message with the repository's `commit-msg` hook, and supplies the validated file to `git commit -F`. Use `tools/commit --print` with the same arguments to inspect the resulting message without creating a commit.
+
 ## Ranking changes
 
 Start with a concrete query, expected qualified definition, actual rank, and score explanations from a `--verbose` search for the leading results. Determine whether the defect is candidate retrieval, token analysis, operation classification, structural scoring, lexical weighting, or stable ordering before changing the score configuration.
