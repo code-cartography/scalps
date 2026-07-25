@@ -253,6 +253,14 @@ add_test(
 )
 
 add_test(
+    NAME scalps_query_driver_cli
+    COMMAND ${CMAKE_COMMAND}
+        -DSCALPS_EXECUTABLE=$<TARGET_FILE:scalps>
+        -DTEST_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/query-driver-cli-test
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/query_driver_cli_test.cmake
+)
+
+add_test(
     NAME scalps_version1_consumer_fixture
     COMMAND scalps_cli_json_check
         ${CMAKE_SOURCE_DIR}/docs/fixtures/search-response-v1.json
