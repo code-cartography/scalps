@@ -10,6 +10,7 @@
 
 namespace scalps {
 struct CompilationCommand;
+class CompilerQueryService;
 struct LoadedCompilationDatabase;
 
 enum class ExtractionIssue {
@@ -133,15 +134,20 @@ struct ExtractionProgress {
 using ExtractionProgressCallback =
     std::function<void(const ExtractionProgress &)>;
 
+// Extract definitions from one recorded command. When query_service is
+// non-null and the command's driver matches its allowlist, the prepared
+// Clang arguments include the queried target and system includes.
 TranslationUnitExtractionResult extract_translation_unit(
     const LoadedCompilationDatabase &compilation_database,
-    const CompilationCommand &command);
+    const CompilationCommand &command,
+    CompilerQueryService *query_service = nullptr);
 
 ExtractionResult compose_extraction_results(
     std::vector<TranslationUnitExtractionResult> translation_units);
 
 ExtractionResult extract_definitions(
     const LoadedCompilationDatabase &compilation_database,
-    const ExtractionProgressCallback &progress = {});
+    const ExtractionProgressCallback &progress = {},
+    CompilerQueryService *query_service = nullptr);
 
 } // namespace scalps

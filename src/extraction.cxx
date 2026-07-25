@@ -12,15 +12,11 @@
 #include <clang/Lex/Lexer.h>
 #include <clang/Lex/PPCallbacks.h>
 #include <clang/Lex/Preprocessor.h>
-#include <clang/Tooling/ArgumentsAdjusters.h>
 #include <clang/Tooling/CompilationDatabase.h>
 #include <clang/Tooling/Tooling.h>
 #include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/ADT/StringRef.h>
-#include <llvm/Support/CommandLine.h>
-#include <llvm/Support/Error.h>
-#include <llvm/Support/StringSaver.h>
 #include <clang/AST/Decl.h>
 #include <clang/AST/DeclBase.h>
 #include <clang/AST/Expr.h>
@@ -55,39 +51,14 @@
 #include "scalps/extraction.hxx"
 #include "scalps/compilation_database.hxx"
 #include "scalps/definition.hxx"
+#include "scalps/effective_command.hxx"
+#include "scalps/query_driver.hxx"
 
 namespace scalps {
 namespace {
 
 namespace fs = std::filesystem;
 using clang::ast_matchers::MatchFinder;
-
-std::vector<std::string>
-expand_response_files(const CompilationCommand &command) {
-    llvm::BumpPtrAllocator allocator;
-    llvm::StringSaver saver{allocator};
-    llvm::SmallVector<const char *, 16> arguments;
-    arguments.reserve(command.arguments.size());
-    for (const auto &argument : command.arguments) {
-        arguments.push_back(saver.save(argument).data());
-    }
-
-    llvm::cl::ExpansionContext expansion{
-        allocator, llvm::cl::TokenizeGNUCommandLine};
-    expansion.setCurrentDir(command.directory.string()).setRelativeNames(true);
-    if (auto error = expansion.expandResponseFiles(arguments)) {
-        throw std::runtime_error("cannot expand response files for '" +
-                                 command.project_file + "': " +
-                                 llvm::toString(std::move(error)));
-    }
-
-    std::vector<std::string> expanded;
-    expanded.reserve(arguments.size());
-    for (const auto *argument : arguments) {
-        expanded.emplace_back(argument);
-    }
-    return expanded;
-}
 
 class SingleCommandDatabase : public clang::tooling::CompilationDatabase {
 public:
@@ -852,12 +823,13 @@ private:
 
 TranslationUnitExtractionResult extract_translation_unit(
     const LoadedCompilationDatabase &compilation_database,
-    const CompilationCommand &command) {
+    const CompilationCommand &command, CompilerQueryService *query_service) {
     TranslationUnitExtractionResult result;
     result.translation_unit = command.project_file;
-    std::vector<std::string> arguments;
+    PreparedCompilationCommand prepared;
     try {
-        arguments = expand_response_files(command);
+        prepared = prepare_compilation_command(
+            command, query_service, SCALPS_CLANG_RESOURCE_DIRECTORY);
     } catch (const std::runtime_error &error) {
         result.diagnostics.push_back(
             {ExtractionIssue::parse_failure, command.project_file,
@@ -882,11 +854,9 @@ TranslationUnitExtractionResult extract_translation_unit(
                           .bind("definition"),
                       &callback);
 
-    SingleCommandDatabase database(command, std::move(arguments));
+    SingleCommandDatabase database(command,
+                                   std::move(prepared.clang_arguments));
     clang::tooling::ClangTool tool(database, {command.file.string()});
-    tool.appendArgumentsAdjuster(clang::tooling::getInsertArgumentAdjuster(
-        {"-resource-dir=" SCALPS_CLANG_RESOURCE_DIRECTORY},
-        clang::tooling::ArgumentInsertPosition::END));
     TranslationUnitDiagnostics clang_diagnostics(compilation_database,
                                                   command);
     tool.setDiagnosticConsumer(&clang_diagnostics);
@@ -976,7 +946,8 @@ ExtractionResult compose_extraction_results(
 
 ExtractionResult extract_definitions(
     const LoadedCompilationDatabase &compilation_database,
-    const ExtractionProgressCallback &progress) {
+    const ExtractionProgressCallback &progress,
+    CompilerQueryService *query_service) {
     std::vector<TranslationUnitExtractionResult> translation_units;
     translation_units.reserve(compilation_database.commands.size());
     for (std::size_t command_index = 0;
@@ -987,8 +958,8 @@ ExtractionResult extract_definitions(
             progress({command_index + 1, compilation_database.commands.size(),
                       command.project_file});
         }
-        translation_units.push_back(
-            extract_translation_unit(compilation_database, command));
+        translation_units.push_back(extract_translation_unit(
+            compilation_database, command, query_service));
     }
     return compose_extraction_results(std::move(translation_units));
 }
