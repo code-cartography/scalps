@@ -22,6 +22,38 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+## NixOS
+
+The repository provides a flake with a pinned nixpkgs input. Build scalps into `result` with:
+
+```sh
+nix build
+```
+
+Install or upgrade it in the current user's Nix profile with:
+
+```sh
+nix profile install .
+```
+
+Remove it with:
+
+```sh
+nix profile remove scalps
+```
+
+For development, enter the environment containing CMake and all build dependencies, then use the normal CMake workflow:
+
+```sh
+nix develop
+cmake -S . -B build \
+    -DSCALPS_CLANG_RESOURCE_DIRECTORY="$SCALPS_CLANG_RESOURCE_DIRECTORY"
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+The Nix package build does not run the test suite because Nix compiler wrappers inject arguments that are not represented in CMake's compilation database. The extraction tests therefore cannot reproduce the wrapped compiler invocation through Clang tooling. This also affects indexing projects whose compilation databases omit wrapper-injected include and sysroot arguments.
+
 ## User-local installation
 
 From the checkout root, `./install.sh` configures a Release build in `build/release`, builds it, and moves the executable to `$HOME/.local/bin/scalps`:
