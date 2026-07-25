@@ -27,21 +27,16 @@ if(SCALPS_STRICT_WARNINGS)
     endif()
 endif()
 
-find_package(LLVM 19.1 CONFIG QUIET)
-if(NOT LLVM_FOUND)
-    message(FATAL_ERROR
-        "LLVM 19.1 development files were not found. Install llvm19-devel or set LLVM_DIR.")
-endif()
-
-find_package(Clang 19.1 CONFIG QUIET)
+find_package(Clang CONFIG QUIET)
 if(NOT Clang_FOUND)
     message(FATAL_ERROR
-        "Clang 19.1 development files were not found. Install clang19-devel or set Clang_DIR.")
+        "Clang development files were not found. Install clang-devel or set Clang_DIR.")
 endif()
-if(NOT LLVM_VERSION_MAJOR EQUAL 19 OR NOT LLVM_VERSION_MINOR EQUAL 1)
+if(NOT TARGET clang-cpp OR NOT TARGET LLVM)
     message(FATAL_ERROR
-        "scalps supports LLVM and Clang 19.1.x; found ${LLVM_PACKAGE_VERSION}.")
+        "The Clang package must provide the clang-cpp and LLVM CMake targets.")
 endif()
+message(STATUS "Using LLVM and Clang ${LLVM_PACKAGE_VERSION}")
 
 find_path(SCALPS_CLANG_RESOURCE_DIRECTORY
     NAMES include/stddef.h
@@ -71,12 +66,25 @@ if(NOT SCALPS_SQLITE_HAS_FTS5)
     message(FATAL_ERROR "scalps requires SQLite built with FTS5 support.")
 endif()
 
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(SCALPS_JSONCPP QUIET IMPORTED_TARGET jsoncpp=1.9.6)
-if(NOT SCALPS_JSONCPP_FOUND)
-    message(FATAL_ERROR
-        "JsonCpp 1.9.6 development files were not found. Install jsoncpp-devel.")
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(SCALPS_JSONCPP QUIET IMPORTED_TARGET jsoncpp)
 endif()
+if(TARGET PkgConfig::SCALPS_JSONCPP)
+    set(SCALPS_JSONCPP_TARGET PkgConfig::SCALPS_JSONCPP)
+else()
+    find_package(jsoncpp CONFIG QUIET)
+    if(TARGET JsonCpp::JsonCpp)
+        set(SCALPS_JSONCPP_TARGET JsonCpp::JsonCpp)
+    endif()
+endif()
+if(NOT SCALPS_JSONCPP_TARGET)
+    message(FATAL_ERROR
+        "JsonCpp development files were not found. Install jsoncpp-devel or set jsoncpp_DIR.")
+endif()
+
+add_library(scalps_jsoncpp INTERFACE)
+target_link_libraries(scalps_jsoncpp INTERFACE ${SCALPS_JSONCPP_TARGET})
 
 add_library(scalps_clang INTERFACE)
 target_include_directories(scalps_clang SYSTEM INTERFACE
@@ -113,7 +121,7 @@ target_compile_definitions(scalps_core PRIVATE
 )
 target_link_libraries(scalps_core PRIVATE
     scalps_clang
-    PkgConfig::SCALPS_JSONCPP
+    scalps_jsoncpp
     scalps_sqlite
 )
 

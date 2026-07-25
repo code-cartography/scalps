@@ -139,7 +139,7 @@ add_executable(scalps_output_format_test
 )
 target_link_libraries(scalps_output_format_test PRIVATE
     scalps_core
-    PkgConfig::SCALPS_JSONCPP
+    scalps_jsoncpp
 )
 
 add_test(
@@ -171,7 +171,7 @@ target_link_libraries(scalps_cli_index_prepare PRIVATE scalps_core)
 add_executable(scalps_cli_json_check
     cli_json_check.cxx
 )
-target_link_libraries(scalps_cli_json_check PRIVATE PkgConfig::SCALPS_JSONCPP)
+target_link_libraries(scalps_cli_json_check PRIVATE scalps_jsoncpp)
 
 add_executable(scalps_cli_index_compare
     cli_index_compare.cxx
