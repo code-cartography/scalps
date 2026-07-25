@@ -18,6 +18,10 @@ Clang's CMake package selects the LLVM package built for that Clang release. CMa
 
 Reports and portability changes from other configurations are welcome when they preserve the release-tested build, but acceptance does not add that configuration to the project's maintenance commitment.
 
+## Compiler wrappers
+
+Environments that inject toolchain arguments through compiler wrappers (including Nix) can use the opt-in `--query-driver` facility on `index` and `status`. scalps then runs only allowlisted, GCC-compatible drivers to recover the effective target and ordered system includes. The facility is deliberately limited: it does not emulate arbitrary wrapper behavior, and without a matching allowlist a previously queried index reports unknown freshness rather than re-running drivers. See [Compiler configuration discovery](indexing.md#compiler-configuration-discovery) and the [security policy](../SECURITY.md).
+
 ## Tested-environment and dependency changes
 
 A change to the release-tested environment or a required dependency requires all of the following in one change:

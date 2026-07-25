@@ -52,7 +52,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The Nix package build does not run the test suite because Nix compiler wrappers inject arguments that are not represented in CMake's compilation database. The extraction tests therefore cannot reproduce the wrapped compiler invocation through Clang tooling. This also affects indexing projects whose compilation databases omit wrapper-injected include and sysroot arguments.
+The Nix package build does not yet run the test suite by default because Nix compiler wrappers inject arguments that are not represented in CMake's compilation database. Use the opt-in `--query-driver` allowlist when indexing projects whose compilation databases omit wrapper-injected include and sysroot arguments; see [Compiler configuration discovery](indexing.md#compiler-configuration-discovery). Pass the absolute path of the resolved wrapper (or a narrow store glob that matches only that wrapper family), and supply the same patterns to both `scalps index` and `scalps status`.
 
 ## User-local installation
 

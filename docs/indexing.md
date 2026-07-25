@@ -7,13 +7,15 @@ This document describes how scalps chooses project definitions, builds a complet
 `scalps index` reads a compilation database, plans work against the prior complete generation, runs Clang only where required, merges repeated definitions across retained and newly extracted translation units, and replaces the SQLite index only when the complete run succeeds.
 
 ```text
-scalps index [--compile-commands <path>] [--project-root <path>] [--index <path>] [--full] [-v|--verbose]
-scalps status [--compile-commands <path>] [--project-root <path>] [--index <path>]
+scalps index [--compile-commands <path>] [--project-root <path>] [--index <path>] [--query-driver <pattern>]... [--full] [-v|--verbose]
+scalps status [--compile-commands <path>] [--project-root <path>] [--index <path>] [--query-driver <pattern>]...
 ```
 
 The compilation database defaults to `build/compile_commands.json`. `--compile-commands` accepts either that JSON file or its containing directory. The project root defaults to the current working directory, and the output index defaults to `.scalps/index.sqlite` below that directory.
 
-`--full` explicitly selects a clean rebuild and does not reuse translation-unit artifacts from an existing index. It is the stable comparison and recovery path for automatic incremental indexing. `-v` or `--verbose` prints non-fatal indexing warnings; they are hidden by default.
+`--full` explicitly selects a clean rebuild and does not reuse translation-unit artifacts from an existing index. It is the stable comparison and recovery path for automatic incremental indexing. `-v` or `--verbose` prints non-fatal indexing warnings; they are hidden by default. With verbose indexing and `--query-driver`, scalps also prints the allowlist, each distinct resolved driver, its derived target and system includes, and how many accepted commands were authorized.
+
+`--query-driver` is a repeatable absolute path glob that authorizes GCC-compatible compiler configuration discovery. It is disabled by default. See [Compiler configuration discovery](#compiler-configuration-discovery) below.
 
 Each compilation-database source path is resolved from its compile-command working directory. Missing files, invalid command entries, and project source files outside the selected project root are diagnosed rather than silently accepted.
 
@@ -106,13 +108,52 @@ The compilation-database hash and source revision describe what was indexed. Sea
 
 ## Freshness status
 
-`scalps status` loads the current compilation database and compares its normalized commands with the stored per-translation-unit input manifest. Commands or files that were added, removed, or changed make the index stale. Extractor or ranking-configuration changes also make the index stale because the current executable must rebuild it before search can use it. Changed shared headers identify every affected compile command, including distinct commands for the same source path. The check hashes file contents rather than treating unchanged modification times as proof that a file is unchanged.
+`scalps status` loads the current compilation database and compares its normalized commands with the stored per-translation-unit input manifest. Commands or files that were added, removed, or changed make the index stale. Extractor or ranking-configuration changes also make the index stale because the current executable must rebuild it before search can use it. Changed shared headers identify every affected compile command, including distinct commands for the same source path. The check hashes file contents rather than treating unchanged modification times as proof that a file is unchanged. When the stored generation recorded compiler-query provenance, status re-queries authorized drivers and treats a changed target or include list as an effective-command change for the affected units only.
 
 The command returns 0 when every command and recorded input matches, 1 when the index is definitely stale, and 2 when freshness is unknown or the check fails. A definite stale finding takes priority over an unrelated input that cannot be checked.
 
-Freshness is unknown when current compilation-database inputs are invalid or unreadable, or when the stored input-manifest version is missing or incompatible. It is also unknown for commands using precompiled-header or module options because the current Clang include callbacks do not provide a complete input list for those modes. A full rebuild remains the safe fallback.
+Freshness is unknown when current compilation-database inputs are invalid or unreadable, or when the stored input-manifest version is missing or incompatible. It is also unknown for commands using precompiled-header or module options because the current Clang include callbacks do not provide a complete input list for those modes. When a stored unit was queried but the current invocation does not authorize that driver, or an authorized probe fails, freshness is unknown rather than silently treated as fresh or stale. A full rebuild remains the safe fallback when reuse cannot be proved; dropping discovery after a queried index requires an explicit `index --full` without `--query-driver`.
 
 The command is intentionally separate from search because hashing all recorded dependencies has a cost. Incremental indexing consumes the same affected-translation-unit result during its automatic plan.
+
+## Compiler configuration discovery
+
+Some build environments record a compiler wrapper in `compile_commands.json` but inject system-include, target, or sysroot arguments only when that wrapper executes. scalps indexes with an in-process Clang frontend and does not run those drivers unless you opt in.
+
+```text
+scalps index --query-driver '/nix/store/**-gcc-wrapper-*/bin/g++'
+scalps status --query-driver '/nix/store/**-gcc-wrapper-*/bin/g++'
+```
+
+### Trust boundary
+
+- Compiler querying is off unless at least one `--query-driver` pattern is supplied.
+- Patterns must be absolute path globs. `*` matches within one path component; `**` may cross separators.
+- Bare compiler names from the compilation database resolve through `PATH` before allowlist matching.
+- No executable named by a compilation database runs unless its resolved, normalized path matches the allowlist.
+- An allowlist that matches no accepted compilation command is an error, so a mis-typed pattern cannot silently leave discovery disabled.
+- Prefer narrow patterns that name the project's real wrappers. A broad glob such as `/nix/store/**` or `/**` would authorize any later matching path that appears in a compilation database, including drivers you did not intend to run.
+- Authorized drivers are invoked directly (no shell), with empty standard input, a bounded runtime, a captured-output limit, the compilation command's working directory, and the current environment.
+- Only an audited set of discovery-related arguments is forwarded. Project plugins, specs files, and arbitrary program-search paths are not.
+
+### Query contract
+
+For each distinct compiler-query key, scalps runs the GCC-compatible probes once per invocation and caches the result for that run only:
+
+```text
+<driver> -E -v -x <language> -
+<driver> -print-file-name=include
+```
+
+It extracts the reported target and the ordered directories between the GCC-compatible system-include markers, normalizes them to absolute paths, and removes the driver's builtin-header directory so scalps continues to use the Clang resource directory coupled to its embedded frontend. Derived target and `-isystem` pairs are inserted into the prepared Clang arguments before a trailing `--` terminator when present. An explicit recorded target keeps precedence.
+
+This recovers the target and system-header configuration needed for extraction. It does not claim to reproduce every flag a wrapper might inject. Drivers without GCC-compatible discovery output remain unsupported.
+
+### Persistence and freshness
+
+Each accepted translation unit stores the recorded-command hash, the effective Clang-command hash (including derived query configuration), and optional query provenance: resolved driver path, protocol version, and configuration hash. A change in wrapper environment, resolved compiler, target, or discovered include list invalidates only the affected units.
+
+Later `index` and `status` runs must supply matching `--query-driver` patterns again. Without authorization, a previously queried index reports unknown freshness and does not execute the driver. A failed authorized query makes `status` unknown and makes `index` fail before staging or replacing an index, leaving the prior complete generation in place. To rebuild without discovery after a queried generation, pass `index --full` and omit `--query-driver`.
 
 ## Example completion summary
 

@@ -90,9 +90,24 @@ scalps search --index /tmp/scalpel-editor.sqlite --limit 5 "set line wrap mode"
 
 `--compile-commands` accepts either a `compile_commands.json` file or the directory containing it.
 
-`scalps index` plans the update automatically. It reports `Index unchanged` when every input is current, otherwise it reuses unaffected translation units and extracts only added, changed, or otherwise affected units. Default completion reports the refresh time and index path. Pass `-v` for the detailed work and generation summaries (reused, re-extracted, added, and removed translation units, extraction work, and complete generation totals).
+`scalps index` plans the update automatically. It reports `Index unchanged` when every input is current, otherwise it reuses unaffected translation units and extracts only added, changed, or otherwise affected units. Default completion reports the refresh time and index path. Pass `-v` for the detailed work and generation summaries (reused, re-extracted, added, and removed translation units, extraction work, complete generation totals, and any compiler-query configuration).
 
 `scalps index --full` is the stable comparison and recovery switch. It requests a clean rebuild and ignores reusable translation-unit artifacts. A normal run also falls back to a clean rebuild when reuse cannot be proved safe, including a missing prior index, incompatible storage or artifact data, missing or incompatible manifest data, incomplete current commands, unreadable dependencies, and precompiled-header or module command modes whose complete inputs cannot yet be tracked.
+
+### Compiler wrappers and `--query-driver`
+
+Compilation databases record the compiler command selected by the build system. Compiler wrappers (common on Nix) may inject target, sysroot, and system-include arguments only when the named driver runs. scalps does not execute those drivers by default; it passes the recorded arguments to an in-process Clang frontend.
+
+To opt in to GCC-compatible discovery of the effective target and ordered system includes, pass a repeatable absolute allowlist glob:
+
+```sh
+scalps index --query-driver '/nix/store/**-gcc-wrapper-*/bin/g++'
+scalps status --query-driver '/nix/store/**-gcc-wrapper-*/bin/g++'
+```
+
+Only a resolved driver path that matches the allowlist is executed, without a shell, with empty stdin, a bounded runtime, and a captured-output limit. Bare compiler names resolve through `PATH` before matching. An allowlist that matches no compilation command is an error. Prefer the narrowest pattern that covers the project's real drivers; a broad glob such as `/nix/store/**` would authorize any store path that later appears in a compilation database.
+
+The facility recovers GCC-compatible target and system-include configuration. It does not claim to reproduce every flag a wrapper might inject. Queried configuration participates in command identity and freshness. `scalps status` must re-authorize the same drivers with `--query-driver`; without that authorization, freshness of a previously queried index is unknown and the drivers are not run. To stop using discovery after a queried index was built, pass `scalps index --full` without `--query-driver`.
 
 ## Reading a result
 
@@ -163,7 +178,7 @@ At a high level, scalps turns each written C++ function or method definition int
 
 ### Indexing definitions
 
-The indexer reads the project's real compile commands and runs Clang with those options. It records definitions written inside the project root, including their Clang identity, names, identifier tokens, signature, leading documentation, body, exact source range, direct calls, referenced fields, and referenced types.
+The indexer reads the project's real compile commands and runs Clang with those options. With optional `--query-driver` authorization it may first query GCC-compatible wrappers for the effective target and system includes, then fold that configuration into the prepared Clang arguments. It records definitions written inside the project root, including their Clang identity, names, identifier tokens, signature, leading documentation, body, exact source range, direct calls, referenced fields, and referenced types.
 
 Repeated appearances of the same header definition are merged. A stable definition identity is derived from the Clang identity, project-relative path, and written begin offset; it does not depend on an internal SQLite row number. A completed index replaces the prior index atomically; an incomplete extraction, parse failure, merge conflict, or handled update failure leaves the previous usable index untouched. Temporary databases are created beside the destination for atomic installation and are removed after handled failures. Fully macro-generated functions are intentionally excluded because they do not have one contiguous written C++ definition range.
 
@@ -195,6 +210,7 @@ Use `scalps --help` for the complete command syntax and exit-status summary.
 
 - Only C++ function and method definitions are indexed.
 - The project must provide usable compile commands, and relevant translation units must compile far enough for Clang extraction.
+- Compiler wrappers that inject hidden include or target configuration require an explicit `--query-driver` allowlist; discovery is GCC-compatible target and system-include recovery, not full wrapper emulation.
 - Freshness is unknown for compilation commands that use precompiled-header or module options because those inputs are not completely tracked yet.
 - Fully macro-generated definitions are excluded.
 - There is no editor integration, interactive interface, remote service, or learned retrieval.
