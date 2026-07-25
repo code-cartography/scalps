@@ -153,6 +153,7 @@ add_library(scalps_core STATIC
     src/indexing.cxx
     src/merge.cxx
     src/output_format.cxx
+    src/query_driver.cxx
     src/search.cxx
     src/sha256.cxx
     src/storage.cxx

@@ -71,6 +71,17 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/compilation-database-test
 )
 
+add_executable(scalps_query_driver_test
+    query_driver_test.cxx
+)
+target_link_libraries(scalps_query_driver_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_query_driver
+    COMMAND scalps_query_driver_test
+        ${CMAKE_CURRENT_BINARY_DIR}/query-driver-test
+)
+
 add_executable(scalps_storage_test
     storage_test.cxx
 )
