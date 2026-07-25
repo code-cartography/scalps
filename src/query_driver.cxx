@@ -2,20 +2,34 @@
 
 #include "sha256.hxx"
 
+#include <clang/Basic/Diagnostic.h>
+#include <clang/Basic/DiagnosticIDs.h>
+#include <clang/Basic/DiagnosticOptions.h>
+#include <clang/Basic/TargetInfo.h>
+#include <clang/Basic/TargetOptions.h>
 #include <clang/Driver/Types.h>
+#include <llvm/ADT/IntrusiveRefCntPtr.h>
 #include <llvm/ADT/StringRef.h>
 #include <llvm/Support/Path.h>
 #include <llvm/Support/Program.h>
 #include <llvm/Support/Regex.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <optional>
+#include <poll.h>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unistd.h>
 #include <utility>
 #include <vector>
+#include <sys/wait.h>
 
 namespace scalps {
 namespace {
@@ -404,6 +418,465 @@ DriverAuthorizationResult authorize_compiler_driver(
         "driver is not authorized by --query-driver: " +
         result.resolved_driver.string();
     return result;
+}
+
+namespace {
+
+bool is_valid_clang_target(std::string_view triple) {
+    auto target_options = std::make_shared<clang::TargetOptions>();
+    target_options->Triple = std::string(triple);
+    clang::DiagnosticsEngine diagnostics(
+        llvm::makeIntrusiveRefCnt<clang::DiagnosticIDs>(),
+        llvm::makeIntrusiveRefCnt<clang::DiagnosticOptions>(),
+        new clang::IgnoringDiagConsumer());
+    llvm::IntrusiveRefCntPtr<clang::TargetInfo> target(
+        clang::TargetInfo::CreateTargetInfo(diagnostics, target_options));
+    return static_cast<bool>(target);
+}
+
+bool is_ascii_space(char character) {
+    return character == ' ' || character == '\t' || character == '\r' ||
+           character == '\n';
+}
+
+std::string_view trim_ascii(std::string_view value) {
+    while (!value.empty() && is_ascii_space(value.front())) {
+        value.remove_prefix(1);
+    }
+    while (!value.empty() && is_ascii_space(value.back())) {
+        value.remove_suffix(1);
+    }
+    return value;
+}
+
+fs::path normalize_include_directory(std::string_view text,
+                                     const fs::path &working_directory) {
+    if (text.empty()) {
+        throw QueryDriverError(
+            "compiler query reported an empty system include directory");
+    }
+    const fs::path path{std::string(text)};
+    const auto absolute = path.is_absolute() ? path : working_directory / path;
+    std::error_code error;
+    const auto normalized = fs::weakly_canonical(absolute, error);
+    if (!error) {
+        return normalized;
+    }
+    return absolute.lexically_normal();
+}
+
+void close_fd(int &fd) {
+    if (fd >= 0) {
+        ::close(fd);
+        fd = -1;
+    }
+}
+
+} // namespace
+
+CompilerQueryResult parse_compiler_query_output(
+    std::string_view output, const fs::path &working_directory) {
+    if (!working_directory.is_absolute()) {
+        throw QueryDriverError("working directory must be absolute: " +
+                               working_directory.string());
+    }
+
+    static constexpr std::string_view include_start =
+        "#include <...> search starts here:";
+    static constexpr std::string_view include_end = "End of search list.";
+    static constexpr std::string_view target_prefix = "Target: ";
+
+    CompilerQueryResult result;
+    enum class State { initial, includes, done };
+    State state = State::initial;
+    bool seen_includes = false;
+    bool seen_target = false;
+
+    std::size_t line_begin = 0;
+    while (line_begin <= output.size()) {
+        const auto line_end = output.find('\n', line_begin);
+        const auto slice =
+            line_end == std::string_view::npos
+                ? output.substr(line_begin)
+                : output.substr(line_begin, line_end - line_begin);
+        const auto line = trim_ascii(slice);
+
+        switch (state) {
+        case State::initial:
+            if (!seen_includes && line == include_start) {
+                seen_includes = true;
+                state = State::includes;
+            } else if (!seen_target && line.size() >= target_prefix.size() &&
+                       line.substr(0, target_prefix.size()) == target_prefix) {
+                seen_target = true;
+                const auto triple =
+                    trim_ascii(line.substr(target_prefix.size()));
+                if (triple.empty()) {
+                    throw QueryDriverError(
+                        "compiler query reported an empty target triple");
+                }
+                if (!is_valid_clang_target(triple)) {
+                    throw QueryDriverError(
+                        "compiler query reported a target Clang does not "
+                        "understand: " +
+                        std::string(triple));
+                }
+                result.target = std::string(triple);
+            }
+            break;
+        case State::includes:
+            if (line == include_end) {
+                state = seen_target ? State::done : State::initial;
+            } else if (!line.empty()) {
+                // GCC may annotate framework directories; keep the path text.
+                std::string_view path_text = line;
+                constexpr std::string_view framework = " (framework directory)";
+                if (path_text.size() > framework.size() &&
+                    path_text.substr(path_text.size() - framework.size()) ==
+                        framework) {
+                    path_text.remove_suffix(framework.size());
+                    path_text = trim_ascii(path_text);
+                }
+                result.system_includes.push_back(
+                    normalize_include_directory(path_text, working_directory));
+            }
+            break;
+        case State::done:
+            break;
+        }
+
+        if (line_end == std::string_view::npos) {
+            break;
+        }
+        line_begin = line_end + 1;
+    }
+
+    if (!seen_includes) {
+        throw QueryDriverError(
+            "compiler query output is missing the system include start marker");
+    }
+    if (state == State::includes) {
+        throw QueryDriverError(
+            "compiler query output is missing the system include end marker");
+    }
+    if (result.target.empty()) {
+        throw QueryDriverError(
+            "compiler query output is missing a Target: line");
+    }
+    return result;
+}
+
+fs::path remove_driver_builtin_includes(
+    std::vector<fs::path> &system_includes,
+    std::string_view print_file_name_include_output,
+    const fs::path &working_directory) {
+    const auto trimmed = trim_ascii(print_file_name_include_output);
+    if (trimmed.empty()) {
+        return {};
+    }
+
+    // -print-file-name leaves relative names unchanged when the file is absent.
+    // Only absolute reported builtins are removed from the include list.
+    if (trimmed.front() != '/') {
+        return {};
+    }
+
+    const auto builtin =
+        normalize_include_directory(trimmed, working_directory);
+    system_includes.erase(
+        std::remove(system_includes.begin(), system_includes.end(), builtin),
+        system_includes.end());
+    return builtin;
+}
+
+ProcessCapture run_compiler_query_process(
+    const fs::path &program, const std::vector<std::string> &arguments,
+    const fs::path &working_directory, unsigned timeout_seconds,
+    std::size_t output_limit_bytes) {
+    ProcessCapture capture;
+    if (program.empty()) {
+        capture.exit_code = -1;
+        capture.error_message = "program path is empty";
+        return capture;
+    }
+    if (arguments.empty()) {
+        capture.exit_code = -1;
+        capture.error_message = "argument vector is empty";
+        return capture;
+    }
+    if (!working_directory.is_absolute()) {
+        capture.exit_code = -1;
+        capture.error_message =
+            "working directory must be absolute: " + working_directory.string();
+        return capture;
+    }
+
+    int pipe_fds[2] = {-1, -1};
+    if (pipe(pipe_fds) != 0) {
+        capture.exit_code = -1;
+        capture.error_message =
+            std::string("cannot create pipe: ") + std::strerror(errno);
+        return capture;
+    }
+
+    const pid_t pid = fork();
+    if (pid < 0) {
+        capture.error_message =
+            std::string("cannot fork compiler query: ") + std::strerror(errno);
+        capture.exit_code = -1;
+        close_fd(pipe_fds[0]);
+        close_fd(pipe_fds[1]);
+        return capture;
+    }
+
+    if (pid == 0) {
+        close_fd(pipe_fds[0]);
+        const int dev_null = ::open("/dev/null", O_RDONLY);
+        if (dev_null < 0) {
+            _exit(127);
+        }
+        if (dup2(dev_null, STDIN_FILENO) < 0) {
+            _exit(127);
+        }
+        if (dup2(pipe_fds[1], STDOUT_FILENO) < 0) {
+            _exit(127);
+        }
+        if (dup2(pipe_fds[1], STDERR_FILENO) < 0) {
+            _exit(127);
+        }
+        if (dev_null > STDERR_FILENO) {
+            ::close(dev_null);
+        }
+        if (pipe_fds[1] > STDERR_FILENO) {
+            ::close(pipe_fds[1]);
+        }
+
+        if (chdir(working_directory.c_str()) != 0) {
+            _exit(127);
+        }
+
+        std::vector<char *> argv;
+        argv.reserve(arguments.size() + 1);
+        for (const auto &argument : arguments) {
+            argv.push_back(const_cast<char *>(argument.c_str()));
+        }
+        argv.push_back(nullptr);
+        execv(program.c_str(), argv.data());
+        _exit(127);
+    }
+
+    close_fd(pipe_fds[1]);
+
+    capture.output.reserve(std::min<std::size_t>(output_limit_bytes, 4096));
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(timeout_seconds);
+    bool child_running = true;
+
+    while (true) {
+        const auto now = std::chrono::steady_clock::now();
+        if (timeout_seconds > 0 && now >= deadline) {
+            capture.timed_out = true;
+            kill(pid, SIGKILL);
+            break;
+        }
+
+        pollfd poll_fd{};
+        poll_fd.fd = pipe_fds[0];
+        poll_fd.events = POLLIN;
+        int timeout_ms = -1;
+        if (timeout_seconds > 0) {
+            const auto remaining =
+                std::chrono::duration_cast<std::chrono::milliseconds>(deadline -
+                                                                      now);
+            timeout_ms = static_cast<int>(
+                std::max<std::chrono::milliseconds::rep>(remaining.count(), 0));
+        }
+
+        const int poll_result = poll(&poll_fd, 1, timeout_ms);
+        if (poll_result < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            capture.error_message =
+                std::string("cannot poll compiler query: ") +
+                std::strerror(errno);
+            kill(pid, SIGKILL);
+            break;
+        }
+        if (poll_result == 0) {
+            capture.timed_out = true;
+            kill(pid, SIGKILL);
+            break;
+        }
+
+        if (poll_fd.revents & (POLLIN | POLLHUP | POLLERR)) {
+            char buffer[4096];
+            const ssize_t n = ::read(pipe_fds[0], buffer, sizeof(buffer));
+            if (n < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                capture.error_message =
+                    std::string("cannot read compiler query output: ") +
+                    std::strerror(errno);
+                kill(pid, SIGKILL);
+                break;
+            }
+            if (n == 0) {
+                break;
+            }
+            const auto available =
+                output_limit_bytes > capture.output.size()
+                    ? output_limit_bytes - capture.output.size()
+                    : 0;
+            if (static_cast<std::size_t>(n) > available) {
+                capture.output.append(buffer, available);
+                capture.output_truncated = true;
+                kill(pid, SIGKILL);
+                break;
+            }
+            capture.output.append(buffer, static_cast<std::size_t>(n));
+        }
+    }
+
+    close_fd(pipe_fds[0]);
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            capture.error_message =
+                std::string("cannot wait for compiler query: ") +
+                std::strerror(errno);
+            capture.exit_code = -1;
+            return capture;
+        }
+    }
+    child_running = false;
+    (void)child_running;
+
+    if (capture.timed_out) {
+        capture.exit_code = -1;
+        capture.error_message = "compiler query timed out after " +
+                                std::to_string(timeout_seconds) + "s";
+        return capture;
+    }
+    if (capture.output_truncated) {
+        capture.exit_code = -1;
+        capture.error_message =
+            "compiler query output exceeded " +
+            std::to_string(output_limit_bytes) + " bytes";
+        return capture;
+    }
+    if (WIFEXITED(status)) {
+        capture.exit_code = WEXITSTATUS(status);
+    } else if (WIFSIGNALED(status)) {
+        capture.exit_code = -1;
+        capture.error_message =
+            "compiler query terminated by signal " +
+            std::to_string(WTERMSIG(status));
+    } else {
+        capture.exit_code = -1;
+        capture.error_message = "compiler query ended in an unknown state";
+    }
+    return capture;
+}
+
+CompilerQueryService::CompilerQueryService(
+    std::vector<QueryDriverPattern> patterns)
+    : patterns_(std::move(patterns)) {}
+
+CompilerQueryResult
+CompilerQueryService::run_query(const CompilerQueryKey &key) {
+    if (key.resolved_driver.empty()) {
+        throw QueryDriverError("compiler query key has no resolved driver");
+    }
+    if (key.language.empty()) {
+        throw QueryDriverError("compiler query key has no language");
+    }
+    if (!key.working_directory.is_absolute()) {
+        throw QueryDriverError("working directory must be absolute: " +
+                               key.working_directory.string());
+    }
+
+    std::vector<std::string> probe_arguments;
+    probe_arguments.push_back(key.resolved_driver.string());
+    probe_arguments.emplace_back("-E");
+    probe_arguments.emplace_back("-v");
+    for (const auto &argument : discovery_arguments_for_query(key)) {
+        probe_arguments.push_back(argument);
+    }
+    probe_arguments.emplace_back("-");
+
+    ++execution_count_;
+    const auto probe = run_compiler_query_process(
+        key.resolved_driver, probe_arguments, key.working_directory);
+    if (probe.timed_out) {
+        throw QueryDriverError(probe.error_message + ": " +
+                               key.resolved_driver.string());
+    }
+    if (probe.output_truncated) {
+        throw QueryDriverError(probe.error_message + ": " +
+                               key.resolved_driver.string());
+    }
+    if (probe.exit_code != 0) {
+        throw QueryDriverError(
+            "compiler query failed with exit code " +
+            std::to_string(probe.exit_code) + ": " +
+            key.resolved_driver.string() +
+            (probe.error_message.empty() ? "" : " (" + probe.error_message + ")"));
+    }
+
+    auto result =
+        parse_compiler_query_output(probe.output, key.working_directory);
+
+    std::vector<std::string> builtin_arguments = {
+        key.resolved_driver.string(),
+        "-print-file-name=include",
+    };
+    ++execution_count_;
+    const auto builtin_probe = run_compiler_query_process(
+        key.resolved_driver, builtin_arguments, key.working_directory);
+    if (builtin_probe.timed_out || builtin_probe.output_truncated) {
+        throw QueryDriverError(builtin_probe.error_message + ": " +
+                               key.resolved_driver.string());
+    }
+    if (builtin_probe.exit_code != 0) {
+        throw QueryDriverError(
+            "compiler builtin-include query failed with exit code " +
+            std::to_string(builtin_probe.exit_code) + ": " +
+            key.resolved_driver.string());
+    }
+    result.builtin_include_directory = remove_driver_builtin_includes(
+        result.system_includes, builtin_probe.output, key.working_directory);
+    return result;
+}
+
+std::optional<CompilerQueryResult>
+CompilerQueryService::query(const CompilerQueryKey &key) {
+    if (key.resolved_driver.empty()) {
+        throw QueryDriverError("compiler query key has no resolved driver");
+    }
+    if (!matches_query_driver_allowlist(key.resolved_driver, patterns_)) {
+        return std::nullopt;
+    }
+
+    const auto cache_key = key.fingerprint();
+    if (const auto found = cache_.find(cache_key); found != cache_.end()) {
+        return found->second;
+    }
+    if (const auto failed = failure_cache_.find(cache_key);
+        failed != failure_cache_.end()) {
+        throw QueryDriverError(failed->second);
+    }
+
+    try {
+        auto result = run_query(key);
+        cache_.emplace(cache_key, result);
+        return result;
+    } catch (const QueryDriverError &error) {
+        failure_cache_.emplace(cache_key, error.what());
+        throw;
+    }
 }
 
 } // namespace scalps

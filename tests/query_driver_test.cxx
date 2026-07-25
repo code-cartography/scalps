@@ -173,6 +173,243 @@ void test_authorization(const fs::path &root) {
            "unresolvable drivers are reported distinctly");
 }
 
+void test_parse_and_builtin_removal(const fs::path &root) {
+    const auto work = root / "parse-work";
+    fs::create_directories(work / "relative-include");
+
+    const std::string output = R"(Using built-in specs.
+Target: x86_64-unknown-linux-gnu
+Configured with: unused
+#include "..." search starts here:
+ /quote/include
+#include <...> search starts here:
+ /sys/include
+ /builtin/include
+ relative-include
+ /usr/include
+End of search list.
+)";
+
+    const auto parsed =
+        scalps::parse_compiler_query_output(output, work);
+    expect(parsed.target == "x86_64-unknown-linux-gnu",
+           "Target: line is extracted");
+    expect(parsed.system_includes.size() == 4,
+           "only the <...> include block is captured");
+    expect(parsed.system_includes[0] == fs::path("/sys/include"),
+           "absolute includes are preserved");
+    expect(parsed.system_includes[2] ==
+               fs::weakly_canonical(work / "relative-include"),
+           "relative includes are normalized against the working directory");
+
+    auto includes = parsed.system_includes;
+    const auto builtin = scalps::remove_driver_builtin_includes(
+        includes, "/builtin/include\n", work);
+    expect(builtin == fs::path("/builtin/include"),
+           "builtin include directory is recognized");
+    expect(std::find(includes.begin(), includes.end(),
+                     fs::path("/builtin/include")) == includes.end(),
+           "builtin include directory is removed from the system list");
+    expect(includes.size() == 3, "other includes remain after builtin removal");
+
+    try {
+        (void)scalps::parse_compiler_query_output(
+            "Target: not-a-real-target-triple-zzz\n"
+            "#include <...> search starts here:\n"
+            " /usr/include\n"
+            "End of search list.\n",
+            work);
+        expect(false, "invalid targets must be rejected");
+    } catch (const scalps::QueryDriverError &error) {
+        expect(std::string_view(error.what()).find("target") !=
+                   std::string_view::npos,
+               "invalid targets produce a target diagnostic");
+    }
+
+    try {
+        (void)scalps::parse_compiler_query_output(
+            "Target: x86_64-unknown-linux-gnu\nno include markers\n", work);
+        expect(false, "missing include markers must be rejected");
+    } catch (const scalps::QueryDriverError &error) {
+        expect(std::string_view(error.what()).find("include") !=
+                   std::string_view::npos,
+               "missing include markers produce a parse diagnostic");
+    }
+}
+
+void test_process_bounds(const fs::path &root) {
+    const auto work = root / "process-work";
+    fs::create_directories(work);
+
+    const auto ok = work / "ok.sh";
+    write_executable(ok, "#!/bin/sh\n"
+                         "pwd > \"$1\"\n"
+                         "echo stdout-message\n"
+                         "echo stderr-message >&2\n"
+                         "exit 0\n");
+    const auto pwd_file = work / "pwd.txt";
+    auto capture = scalps::run_compiler_query_process(
+        ok, {ok.string(), pwd_file.string()}, work, 5, 1 << 20);
+    expect(capture.exit_code == 0, "successful process exit is reported");
+    expect(capture.output.find("stdout-message") != std::string::npos &&
+               capture.output.find("stderr-message") != std::string::npos,
+           "stdout and stderr are captured together");
+    {
+        std::ifstream stream(pwd_file);
+        std::string cwd;
+        std::getline(stream, cwd);
+        expect(fs::weakly_canonical(fs::path(cwd)) ==
+                   fs::weakly_canonical(work),
+               "the process runs in the compilation working directory");
+    }
+
+    const auto sleeper = work / "sleep.sh";
+    write_executable(sleeper, "#!/bin/sh\nsleep 30\n");
+    capture = scalps::run_compiler_query_process(
+        sleeper, {sleeper.string()}, work, 1, 1 << 20);
+    expect(capture.timed_out, "long-running drivers time out");
+    expect(capture.exit_code != 0, "timeouts are failures");
+
+    const auto noisy = work / "noisy.sh";
+    write_executable(noisy,
+                     "#!/bin/sh\n"
+                     "dd if=/dev/zero bs=1024 count=64 2>/dev/null\n");
+    capture = scalps::run_compiler_query_process(
+        noisy, {noisy.string()}, work, 5, 1024);
+    expect(capture.output_truncated,
+           "oversized output is truncated and rejected");
+    expect(capture.output.size() <= 1024, "captured output respects the limit");
+
+    const auto failing = work / "fail.sh";
+    write_executable(failing, "#!/bin/sh\necho boom >&2\nexit 7\n");
+    capture = scalps::run_compiler_query_process(
+        failing, {failing.string()}, work, 5, 1 << 20);
+    expect(capture.exit_code == 7, "nonzero exit codes are preserved");
+}
+
+std::string fake_driver_script(const fs::path &log_file,
+                               const fs::path &marker_file) {
+    return "#!/bin/sh\n"
+           "printf '%s\\n' \"$0 $*\" >> '" +
+           log_file.string() +
+           "'\n"
+           "pwd > '" +
+           marker_file.string() +
+           "'\n"
+           "for arg in \"$@\"; do\n"
+           "  if [ \"$arg\" = '-print-file-name=include' ]; then\n"
+           "    printf '%s\\n' '/builtin/include'\n"
+           "    exit 0\n"
+           "  fi\n"
+           "done\n"
+           "cat <<'EOF'\n"
+           "Target: x86_64-unknown-linux-gnu\n"
+           "#include <...> search starts here:\n"
+           " /sys/include\n"
+           " /builtin/include\n"
+           " /usr/include\n"
+           "End of search list.\n"
+           "EOF\n"
+           "exit 0\n";
+}
+
+void test_query_service_security_and_cache(const fs::path &root) {
+    const auto work = root / "service-work";
+    fs::create_directories(work);
+
+    const auto allowed_log = work / "allowed.log";
+    const auto denied_log = work / "denied.log";
+    const auto allowed_marker = work / "allowed.cwd";
+    const auto denied_marker = work / "denied.cwd";
+    const auto allowed = work / "allowed" / "bin" / "driver";
+    const auto denied = work / "denied" / "bin" / "driver";
+    write_executable(allowed,
+                     fake_driver_script(allowed_log, allowed_marker));
+    write_executable(denied, fake_driver_script(denied_log, denied_marker));
+
+    const auto patterns = std::vector<scalps::QueryDriverPattern>{
+        scalps::parse_query_driver_pattern(
+            (work / "allowed" / "**").generic_string()),
+    };
+    scalps::CompilerQueryService service(patterns);
+
+    auto allowed_key = *scalps::make_compiler_query_key(
+        {allowed.string(), "-c", "main.cxx"}, work, work / "main.cxx");
+    allowed_key.resolved_driver = fs::weakly_canonical(allowed);
+
+    const auto first = service.query(allowed_key);
+    expect(first.has_value(), "authorized drivers produce a query result");
+    expect(first->target == "x86_64-unknown-linux-gnu",
+           "query result carries the driver target");
+    expect(first->system_includes ==
+               std::vector<fs::path>({"/sys/include", "/usr/include"}),
+           "builtin include directory is removed from the result");
+    expect(first->builtin_include_directory == fs::path("/builtin/include"),
+           "removed builtin directory is reported");
+    expect(service.execution_count() == 2,
+           "one key runs the -E -v and -print-file-name probes");
+    expect(fs::exists(allowed_log), "authorized drivers are executed");
+    {
+        std::ifstream stream(allowed_marker);
+        std::string cwd;
+        std::getline(stream, cwd);
+        expect(fs::weakly_canonical(fs::path(cwd)) ==
+                   fs::weakly_canonical(work),
+               "queries run in the compilation working directory");
+    }
+
+    const auto second = service.query(allowed_key);
+    expect(second.has_value(), "cached queries still return a result");
+    expect(service.execution_count() == 2,
+           "identical keys are served from the per-run cache");
+
+    auto denied_key = *scalps::make_compiler_query_key(
+        {denied.string(), "-c", "main.cxx"}, work, work / "main.cxx");
+    denied_key.resolved_driver = fs::weakly_canonical(denied);
+    const auto denied_result = service.query(denied_key);
+    expect(!denied_result.has_value(),
+           "unauthorized drivers produce no configuration");
+    expect(!fs::exists(denied_log),
+           "unauthorized drivers are never executed");
+    expect(service.execution_count() == 2,
+           "unauthorized drivers do not increment the execution counter");
+
+    const auto bad_driver = work / "allowed" / "bin" / "bad-driver";
+    write_executable(bad_driver, "#!/bin/sh\necho 'not a gcc listing'\nexit 0\n");
+    auto bad_key = allowed_key;
+    bad_key.resolved_driver = fs::weakly_canonical(bad_driver);
+    try {
+        (void)service.query(bad_key);
+        expect(false, "malformed driver output must fail the query");
+    } catch (const scalps::QueryDriverError &error) {
+        expect(std::string_view(error.what()).find("include") !=
+                   std::string_view::npos,
+               "malformed output has a distinct parse diagnostic");
+    }
+    const auto executions_after_failure = service.execution_count();
+    try {
+        (void)service.query(bad_key);
+        expect(false, "failed queries remain failed on cache replay");
+    } catch (const scalps::QueryDriverError &) {
+    }
+    expect(service.execution_count() == executions_after_failure,
+           "failed query results are cached for the rest of the run");
+
+    const auto exit_driver = work / "allowed" / "bin" / "exit-driver";
+    write_executable(exit_driver, "#!/bin/sh\nexit 3\n");
+    auto exit_key = allowed_key;
+    exit_key.resolved_driver = fs::weakly_canonical(exit_driver);
+    exit_key.language = "c";
+    try {
+        (void)service.query(exit_key);
+        expect(false, "nonzero driver exit must fail the query");
+    } catch (const scalps::QueryDriverError &error) {
+        expect(std::string_view(error.what()).find("exit code 3") !=
+                   std::string_view::npos,
+               "process failures report the exit code");
+    }
+}
+
 void test_query_key_construction() {
     const fs::path directory = "/work/project";
     const fs::path source = "/work/project/src/main.cxx";
@@ -263,7 +500,10 @@ int main(int argc, char **argv) {
     test_compiler_resolution(root / "resolve");
     test_authorization(root / "auth");
     test_query_key_construction();
+    test_parse_and_builtin_removal(root / "parse");
+    test_process_bounds(root / "process");
+    test_query_service_security_and_cache(root / "service");
 
-    std::cout << "query driver authorization tests passed\n";
+    std::cout << "query driver tests passed\n";
     return 0;
 }

@@ -1,10 +1,12 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace scalps {
@@ -12,6 +14,10 @@ namespace scalps {
 // Protocol version stored with queried command provenance. Bump when the
 // query key, forwarded discovery arguments, or result shape changes.
 inline constexpr int compiler_query_protocol_version = 1;
+
+// Bounds applied to every driver invocation.
+inline constexpr unsigned compiler_query_timeout_seconds = 30;
+inline constexpr std::size_t compiler_query_output_limit_bytes = 1 << 20;
 
 class QueryDriverError : public std::runtime_error {
 public:
@@ -104,5 +110,73 @@ DriverAuthorizationResult authorize_compiler_driver(
     const std::string &compiler,
     const std::filesystem::path &working_directory,
     const std::vector<QueryDriverPattern> &patterns);
+
+// Result of a successful GCC-compatible configuration query.
+struct CompilerQueryResult {
+    std::string target;
+    // Absolute, normalized include directories in reported order. The driver's
+    // builtin-header directory reported by -print-file-name=include is removed
+    // when present so scalps keeps using its embedded Clang resource dir.
+    std::vector<std::filesystem::path> system_includes;
+    std::filesystem::path builtin_include_directory;
+};
+
+// Parse the combined stdout/stderr of `<driver> -E -v -x <lang> -`.
+// Throws QueryDriverError when markers are missing or include paths cannot be
+// normalized. Target triples Clang does not understand are rejected.
+CompilerQueryResult parse_compiler_query_output(
+    std::string_view output, const std::filesystem::path &working_directory);
+
+// Remove the driver's builtin include directory from system_includes when the
+// path is absolute and present. Returns the builtin path when known.
+std::filesystem::path remove_driver_builtin_includes(
+    std::vector<std::filesystem::path> &system_includes,
+    std::string_view print_file_name_include_output,
+    const std::filesystem::path &working_directory);
+
+// Per-invocation query service. Caches successful results and failures by key.
+// Unauthorized drivers are not executed.
+class CompilerQueryService {
+public:
+    explicit CompilerQueryService(std::vector<QueryDriverPattern> patterns);
+
+    const std::vector<QueryDriverPattern> &patterns() const { return patterns_; }
+
+    // Query configuration for key. key.resolved_driver must already be set to
+    // an absolute authorized path. Throws QueryDriverError on execution,
+    // timeout, output-limit, or parse failures. Returns nullopt when the
+    // resolved driver is not authorized.
+    std::optional<CompilerQueryResult> query(const CompilerQueryKey &key);
+
+    // Number of distinct keys for which a driver process was started.
+    std::size_t execution_count() const { return execution_count_; }
+
+private:
+    CompilerQueryResult run_query(const CompilerQueryKey &key);
+
+    std::vector<QueryDriverPattern> patterns_;
+    std::unordered_map<std::string, CompilerQueryResult> cache_;
+    std::unordered_map<std::string, std::string> failure_cache_;
+    std::size_t execution_count_ = 0;
+};
+
+// Low-level process helper used by CompilerQueryService and tests.
+// Runs program with arguments in working_directory, empty stdin, inherited
+// environment, bounded runtime, and a combined stdout/stderr capture limited
+// to output_limit_bytes. arguments[0] should be the program path.
+struct ProcessCapture {
+    int exit_code = 0;
+    bool timed_out = false;
+    bool output_truncated = false;
+    std::string output;
+    std::string error_message;
+};
+
+ProcessCapture run_compiler_query_process(
+    const std::filesystem::path &program,
+    const std::vector<std::string> &arguments,
+    const std::filesystem::path &working_directory,
+    unsigned timeout_seconds = compiler_query_timeout_seconds,
+    std::size_t output_limit_bytes = compiler_query_output_limit_bytes);
 
 } // namespace scalps
