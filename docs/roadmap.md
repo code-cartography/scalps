@@ -146,6 +146,72 @@ Freshness behavior should follow these rules:
 - Scalps' configured Clang resource directory remains authoritative.
 - Documentation states that the facility supports GCC-compatible target and include discovery, not arbitrary wrapper emulation.
 
+## Coordinated index access
+
+Index publication is already atomic: a full or incremental update builds a complete generation in a temporary database beside the destination, then installs it with a same-directory rename. Readers therefore never open a half-written SQLite file. That guarantee does not coordinate concurrent scalps processes.
+
+Without coordination, two `index` commands that target the same resolved index path can race: both may plan against the prior generation, both may extract and stage, and whichever rename runs last wins. A reader that opens the prior complete generation during a refresh cannot tell that a replacement is actively being produced, so it may report freshness or search results against data that is already known to be outdated for the current sources.
+
+### Goals
+
+- Allow only one refresh at a time for a given resolved index path.
+- Let `status`, `search`, and `context` detect an active refresh and report it instead of treating the prior generation as the current truth.
+- Preserve atomic publication and the rule that failed or interrupted updates leave the prior complete index in place.
+- Release the coordination lock when the holding process exits or crashes, so a leftover sidecar file cannot permanently block the index.
+- Keep distinct resolved index paths independent; locking one path must not affect another.
+
+### Lock contract
+
+Coordination uses a persistent sidecar lock derived from the resolved index path: if the index is `.scalps/index.sqlite`, the lock file is `.scalps/index.sqlite.lock`. The sidecar remains on disk after use. The operating system releases the advisory exclusive lock when the process exits or crashes; an unlocked leftover file is harmless and is not treated as an active refresh.
+
+Locks are process-level advisory locks acquired through the supported system API (not shell commands or PID-file cleanup). Acquisition must distinguish contention from path, permission, and other system failures.
+
+| Command | Behavior when indexing is active |
+|---|---|
+| `index` | Exit immediately with an “indexing already in progress” error |
+| `status` | Print `Indexing is in progress.` and return status 1 |
+| `search` | Leave stdout empty, report the active refresh on stderr, return status 2 |
+| `context` | Report the active refresh on stderr and return status 2 |
+
+`index` resolves and validates the index path, creates its parent directory, and acquires the exclusive lock before loading compilation commands or inspecting the prior generation. It holds the lock through planning, extraction, no-op completion, publication, and every failure path. Readers probe the sidecar before the existing-index check so a concurrent initial build reports active indexing rather than “index does not exist.” Machine-readable search keeps the rule that failures leave stdout empty.
+
+Failing fast avoids introducing another untracked long-running command session. Atomic replacement still protects a reader that opened the prior generation immediately before an indexer acquired the lock.
+
+### Sessions and commits
+
+#### Session 1: lock contract and core
+
+1. `Stage coordinated index access`
+   - Add this roadmap phase, including atomic publication, the concurrent-writer race, lock location, command behavior, exit statuses, and crash handling.
+2. `Add an index refresh lock`
+   - Add a small RAII lock component backed by the system advisory-lock API, with tests for contention, independent paths, normal and process-exit release, and invalid lock paths.
+
+#### Session 2: CLI coordination
+
+1. `Guard concurrent index refreshes`
+   - Acquire the exclusive lock for the full `index` command body after path validation and parent creation.
+2. `Report indexing in progress to readers`
+   - Probe the sidecar from `status`, `search`, and `context` before opening the index.
+3. `Cover concurrent command behavior`
+   - Hold a real index process after lock acquisition and exercise concurrent commands, including explicit `--index` paths and JSON search.
+
+#### Session 3: user and agent workflow
+
+1. `Document coordinated index access`
+   - Update the README, indexing lifecycle documentation, help text, and exit-status descriptions.
+2. `Make the scalps skill await indexing`
+   - Require direct `scalps index` invocation, poll until completion, and forbid treating a yielded process as finished.
+
+### Acceptance criteria
+
+- Only one `scalps index` process can operate on a given index path.
+- Readers report an active refresh instead of using the previous generation unknowingly.
+- Existing atomic publication and failure-preservation tests continue to pass.
+- A crash cannot leave the index permanently locked.
+- Different index paths do not block one another.
+- The skill cannot mistake a yielded indexing process for a completed one.
+- Full build, targeted concurrency tests, and the complete `ctest` suite pass.
+
 ## Potential future enhancements 
 
 Current scalps roughly works like this:
