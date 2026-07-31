@@ -131,6 +131,6 @@ The top-level `schema_version` belongs only to this JSON search format. It chang
 
 A successful search, including a search with no results, returns exit status 0 and writes exactly one complete document followed by one newline to standard output. Warnings are written to standard error and do not alter the document.
 
-Argument errors, a missing or incomplete index, incompatible versions, storage failures, and search failures return exit status 2. They write diagnostics to standard error and leave standard output empty. A failure never writes a partial JSON document.
+Argument errors, a missing or incomplete index, an active index refresh, incompatible versions, storage failures, and search failures return exit status 2. They write diagnostics to standard error and leave standard output empty. A failure never writes a partial JSON document.
 
 Human output remains the default and retains the same exit statuses. `--format` is a `search` option only; `scalps index` and `scalps status` remain human-readable because each would require a separately designed document.

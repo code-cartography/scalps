@@ -94,6 +94,8 @@ scalps search --index /tmp/scalpel-editor.sqlite --limit 5 "set line wrap mode"
 
 `scalps index --full` is the stable comparison and recovery switch. It requests a clean rebuild and ignores reusable translation-unit artifacts. A normal run also falls back to a clean rebuild when reuse cannot be proved safe, including a missing prior index, incompatible storage or artifact data, missing or incompatible manifest data, incomplete current commands, unreadable dependencies, and precompiled-header or module command modes whose complete inputs cannot yet be tracked.
 
+Index updates are published atomically: a complete generation is built beside the destination and installed with a rename, so readers never open a half-written database. Concurrent commands are coordinated with a persistent sidecar lock next to the index (for example `.scalps/index.sqlite.lock`). Only one `scalps index` process may refresh a given resolved index path; a second exits immediately with “indexing already in progress.” While a refresh is active, `status` prints `Indexing is in progress.` and returns status 1, and `search`/`context` report the active refresh on stderr and return status 2 (`search` leaves stdout empty). An unlocked leftover lock file is harmless; the operating system releases the advisory lock when the holding process exits or crashes. Different index paths do not block one another.
+
 ### Compiler wrappers and `--query-driver`
 
 Compilation databases record the compiler command selected by the build system. Compiler wrappers (common on Nix) may inject target, sysroot, and system-include arguments only when the named driver runs. scalps does not execute those drivers by default; it passes the recorded arguments to an in-process Clang frontend.

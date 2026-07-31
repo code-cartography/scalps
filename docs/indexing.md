@@ -82,11 +82,30 @@ The same transaction stores an input manifest for each accepted translation unit
 
 Parse failures, invalid project commands, skipped eligible definitions, merge conflicts, storage errors, and handled interruptions do not leave a partial index visible. The staged database is installed with a same-directory atomic rename only after all accepted translation units and derived records pass validation. Until that rename, readers continue to see the prior complete generation. Temporary databases are removed when a handled failure unwinds; an abandoned temporary file after process termination is never used as the searchable index and a later invocation can proceed normally.
 
+Staging and atomic rename protect database completeness. They do not prevent two `index` processes from racing to publish, and they do not tell a reader that a refresh is actively producing a replacement.
+
+## Process coordination
+
+Commands that target the same resolved index path share a persistent sidecar lock beside that index. For `.scalps/index.sqlite`, the lock file is `.scalps/index.sqlite.lock`. The sidecar remains on disk after use. The operating system releases the advisory exclusive lock when the holding process exits or crashes, so a crash cannot leave the index permanently locked. An unlocked leftover sidecar is free and harmless; removing and recreating it is unnecessary and must not be used as a cleanup protocol.
+
+`scalps index` resolves and validates the index path, creates its parent directory, and acquires the exclusive lock before loading compilation commands or inspecting the prior generation. It holds the lock through planning, extraction, no-op completion, publication, and every failure path. A second indexer for the same path exits immediately with “indexing already in progress” (status 2) and does not extract or publish.
+
+`status`, `search`, and `context` probe the sidecar before the existing-index check and before opening SQLite. That order matters for an initial build: while the first index holds the lock, readers report an active refresh rather than “index does not exist.” Distinct resolved index paths remain independent.
+
+| Command | Behavior when indexing is active |
+|---|---|
+| `index` | Exit immediately with “indexing already in progress” (status 2) |
+| `status` | Print `Indexing is in progress.` on stdout and return status 1 |
+| `search` | Leave stdout empty, report the active refresh on stderr, return status 2 |
+| `context` | Report the active refresh on stderr and return status 2 |
+
+Machine-readable search keeps the rule that failures leave stdout empty. A reader that opened the prior complete generation immediately before an indexer acquired the lock still sees a complete database; atomic publication continues to protect that case.
+
 ## Exit statuses
 
 - `0`: a complete index is available, either newly written or found unchanged.
 - `1`: the run was incomplete because of invalid or missing project commands, translation-unit failures, skipped eligible definitions, or merge conflicts; no replacement index was committed.
-- `2`: command-line parsing, compilation-database loading, index opening, schema validation, or another indexing operation failed.
+- `2`: command-line parsing, compilation-database loading, index opening, schema validation, concurrent indexing already in progress, or another indexing operation failed.
 
 Errors, verbose warnings, and progress go to standard error. Default completion lines, verbose work and generation summaries, the successful index path, and `Index unchanged` go to standard output. Elapsed time uses a monotonic clock and covers compilation-database loading through the completed index write. For an incomplete run, it covers work through extraction and merging before scalps decides not to write an index.
 
@@ -110,7 +129,7 @@ The compilation-database hash and source revision describe what was indexed. Sea
 
 `scalps status` loads the current compilation database and compares its normalized commands with the stored per-translation-unit input manifest. Commands or files that were added, removed, or changed make the index stale. Extractor or ranking-configuration changes also make the index stale because the current executable must rebuild it before search can use it. Changed shared headers identify every affected compile command, including distinct commands for the same source path. The check hashes file contents rather than treating unchanged modification times as proof that a file is unchanged. When the stored generation recorded compiler-query provenance, status re-queries authorized drivers and treats a changed target or include list as an effective-command change for the affected units only.
 
-The command returns 0 when every command and recorded input matches, 1 when the index is definitely stale, and 2 when freshness is unknown or the check fails. A definite stale finding takes priority over an unrelated input that cannot be checked.
+The command returns 0 when every command and recorded input matches, 1 when the index is definitely stale or another process is actively refreshing the index, and 2 when freshness is unknown or the check fails. An active refresh is reported as `Indexing is in progress.` before the existing-index or freshness checks. A definite stale finding takes priority over an unrelated input that cannot be checked.
 
 Freshness is unknown when current compilation-database inputs are invalid or unreadable, or when the stored input-manifest version is missing or incompatible. It is also unknown for commands using precompiled-header or module options because the current Clang include callbacks do not provide a complete input list for those modes. When a stored unit was queried but the current invocation does not authorize that driver, or an authorized probe fails, freshness is unknown rather than silently treated as fresh or stale. A full rebuild remains the safe fallback when reuse cannot be proved; dropping discovery after a queried index requires an explicit `index --full` with discovery disabled (`--query-driver none` or config `none`).
 

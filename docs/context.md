@@ -45,4 +45,4 @@ Only attached documentation comments are included. Ordinary nearby comments that
 
 The index stores project-relative source ranges and content hashes, not a copy of every source file. Before printing anything, `scalps context` resolves the source beneath `--project-root`, reads it, and verifies the exact bytes against the index manifest. A missing, unreadable, moved, or changed source file causes exit status 2 and no standard output. Run `scalps index` and retry after source changes.
 
-`scalps context` returns 0 after printing one complete context and 2 for argument errors, missing or incompatible indexes, absent or ambiguous definitions, unsafe paths, stale source, invalid stored ranges, and read failures. Diagnostics use standard error.
+`scalps context` returns 0 after printing one complete context and 2 for argument errors, missing or incompatible indexes, an active index refresh, absent or ambiguous definitions, unsafe paths, stale source, invalid stored ranges, and read failures. Diagnostics use standard error.
