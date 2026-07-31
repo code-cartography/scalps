@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -25,6 +26,7 @@
 #include "scalps/definition.hxx"
 #include "scalps/effective_command.hxx"
 #include "scalps/extraction.hxx"
+#include "scalps/index_lock.hxx"
 #include "scalps/index_manifest.hxx"
 #include "scalps/indexing.hxx"
 #include "scalps/merge.hxx"
@@ -871,6 +873,49 @@ void inject_index_fault(std::string_view boundary) {
     }
 }
 
+// Test-only barrier after the refresh lock is acquired. When
+// SCALPS_TEST_INDEX_HOLD names an existing path, create
+// SCALPS_TEST_INDEX_READY (if set) and wait until the hold path is removed.
+void hold_index_if_requested() {
+    const auto *hold_path = std::getenv("SCALPS_TEST_INDEX_HOLD");
+    if (hold_path == nullptr || hold_path[0] == '\0') {
+        return;
+    }
+    std::error_code error;
+    if (!std::filesystem::exists(hold_path, error)) {
+        return;
+    }
+
+    const auto *ready_path = std::getenv("SCALPS_TEST_INDEX_READY");
+    if (ready_path != nullptr && ready_path[0] != '\0') {
+        std::ofstream ready(ready_path);
+        ready << "ready\n";
+        ready.flush();
+        if (!ready) {
+            throw std::runtime_error(
+                "cannot create indexing test ready file '" +
+                std::string(ready_path) + "'");
+        }
+    }
+
+    while (std::filesystem::exists(hold_path, error) ||
+           (error && error != std::errc::no_such_file_or_directory)) {
+        if (error && error != std::errc::no_such_file_or_directory) {
+            throw std::runtime_error("cannot inspect indexing test hold file '" +
+                                     std::string(hold_path) +
+                                     "': " + error.message());
+        }
+        error.clear();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
+// True when another process holds the refresh lock for this index.
+// Probe failures surface as IndexLockError.
+bool index_refresh_in_progress(const std::filesystem::path &index_path) {
+    return probe_index_refresh_lock(index_path) == IndexLockProbe::held;
+}
+
 void write_complete_index(const std::filesystem::path &index,
                           const CompleteIndexGeneration &generation) {
     TemporaryIndex temporary(index);
@@ -1035,9 +1080,15 @@ int run_index(const std::vector<std::string_view> &arguments,
     }
 
     std::filesystem::path index_path;
+    std::optional<IndexRefreshLock> refresh_lock;
     try {
         index_path = resolve_index_path(index, working_directory);
         check_index_destination(index_path);
+        create_index_directory(index_path);
+        refresh_lock.emplace(index_path);
+        hold_index_if_requested();
+    } catch (const IndexLockBusyError &busy_error) {
+        return report_failure(error, "indexing already in progress");
     } catch (const std::exception &path_error) {
         return report_failure(error, path_error.what());
     }
@@ -1409,6 +1460,9 @@ int run_context(const std::vector<std::string_view> &arguments,
 
     try {
         const auto index_path = resolve_index_path(index, working_directory);
+        if (index_refresh_in_progress(index_path)) {
+            return report_failure(error, "indexing is in progress");
+        }
         check_search_index(index_path);
         DefinitionStorage storage(index_path, StorageOpenMode::read_only);
         const auto identity = storage.index_identity();
@@ -1529,6 +1583,9 @@ int run_search(const std::vector<std::string_view> &arguments,
 
     try {
         const auto index_path = resolve_index_path(index, working_directory);
+        if (index_refresh_in_progress(index_path)) {
+            return report_failure(error, "indexing is in progress");
+        }
         check_search_index(index_path);
         DefinitionStorage storage(index_path, StorageOpenMode::read_only);
         const auto results = search_definitions(storage, query, display_limit);
@@ -1604,6 +1661,10 @@ int run_status(const std::vector<std::string_view> &arguments,
 
     try {
         const auto index_path = resolve_index_path(index, working_directory);
+        if (index_refresh_in_progress(index_path)) {
+            output << "Indexing is in progress.\n";
+            return incomplete_status;
+        }
         check_search_index(index_path);
         auto database = load_compilation_database(
             compile_commands, project_root, working_directory);
