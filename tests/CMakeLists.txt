@@ -159,6 +159,17 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/storage-test/index.sqlite
 )
 
+add_executable(scalps_index_lock_test
+    index_lock_test.cxx
+)
+target_link_libraries(scalps_index_lock_test PRIVATE scalps_core)
+
+add_test(
+    NAME scalps_index_lock
+    COMMAND scalps_index_lock_test
+        ${CMAKE_CURRENT_BINARY_DIR}/index-lock-test
+)
+
 add_executable(scalps_context_test
     context_test.cxx
 )

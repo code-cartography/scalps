@@ -151,6 +151,7 @@ add_library(scalps_core STATIC
     src/definition.cxx
     src/effective_command.cxx
     src/extraction.cxx
+    src/index_lock.cxx
     src/indexing.cxx
     src/merge.cxx
     src/output_format.cxx
