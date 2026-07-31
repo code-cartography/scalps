@@ -170,6 +170,19 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/index-lock-test
 )
 
+add_executable(scalps_process_coordination_test
+    process_coordination_test.cxx
+)
+add_dependencies(scalps_process_coordination_test scalps)
+
+add_test(
+    NAME scalps_process_coordination
+    COMMAND scalps_process_coordination_test
+        $<TARGET_FILE:scalps>
+        ${SCALPS_TEST_QUERY_DRIVER}
+        ${CMAKE_CURRENT_BINARY_DIR}/process-coordination-test
+)
+
 add_executable(scalps_context_test
     context_test.cxx
 )
