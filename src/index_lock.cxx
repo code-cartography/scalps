@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <string>
 #include <string_view>
+#include <sys/file.h>
 #include <system_error>
 #include <unistd.h>
 #include <utility>
@@ -18,15 +19,6 @@ void throw_system_lock_error(const fs::path &path, std::string_view action) {
     throw IndexLockError("cannot " + std::string(action) + " index lock '" +
                          path.string() + "': " +
                          std::system_category().message(code));
-}
-
-struct flock make_exclusive_lock() {
-    struct flock lock {};
-    lock.l_type = F_WRLCK;
-    lock.l_whence = SEEK_SET;
-    lock.l_start = 0;
-    lock.l_len = 0;
-    return lock;
 }
 
 void create_lock_parent(const fs::path &lock_path) {
@@ -44,7 +36,7 @@ void create_lock_parent(const fs::path &lock_path) {
 
 int open_lock_file(const fs::path &lock_path, int flags) {
     const int fd =
-        ::open(lock_path.c_str(), flags, static_cast<mode_t>(0644));
+        ::open(lock_path.c_str(), flags | O_CLOEXEC, static_cast<mode_t>(0644));
     if (fd < 0) {
         throw_system_lock_error(lock_path, "open");
     }
@@ -88,7 +80,7 @@ IndexLockProbe probe_index_refresh_lock(const fs::path &index_path) {
                              lock_path.string());
     }
 
-    const int fd = ::open(lock_path.c_str(), O_RDONLY);
+    const int fd = ::open(lock_path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         if (errno == ENOENT) {
             return IndexLockProbe::free;
@@ -96,16 +88,20 @@ IndexLockProbe probe_index_refresh_lock(const fs::path &index_path) {
         throw_system_lock_error(lock_path, "open");
     }
 
-    auto lock = make_exclusive_lock();
-    if (::fcntl(fd, F_GETLK, &lock) != 0) {
-        const int code = errno;
+    // A separate whole-file lock lets the owning process probe safely:
+    // closing this descriptor cannot release a lock held through another one.
+    if (::flock(fd, LOCK_EX | LOCK_NB) == 0) {
+        ::flock(fd, LOCK_UN);
         ::close(fd);
-        throw IndexLockError("cannot probe index lock '" + lock_path.string() +
-                             "': " + std::system_category().message(code));
+        return IndexLockProbe::free;
     }
+    const int code = errno;
     ::close(fd);
-    return lock.l_type == F_UNLCK ? IndexLockProbe::free
-                                  : IndexLockProbe::held;
+    if (code == EWOULDBLOCK || code == EAGAIN) {
+        return IndexLockProbe::held;
+    }
+    throw IndexLockError("cannot probe index lock '" + lock_path.string() +
+                         "': " + std::system_category().message(code));
 }
 
 IndexRefreshLock::IndexRefreshLock(const fs::path &index_path)
@@ -113,8 +109,7 @@ IndexRefreshLock::IndexRefreshLock(const fs::path &index_path)
     create_lock_parent(lock_path_);
     fd_ = open_lock_file(lock_path_, O_RDWR | O_CREAT);
 
-    auto lock = make_exclusive_lock();
-    if (::fcntl(fd_, F_SETLK, &lock) != 0) {
+    if (::flock(fd_, LOCK_EX | LOCK_NB) != 0) {
         const int code = errno;
         ::close(fd_);
         fd_ = -1;
@@ -152,9 +147,7 @@ void IndexRefreshLock::release() {
     if (fd_ < 0) {
         return;
     }
-    auto lock = make_exclusive_lock();
-    lock.l_type = F_UNLCK;
-    ::fcntl(fd_, F_SETLK, &lock);
+    ::flock(fd_, LOCK_UN);
     ::close(fd_);
     fd_ = -1;
 }

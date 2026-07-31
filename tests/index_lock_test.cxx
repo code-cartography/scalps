@@ -122,11 +122,10 @@ void test_acquire_release_and_persistent_sidecar(const fs::path &root) {
         expect(lock.owns_lock(), "constructor owns the lock");
         expect(lock.lock_path() == lock_path, "lock reports sidecar path");
         expect(fs::is_regular_file(lock_path), "sidecar file is created");
-        // F_GETLK ignores locks owned by the calling process, so same-process
-        // probe stays free while owns_lock() remains true.
         expect(scalps::probe_index_refresh_lock(index) ==
-                   scalps::IndexLockProbe::free,
-               "same-process probe does not see its own lock");
+                   scalps::IndexLockProbe::held,
+               "same-process probe sees the owned lock");
+        expect(lock.owns_lock(), "probing does not release the owned lock");
     }
 
     expect(fs::is_regular_file(lock_path),
@@ -182,11 +181,9 @@ void test_independent_index_paths(const fs::path &root) {
     expect(scalps::probe_index_refresh_lock(first) ==
                scalps::IndexLockProbe::held,
            "first path remains held by its owner process");
-    // Same-process probe of second stays free; prove independence by
-    // acquiring second without IndexLockBusyError while first is held.
     expect(scalps::probe_index_refresh_lock(second) ==
-               scalps::IndexLockProbe::free,
-           "second path is free to the locking process itself");
+               scalps::IndexLockProbe::held,
+           "second path reports its same-process owner");
 
     bool first_busy = false;
     try {

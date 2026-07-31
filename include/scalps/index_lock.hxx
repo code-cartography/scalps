@@ -27,7 +27,8 @@ enum class IndexLockProbe {
 // Sidecar path for the resolved index file (index.sqlite -> index.sqlite.lock).
 std::filesystem::path index_lock_path(const std::filesystem::path &index_path);
 
-// Non-blocking probe: held when another process owns the exclusive lock.
+// Non-blocking probe: held when the exclusive lock is currently owned,
+// including by the calling process.
 // A missing or unlocked sidecar is free. Path and permission failures throw
 // IndexLockError; they are not reported as free.
 IndexLockProbe probe_index_refresh_lock(

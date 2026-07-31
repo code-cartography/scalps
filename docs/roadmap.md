@@ -164,7 +164,7 @@ Without coordination, two `index` commands that target the same resolved index p
 
 Coordination uses a persistent sidecar lock derived from the resolved index path: if the index is `.scalps/index.sqlite`, the lock file is `.scalps/index.sqlite.lock`. The sidecar remains on disk after use. The operating system releases the advisory exclusive lock when the process exits or crashes; an unlocked leftover file is harmless and is not treated as an active refresh.
 
-Locks are process-level advisory locks acquired through the supported system API (not shell commands or PID-file cleanup). Acquisition must distinguish contention from path, permission, and other system failures.
+Locks are whole-file advisory locks acquired through the supported system API (not shell commands or PID-file cleanup). Acquisition must distinguish contention from path, permission, and other system failures.
 
 | Command | Behavior when indexing is active |
 |---|---|
