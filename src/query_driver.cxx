@@ -840,6 +840,20 @@ CompilerQueryService::run_query(const CompilerQueryKey &key) {
                                key.working_directory.string());
     }
 
+    std::error_code path_error;
+    const bool driver_exists = fs::exists(key.resolved_driver, path_error);
+    if (path_error) {
+        throw QueryDriverError(
+            "cannot inspect compiler query driver '" +
+            key.resolved_driver.string() + "': " + path_error.message());
+    }
+    if (!driver_exists) {
+        throw QueryDriverError("compiler query driver does not exist: " +
+                               key.resolved_driver.string() +
+                               "; regenerate the compilation database in its "
+                               "build environment");
+    }
+
     std::vector<std::string> probe_arguments;
     probe_arguments.push_back(key.resolved_driver.string());
     probe_arguments.emplace_back("-E");

@@ -186,6 +186,23 @@ require_match("${error}"
     "unmatched allowlist diagnostic")
 require_equal("${output}" "" "unmatched allowlist stdout")
 
+# A compilation database can outlive a Nix store compiler path. Diagnose the
+# stale recorded path directly instead of reporting an opaque process exit 127.
+reset_workspace(missing-driver)
+compile_entry("${driver_path}" "a.cxx")
+write_compile_commands("${entry}")
+
+run_scalps(result output error index --query-driver auto)
+require_equal("${result}" "2" "missing driver exit status")
+require_equal("${output}" "" "missing driver stdout")
+require_match("${error}"
+    "compiler query driver does not exist: .*/wrappers/bin/g\\+\\+"
+    "missing driver diagnostic")
+require_match("${error}" "regenerate the compilation database"
+    "missing driver recovery")
+require_not_match("${error}" "Indexing [0-9]"
+    "missing driver does not start extraction")
+
 # Shell metacharacters are pattern text, not shell syntax. Spaces and $()
 # would split or execute under a shell; scalps must treat them as one path
 # glob argv.

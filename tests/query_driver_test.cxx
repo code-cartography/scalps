@@ -386,6 +386,26 @@ void test_query_service_security_and_cache(const fs::path &root) {
     expect(service.execution_count() == 2,
            "unauthorized drivers do not increment the execution counter");
 
+    auto missing_key = allowed_key;
+    missing_key.resolved_driver = work / "allowed" / "bin" / "missing";
+    try {
+        (void)service.query(missing_key);
+        expect(false, "missing authorized drivers must fail before execution");
+    } catch (const scalps::QueryDriverError &error) {
+        expect(std::string_view(error.what()).find(
+                   "compiler query driver does not exist") !=
+                   std::string_view::npos &&
+                   std::string_view(error.what()).find(
+                       missing_key.resolved_driver.string()) !=
+                       std::string_view::npos &&
+                   std::string_view(error.what()).find(
+                       "regenerate the compilation database") !=
+                       std::string_view::npos,
+               "missing drivers identify the stale path and recovery");
+    }
+    expect(service.execution_count() == 2,
+           "missing drivers do not start a query process");
+
     const auto bad_driver = work / "allowed" / "bin" / "bad-driver";
     write_executable(bad_driver, "#!/bin/sh\necho 'not a gcc listing'\nexit 0\n");
     auto bad_key = allowed_key;
