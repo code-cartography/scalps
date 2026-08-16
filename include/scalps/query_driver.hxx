@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -148,8 +149,9 @@ public:
     // resolved driver is not authorized.
     std::optional<CompilerQueryResult> query(const CompilerQueryKey &key);
 
-    // Number of distinct keys for which a driver process was started.
-    std::size_t execution_count() const { return execution_count_; }
+    // Number of compiler-query processes started. A successful key normally
+    // starts two processes; an early failed probe may start only one.
+    std::size_t execution_count() const;
 
 private:
     CompilerQueryResult run_query(const CompilerQueryKey &key);
@@ -158,6 +160,7 @@ private:
     std::unordered_map<std::string, CompilerQueryResult> cache_;
     std::unordered_map<std::string, std::string> failure_cache_;
     std::size_t execution_count_ = 0;
+    mutable std::mutex cache_mutex_;
 };
 
 // Low-level process helper used by CompilerQueryService and tests.

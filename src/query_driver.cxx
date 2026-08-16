@@ -921,6 +921,7 @@ CompilerQueryService::query(const CompilerQueryKey &key) {
     }
 
     const auto cache_key = key.fingerprint();
+    std::lock_guard<std::mutex> lock(cache_mutex_);
     if (const auto found = cache_.find(cache_key); found != cache_.end()) {
         return found->second;
     }
@@ -937,6 +938,11 @@ CompilerQueryService::query(const CompilerQueryKey &key) {
         failure_cache_.emplace(cache_key, error.what());
         throw;
     }
+}
+
+std::size_t CompilerQueryService::execution_count() const {
+    std::lock_guard<std::mutex> lock(cache_mutex_);
+    return execution_count_;
 }
 
 } // namespace scalps

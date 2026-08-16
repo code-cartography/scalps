@@ -478,6 +478,133 @@ void test_query_service_security_and_cache(const fs::path &root) {
     }
 }
 
+void test_concurrent_query_cache(const fs::path &root) {
+    const auto work = root / "concurrent-cache-work";
+    fs::create_directories(work);
+    const auto log = work / "driver.log";
+    const auto marker = work / "driver.cwd";
+    const auto driver = work / "allowed" / "bin" / "driver";
+    write_executable(driver, fake_driver_script(log, marker));
+    const auto patterns = std::vector<scalps::QueryDriverPattern>{
+        scalps::parse_query_driver_pattern(
+            (work / "allowed" / "**").generic_string()),
+    };
+    scalps::CompilerQueryService service(patterns);
+
+    auto cxx_key = *scalps::make_compiler_query_key(
+        {driver.string(), "-c", "main.cxx"}, work, work / "main.cxx");
+    cxx_key.resolved_driver = fs::weakly_canonical(driver);
+    auto c_key = cxx_key;
+    c_key.language = "c";
+
+    constexpr std::size_t thread_count = 16;
+    std::atomic<std::size_t> ready = 0;
+    std::atomic<bool> start = false;
+    std::vector<std::optional<scalps::CompilerQueryResult>> results(
+        thread_count);
+    std::vector<std::string> errors(thread_count);
+    std::vector<std::thread> threads;
+    for (std::size_t index = 0; index < thread_count; ++index) {
+        threads.emplace_back([&, index] {
+            ready.fetch_add(1, std::memory_order_release);
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            try {
+                results[index] = service.query(index % 2 == 0 ? cxx_key : c_key);
+            } catch (const std::exception &error) {
+                errors[index] = error.what();
+            }
+        });
+    }
+    while (ready.load(std::memory_order_acquire) != thread_count) {
+        std::this_thread::yield();
+    }
+    start.store(true, std::memory_order_release);
+    for (auto &thread : threads) {
+        thread.join();
+    }
+
+    for (std::size_t index = 0; index < thread_count; ++index) {
+        expect(errors[index].empty(),
+               "concurrent successful queries do not throw");
+        expect(results[index].has_value() &&
+                   results[index]->target == "x86_64-unknown-linux-gnu" &&
+                   results[index]->system_includes ==
+                       std::vector<fs::path>({"/sys/include", "/usr/include"}) &&
+                   results[index]->builtin_include_directory ==
+                       fs::path("/builtin/include"),
+               "concurrent successful query results are stable");
+    }
+    expect(service.execution_count() == 4,
+           "each distinct successful key starts one process pair");
+}
+
+void test_concurrent_failed_and_unauthorized_queries(const fs::path &root) {
+    const auto work = root / "concurrent-failure-work";
+    fs::create_directories(work);
+    const auto failed_log = work / "failed.log";
+    const auto failed = work / "allowed" / "bin" / "failed";
+    write_executable(failed, "#!/bin/sh\necho called >> '" +
+                                 failed_log.string() + "'\nexit 3\n");
+    const auto denied_log = work / "denied.log";
+    const auto denied = work / "denied" / "bin" / "driver";
+    write_executable(denied, "#!/bin/sh\necho called >> '" +
+                                 denied_log.string() + "'\nexit 0\n");
+    const auto patterns = std::vector<scalps::QueryDriverPattern>{
+        scalps::parse_query_driver_pattern(
+            (work / "allowed" / "**").generic_string()),
+    };
+    scalps::CompilerQueryService service(patterns);
+    auto failed_key = *scalps::make_compiler_query_key(
+        {failed.string(), "-c", "main.cxx"}, work, work / "main.cxx");
+    failed_key.resolved_driver = fs::weakly_canonical(failed);
+
+    constexpr std::size_t thread_count = 12;
+    std::vector<std::string> errors(thread_count);
+    std::vector<std::thread> threads;
+    for (std::size_t index = 0; index < thread_count; ++index) {
+        threads.emplace_back([&, index] {
+            try {
+                (void)service.query(failed_key);
+            } catch (const scalps::QueryDriverError &error) {
+                errors[index] = error.what();
+            }
+        });
+    }
+    for (auto &thread : threads) {
+        thread.join();
+    }
+    for (const auto &error : errors) {
+        expect(error == errors.front() && error.find("exit code 3") !=
+                                             std::string::npos,
+               "concurrent failed queries replay one stable failure");
+    }
+    expect(service.execution_count() == 1,
+           "one failed key starts only one early probe");
+
+    auto denied_key = failed_key;
+    denied_key.resolved_driver = fs::weakly_canonical(denied);
+    std::vector<unsigned char> denied_results(thread_count, 0);
+    threads.clear();
+    for (std::size_t index = 0; index < thread_count; ++index) {
+        threads.emplace_back([&, index] {
+            denied_results[index] =
+                service.query(denied_key).has_value() ? 1 : 0;
+        });
+    }
+    for (auto &thread : threads) {
+        thread.join();
+    }
+    expect(std::none_of(denied_results.begin(), denied_results.end(),
+                        [](unsigned char value) { return value != 0; }),
+           "concurrent unauthorized queries return no configuration");
+    expect(!fs::exists(denied_log),
+           "concurrent unauthorized queries never execute the driver");
+    expect(service.execution_count() == 1,
+           "unauthorized queries do not start processes");
+}
+
 void test_query_key_construction() {
     const fs::path directory = "/work/project";
     const fs::path source = "/work/project/src/main.cxx";
@@ -594,6 +721,9 @@ int main(int argc, char **argv) {
     test_process_bounds(root / "process");
     test_process_launch_with_live_threads(root / "threaded-process");
     test_query_service_security_and_cache(root / "service");
+    test_concurrent_query_cache(root / "concurrent-cache");
+    test_concurrent_failed_and_unauthorized_queries(
+        root / "concurrent-failure");
 
     std::cout << "query driver tests passed\n";
     return 0;
