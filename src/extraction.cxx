@@ -39,6 +39,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -49,6 +50,8 @@
 #include <cstddef>
 
 #include "scalps/extraction.hxx"
+
+#include "extraction_scheduler.hxx"
 #include "scalps/compilation_database.hxx"
 #include "scalps/definition.hxx"
 #include "scalps/effective_command.hxx"
@@ -947,20 +950,24 @@ ExtractionResult compose_extraction_results(
 ExtractionResult extract_definitions(
     const LoadedCompilationDatabase &compilation_database,
     const ExtractionProgressCallback &progress,
-    CompilerQueryService *query_service) {
-    std::vector<TranslationUnitExtractionResult> translation_units;
-    translation_units.reserve(compilation_database.commands.size());
-    for (std::size_t command_index = 0;
-         command_index < compilation_database.commands.size();
-         ++command_index) {
-        const auto &command = compilation_database.commands[command_index];
-        if (progress) {
-            progress({command_index + 1, compilation_database.commands.size(),
-                      command.project_file});
-        }
-        translation_units.push_back(extract_translation_unit(
-            compilation_database, command, query_service));
+    CompilerQueryService *query_service, std::size_t job_count) {
+    detail::ScheduledExtractionProgress scheduled_progress;
+    if (progress) {
+        scheduled_progress = [&](std::size_t command_index) {
+            progress({command_index + 1,
+                      compilation_database.commands.size(),
+                      compilation_database.commands[command_index]
+                          .project_file});
+        };
     }
+    auto translation_units = detail::run_ordered_extraction_scheduler(
+        compilation_database.commands.size(), job_count,
+        std::thread::hardware_concurrency(), scheduled_progress,
+        [&](std::size_t command_index) {
+            return extract_translation_unit(
+                compilation_database,
+                compilation_database.commands[command_index], query_service);
+        });
     return compose_extraction_results(std::move(translation_units));
 }
 

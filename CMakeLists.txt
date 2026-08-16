@@ -144,6 +144,8 @@ target_link_libraries(scalps_clang INTERFACE clang-cpp LLVM)
 add_library(scalps_sqlite INTERFACE)
 target_link_libraries(scalps_sqlite INTERFACE SQLite::SQLite3)
 
+find_package(Threads REQUIRED)
+
 add_library(scalps_core STATIC
     src/cli.cxx
     src/compilation_database.cxx
@@ -175,6 +177,7 @@ target_link_libraries(scalps_core PRIVATE
     scalps_clang
     scalps_jsoncpp
     scalps_sqlite
+    Threads::Threads
 )
 
 add_executable(scalps

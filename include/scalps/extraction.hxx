@@ -145,9 +145,13 @@ TranslationUnitExtractionResult extract_translation_unit(
 ExtractionResult compose_extraction_results(
     std::vector<TranslationUnitExtractionResult> translation_units);
 
+// Extract all accepted commands. job_count 1 preserves sequential execution;
+// zero selects at least one available hardware thread. Parallel progress
+// callbacks are serialized but may run on worker threads.
 ExtractionResult extract_definitions(
     const LoadedCompilationDatabase &compilation_database,
     const ExtractionProgressCallback &progress = {},
-    CompilerQueryService *query_service = nullptr);
+    CompilerQueryService *query_service = nullptr,
+    std::size_t job_count = 1);
 
 } // namespace scalps

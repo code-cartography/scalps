@@ -32,8 +32,6 @@ message(STATUS
     "Test compiler query-driver allowlist: ${SCALPS_TEST_QUERY_DRIVER}"
 )
 
-find_package(Threads REQUIRED)
-
 add_test(
     NAME scalps_commit_message
     COMMAND sh
