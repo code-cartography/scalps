@@ -32,6 +32,8 @@ message(STATUS
     "Test compiler query-driver allowlist: ${SCALPS_TEST_QUERY_DRIVER}"
 )
 
+find_package(Threads REQUIRED)
+
 add_test(
     NAME scalps_commit_message
     COMMAND sh
@@ -79,6 +81,22 @@ add_test(
         ${SCALPS_TEST_QUERY_DRIVER}
 )
 
+add_executable(scalps_extraction_scheduler_test
+    extraction_scheduler_test.cxx
+)
+target_include_directories(scalps_extraction_scheduler_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+target_link_libraries(scalps_extraction_scheduler_test PRIVATE
+    scalps_core
+    Threads::Threads
+)
+
+add_test(
+    NAME scalps_extraction_scheduler
+    COMMAND scalps_extraction_scheduler_test
+)
+
 add_executable(scalps_merge_test
     merge_test.cxx
 )
@@ -99,8 +117,6 @@ add_test(
     COMMAND scalps_compilation_database_test
         ${CMAKE_CURRENT_BINARY_DIR}/compilation-database-test
 )
-
-find_package(Threads REQUIRED)
 
 add_executable(scalps_query_driver_test
     query_driver_test.cxx
