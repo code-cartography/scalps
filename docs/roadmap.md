@@ -212,6 +212,69 @@ Failing fast avoids introducing another untracked long-running command session. 
 - The skill cannot mistake a yielded indexing process for a completed one.
 - Full build, targeted concurrency tests, and the complete `ctest` suite pass.
 
+## Parallel extraction
+
+Indexing currently parses translation units one at a time. On this repository, a clean full rebuild spends about 52 seconds extracting 43 independent translation units, making frontend parsing the main indexing bottleneck.
+
+Each translation-unit extraction already owns its compilation database, Clang frontend, matchers, diagnostics, and dependency capture. Parallel extraction should preserve that isolation boundary and add a bounded scheduler around the existing unit operation. Results must still be composed in compilation-command order so worker completion order cannot change counters, appearances, origins, dependencies, command indexes, exclusions, or diagnostics.
+
+The public library remains sequential by default. A job count of zero selects at least one available hardware thread, while a positive count is capped by the number of commands. The command line will use automatic selection by default and offer an explicit one-job escape hatch for lower memory use. Empty, single-command, and one-job inputs should take a direct sequential path without starting worker threads.
+
+The scheduler claims command indexes and reports progress under one mutex, then runs each isolated extraction outside the mutex and stores its result at the claimed index. Workers must keep claiming work after an unexpected unit or progress-callback exception. After every worker joins, the scheduler reports the exception for the lowest command index. Failure while creating threads must stop further claims and join every thread that was already created.
+
+`CompilerQueryService` must be safe for concurrent callers before the worker pool reaches production. Its successful and failed caches and process-start counter require synchronization, and equal query keys must not launch duplicate probes. Because a cache miss forks a query process while extraction workers exist, every C++ value and raw argument pointer needed by the child must be prepared before `fork()`. The child may perform only the audited descriptor, directory, `exec`, and `_exit` operations.
+
+`clang::tooling::AllTUsToolExecutor` is not suitable for this work. It assumes a shared compilation database and does not preserve scalps' prepared driver-query arguments, per-unit dependency capture, diagnostics, progress contract, or incremental subset database. A fallback that serializes every `tool.run(...)` call also does not complete this phase because AST parsing must actually overlap.
+
+This phase does not add preamble or module reuse, narrow the matcher set, change incremental FTS updates, alter the schema, extractor, or ranking versions, modify the refresh lock, or add an automatic RAM-based job limit. Existing completeness checks, incremental reuse, query-driver behavior, atomic publication, and the exclusive refresh lock remain unchanged.
+
+### Sessions and commits
+
+#### Session 1: concurrency foundations
+
+1. `Stage parallel extraction`
+   - Record the bottleneck, isolated unit boundary, deterministic ordering, worker-pool contract, query-process prerequisite, rejected alternatives, and non-goals.
+2. `Make compiler queries safe after fork`
+   - Prepare all child-used argument storage before `fork()` and test process launch while unrelated threads are alive.
+3. `Make the compiler query cache thread-safe`
+   - Synchronize successful and failed cache access plus process-start accounting, and cover concurrent successful, failed, and unauthorized queries.
+4. `Add an ordered extraction scheduler`
+   - Add a private injectable scheduler with bounded workers, ordered progress, deterministic exception selection, and guaranteed joins, plus focused scheduler tests.
+5. `Extract translation units on the worker pool`
+   - Add the library job-count parameter, connect the scheduler to unit extraction, and link thread support from the core library in test and non-test builds.
+
+#### Session 2: extraction identity and incremental indexing
+
+1. `Cover parallel extraction identity`
+   - Compare complete extraction results across sequential, fixed parallel, and automatic job counts, including malformed and response-file failures.
+2. `Use the extraction pool for incremental updates`
+   - Replace the duplicate incremental loop with pooled extraction over the ordered subset database while preserving all subset metadata.
+3. `Cover parallel incremental publication`
+   - Exercise every replacement class in parallel and preserve the prior complete generation after failed extraction.
+
+#### Session 3: command line and user contract
+
+1. `Expose --jobs on index`
+   - Add index-only `--jobs N` and `-j N` parsing, automatic CLI selection, validation, and explicit rejection by other commands.
+2. `Cover --jobs command behavior`
+   - Test valid, repeated, missing, malformed, zero, negative, overflow, and out-of-scope uses, then compare indexes from sequential, parallel, and automatic runs.
+3. `Document parallel extraction`
+   - Document automatic jobs, the sequential escape hatch, ordered progress, memory scaling, and unchanged no-op, completeness, lock, and publication behavior.
+
+### Acceptance criteria
+
+- Two requested workers demonstrably overlap unit operations, while empty, single-command, and one-worker inputs start no worker threads.
+- Job counts zero and greater than one produce the same complete extraction result as sequential extraction.
+- Progress is reported once per command in compilation-command order.
+- Concurrent compiler-query callers execute each successful key's process pair once and replay one cached failure without another process.
+- No C++ allocation or locking remains in the query child between `fork()` and `execv()`.
+- Unexpected worker failures join all threads and select the lowest failing command index.
+- `scalps index` defaults to automatic jobs, and `--jobs 1` preserves sequential extraction.
+- `status`, `search`, and `context` reject both jobs option spellings.
+- Incremental completeness, refresh locking, failure preservation, and atomic publication remain intact.
+- A non-test build configures and links with thread support owned by `scalps_core`.
+- Targeted tests and the complete test suite pass; supported ThreadSanitizer checks have no race in scalps code.
+
 ## Potential future enhancements 
 
 Current scalps roughly works like this:
