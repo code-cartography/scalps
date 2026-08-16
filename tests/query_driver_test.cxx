@@ -1,6 +1,7 @@
 #include "scalps/query_driver.hxx"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -8,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -299,6 +301,40 @@ void test_process_bounds(const fs::path &root) {
     expect(capture.exit_code == 7, "nonzero exit codes are preserved");
 }
 
+void test_process_launch_with_live_threads(const fs::path &root) {
+    const auto work = root / "threaded-process-work";
+    fs::create_directories(work);
+    const auto executable = work / "ok.sh";
+    write_executable(executable, "#!/bin/sh\nprintf 'threaded-launch\\n'\n");
+
+    std::atomic<bool> stop = false;
+    std::atomic<std::size_t> ready = 0;
+    std::vector<std::thread> unrelated_threads;
+    for (std::size_t index = 0; index < 4; ++index) {
+        unrelated_threads.emplace_back([&] {
+            ready.fetch_add(1, std::memory_order_release);
+            while (!stop.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+        });
+    }
+    while (ready.load(std::memory_order_acquire) != unrelated_threads.size()) {
+        std::this_thread::yield();
+    }
+
+    const auto capture = scalps::run_compiler_query_process(
+        executable, {executable.string()}, work, 5, 1 << 20);
+    stop.store(true, std::memory_order_release);
+    for (auto &thread : unrelated_threads) {
+        thread.join();
+    }
+
+    expect(capture.exit_code == 0,
+           "process launch succeeds while unrelated threads are alive");
+    expect(capture.output == "threaded-launch\n",
+           "multithreaded process launch captures output");
+}
+
 std::string fake_driver_script(const fs::path &log_file,
                                const fs::path &marker_file) {
     return "#!/bin/sh\n"
@@ -556,6 +592,7 @@ int main(int argc, char **argv) {
     test_query_key_construction();
     test_parse_and_builtin_removal(root / "parse");
     test_process_bounds(root / "process");
+    test_process_launch_with_live_threads(root / "threaded-process");
     test_query_service_security_and_cache(root / "service");
 
     std::cout << "query driver tests passed\n";

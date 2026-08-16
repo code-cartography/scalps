@@ -619,6 +619,16 @@ ProcessCapture run_compiler_query_process(
         return capture;
     }
 
+    std::vector<char *> argv;
+    argv.reserve(arguments.size() + 1);
+    for (const auto &argument : arguments) {
+        argv.push_back(const_cast<char *>(argument.c_str()));
+    }
+    argv.push_back(nullptr);
+    char *const *const argv_data = argv.data();
+    const char *const program_path = program.c_str();
+    const char *const working_directory_path = working_directory.c_str();
+
     int pipe_fds[2] = {-1, -1};
     if (pipe(pipe_fds) != 0) {
         capture.exit_code = -1;
@@ -638,7 +648,7 @@ ProcessCapture run_compiler_query_process(
     }
 
     if (pid == 0) {
-        close_fd(pipe_fds[0]);
+        ::close(pipe_fds[0]);
         const int dev_null = ::open("/dev/null", O_RDONLY);
         if (dev_null < 0) {
             _exit(127);
@@ -659,17 +669,11 @@ ProcessCapture run_compiler_query_process(
             ::close(pipe_fds[1]);
         }
 
-        if (chdir(working_directory.c_str()) != 0) {
+        if (::chdir(working_directory_path) != 0) {
             _exit(127);
         }
 
-        std::vector<char *> argv;
-        argv.reserve(arguments.size() + 1);
-        for (const auto &argument : arguments) {
-            argv.push_back(const_cast<char *>(argument.c_str()));
-        }
-        argv.push_back(nullptr);
-        execv(program.c_str(), argv.data());
+        ::execv(program_path, argv_data);
         _exit(127);
     }
 

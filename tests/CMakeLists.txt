@@ -100,10 +100,12 @@ add_test(
         ${CMAKE_CURRENT_BINARY_DIR}/compilation-database-test
 )
 
+find_package(Threads REQUIRED)
+
 add_executable(scalps_query_driver_test
     query_driver_test.cxx
 )
-target_link_libraries(scalps_query_driver_test PRIVATE scalps_core)
+target_link_libraries(scalps_query_driver_test PRIVATE scalps_core Threads::Threads)
 
 add_test(
     NAME scalps_query_driver
@@ -150,7 +152,6 @@ add_test(
 add_executable(scalps_storage_test
     storage_test.cxx
 )
-find_package(Threads REQUIRED)
 target_link_libraries(scalps_storage_test PRIVATE scalps_core Threads::Threads)
 
 add_test(
