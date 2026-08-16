@@ -6,7 +6,7 @@
       "displayName": "Nix development",
       "description": "Configure with the Clang resource directory supplied by nix develop",
       "generator": "Unix Makefiles",
-      "binaryDir": "${sourceDir}/build",
+      "binaryDir": "${sourceDir}/build-nixos",
       "cacheVariables": {
         "SCALPS_CLANG_RESOURCE_DIRECTORY": "$env{SCALPS_CLANG_RESOURCE_DIRECTORY}"
       }

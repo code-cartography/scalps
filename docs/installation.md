@@ -51,7 +51,7 @@ cmake --build --preset nix
 ctest --preset nix
 ```
 
-The `nix` preset writes `build/compile_commands.json` and uses the Clang resource directory supplied by the development shell. The Nix package build runs the full test suite, including extraction through the build's compiler wrapper. For day-to-day indexing under Nix, `scalps index` and `scalps status` authorize exact `/nix/store/` compilers automatically when every compilation driver resolves there, or you can put `auto` in `.scalps/query-driver`. Run indexing from the project build environment (`nix develop` or equivalent) so package includes that wrappers inject from the environment are visible. See [Compiler configuration discovery](indexing.md#compiler-configuration-discovery).
+The `nix` preset writes `build-nixos/compile_commands.json`, keeping NixOS compiler and dependency paths separate from the openSUSE `build` tree when a checkout is shared between the two systems. It uses the Clang resource directory supplied by the development shell. The Nix package build runs the full test suite, including extraction through the build's compiler wrapper. For day-to-day indexing under Nix, use a separate index such as `.scalps/index-nixos.sqlite`; `scalps index` and `scalps status` authorize exact `/nix/store/` compilers automatically when every compilation driver resolves there, or you can put `auto` in `.scalps/query-driver`. Run indexing from the project build environment (`nix develop` or equivalent) so package includes that wrappers inject from the environment are visible. See [Compiler configuration discovery](indexing.md#compiler-configuration-discovery).
 
 ## User-local installation
 
