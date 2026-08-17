@@ -52,7 +52,8 @@ void print_help(std::ostream &output) {
     output << "Usage:\n"
               "  scalps index [--compile-commands <path>] "
               "[--project-root <path>] [--index <path>] "
-              "[--query-driver <pattern>]... [--full] [-v|--verbose]\n"
+              "[--query-driver <pattern>]... [-j <count>|--jobs <count>] "
+              "[--full] [-v|--verbose]\n"
               "  scalps status [--compile-commands <path>] "
               "[--project-root <path>] [--index <path>] "
               "[--query-driver <pattern>]...\n"
@@ -91,6 +92,8 @@ void print_help(std::ostream &output) {
               "index --full without query authorization.\n"
               "\n"
               "Index options:\n"
+              "  -j, --jobs <count>  Extract translation units with this "
+              "many jobs (default: available hardware threads).\n"
               "  --full  Rebuild without reusing translation-unit "
               "artifacts.\n"
               "  -v, --verbose  Include non-fatal indexing warnings and "
@@ -1035,6 +1038,7 @@ int run_index(const std::vector<std::string_view> &arguments,
     std::filesystem::path index{std::string(default_index)};
     std::filesystem::path project_root = working_directory;
     std::vector<std::string> query_driver_entries;
+    std::size_t job_count = 0;
     bool force_full = false;
     bool verbose = false;
 
@@ -1050,6 +1054,18 @@ int run_index(const std::vector<std::string_view> &arguments,
         }
         if (argument == "-v" || argument == "--verbose") {
             verbose = true;
+            continue;
+        }
+        if (argument == "-j" || argument == "--jobs") {
+            if (position + 1 >= arguments.size()) {
+                return report_error(error, std::string(argument) +
+                                               " requires a count");
+            }
+            const auto value = arguments[++position];
+            if (!parse_size(value, job_count) || job_count == 0) {
+                return report_error(error, "invalid index job count '" +
+                                               std::string(value) + "'");
+            }
             continue;
         }
         if (argument == "--compile-commands") {
@@ -1184,7 +1200,7 @@ int run_index(const std::vector<std::string_view> &arguments,
         if (update_plan.kind == IndexUpdateKind::incremental) {
             auto extracted = extract_incremental_replacements(
                 database, update_plan.incremental, error,
-                query_service_pointer, 0);
+                query_service_pointer, job_count);
             report_finalizing(error);
             report_extraction_diagnostics(error,
                                           extracted.result.diagnostics);
@@ -1262,7 +1278,7 @@ int run_index(const std::vector<std::string_view> &arguments,
             [&error](const auto &progress) {
                 report_extraction_progress(error, progress);
             },
-            query_service_pointer);
+            query_service_pointer, job_count);
         report_finalizing(error);
         report_extraction_diagnostics(error, extraction.diagnostics);
         if (verbose) {
@@ -1398,6 +1414,10 @@ int run_context(const std::vector<std::string_view> &arguments,
             print_help(output);
             return complete_status;
         }
+        if (argument == "-j" || argument == "--jobs") {
+            return report_error(error, "unknown context option '" +
+                                           std::string(argument) + "'");
+        }
         if (argument == "--index") {
             if (!read_option_value(arguments, position, index)) {
                 return report_error(error, "--index requires a path");
@@ -1529,6 +1549,10 @@ int run_search(const std::vector<std::string_view> &arguments,
         if (argument == "--help") {
             print_help(output);
             return complete_status;
+        }
+        if (argument == "-j" || argument == "--jobs") {
+            return report_error(error, "unknown search option '" +
+                                           std::string(argument) + "'");
         }
         if (argument == "--index") {
             if (!read_option_value(arguments, position, index)) {
