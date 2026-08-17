@@ -1,6 +1,6 @@
 foreach(required IN ITEMS SCALPS_EXECUTABLE SCALPS_INDEX_INSPECT
-                          SCALPS_INDEX_PREPARE SCALPS_CLI_JSON_CHECK
-                          PROJECT_VERSION QUERY_DRIVER)
+                          SCALPS_INDEX_COMPARE SCALPS_INDEX_PREPARE
+                          SCALPS_CLI_JSON_CHECK PROJECT_VERSION QUERY_DRIVER)
     if(NOT DEFINED ${required})
         message(FATAL_ERROR "${required} is required")
     endif()
@@ -172,6 +172,26 @@ function(require_json_search_failure description expected_error)
     endif()
 endfunction()
 
+function(require_invalid_jobs description expected_error)
+    run_scalps(result output error index ${ARGN})
+    require_equal("${result}" "2" "${description} exit status")
+    require_equal("${output}" "" "${description} stdout")
+    if(NOT error MATCHES "${expected_error}")
+        message(FATAL_ERROR "${description} stderr:\n${error}")
+    endif()
+endfunction()
+
+function(compare_indexes first second description)
+    execute_process(
+        COMMAND "${SCALPS_INDEX_COMPARE}" "${first}" "${second}"
+            "set line wrap mode" "find text in target"
+        RESULT_VARIABLE result
+        ERROR_VARIABLE error
+    )
+    require_equal("${result}" "0" "${description}")
+    require_equal("${error}" "" "${description} stderr")
+endfunction()
+
 function(remove_index_time output_variable input description)
     if(NOT "${input}" MATCHES
         "  elapsed time: [0-9]+\\.[0-9][0-9] seconds\n")
@@ -203,6 +223,14 @@ endif()
 if(NOT output MATCHES
     "-v, --verbose  Include non-fatal indexing warnings and detailed summaries")
     message(FATAL_ERROR "--help does not describe verbose indexing:\n${output}")
+endif()
+if(NOT output MATCHES
+    "-j, --jobs <count>  Extract translation units with this many jobs")
+    message(FATAL_ERROR "--help does not describe parallel indexing:\n${output}")
+endif()
+if(NOT output MATCHES "default: available hardware threads")
+    message(FATAL_ERROR
+        "--help does not describe automatic job selection:\n${output}")
 endif()
 if(NOT output MATCHES
     "Default completion reports refresh time and the index path")
@@ -244,6 +272,40 @@ if(NOT error MATCHES "unknown status option '--format'")
     message(FATAL_ERROR "JSON status option error:\n${error}")
 endif()
 
+require_invalid_jobs("missing long jobs value"
+    "--jobs requires a count" --jobs)
+require_invalid_jobs("missing short jobs value"
+    "-j requires a count" -j)
+execute_process(
+    COMMAND "${SCALPS_EXECUTABLE}" index --jobs ""
+    WORKING_DIRECTORY "${TEST_DIRECTORY}"
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error
+)
+require_equal("${result}" "2" "empty jobs value exit status")
+require_equal("${output}" "" "empty jobs value stdout")
+if(NOT error MATCHES "invalid index job count ''")
+    message(FATAL_ERROR "empty jobs value stderr:\n${error}")
+endif()
+foreach(invalid_jobs IN ITEMS 0 -1 word 1.5 18446744073709551616)
+    require_invalid_jobs("invalid jobs value ${invalid_jobs}"
+        "invalid index job count '${invalid_jobs}'" --jobs "${invalid_jobs}")
+endforeach()
+
+foreach(command IN ITEMS status search context)
+    foreach(option IN ITEMS --jobs -j)
+        run_scalps(result output error "${command}" "${option}" 2)
+        require_equal("${result}" "2"
+            "${command} ${option} exit status")
+        require_equal("${output}" "" "${command} ${option} stdout")
+        if(NOT error MATCHES "unknown ${command} option '${option}'")
+            message(FATAL_ERROR
+                "${command} ${option} stderr:\n${error}")
+        endif()
+    endforeach()
+endforeach()
+
 run_scalps(result output error --version)
 require_equal("${result}" "0" "--version exit status")
 require_equal("${output}" "scalps ${PROJECT_VERSION}\n" "--version output")
@@ -276,6 +338,41 @@ execute_process(
 )
 require_equal("${inspect_result}" "0" "stored index inspection")
 require_equal("${inspect_error}" "" "stored index inspection stderr")
+
+set(sequential_index "${TEST_DIRECTORY}/sequential.sqlite")
+run_scalps(result output error index --jobs 1 --index sequential.sqlite)
+require_equal("${result}" "0" "one-job indexing exit status")
+if(NOT error MATCHES
+    "^Indexing 1/2: source.cxx\nIndexing 2/2: source_second.cxx\nFinalizing\\.\\.\\.\n")
+    message(FATAL_ERROR "one-job extraction progress:\n${error}")
+endif()
+
+set(parallel_index "${TEST_DIRECTORY}/parallel.sqlite")
+run_scalps(result output error index --jobs 2 --index parallel.sqlite)
+require_equal("${result}" "0" "parallel indexing exit status")
+if(NOT error MATCHES
+    "^Indexing 1/2: source.cxx\nIndexing 2/2: source_second.cxx\nFinalizing\\.\\.\\.\n")
+    message(FATAL_ERROR "parallel extraction progress:\n${error}")
+endif()
+
+set(short_jobs_index "${TEST_DIRECTORY}/short-jobs.sqlite")
+run_scalps(result output error index -j 2 --index short-jobs.sqlite)
+require_equal("${result}" "0" "short jobs indexing exit status")
+
+run_scalps(result output error index --jobs 1 -j 2)
+require_equal("${result}" "0" "repeated jobs indexing exit status")
+require_equal("${output}"
+    "Index unchanged: ${TEST_DIRECTORY}/.scalps/index.sqlite\n"
+    "repeated jobs indexing output")
+require_equal("${error}" "" "repeated jobs indexing stderr")
+
+compare_indexes("${sequential_index}"
+    "${TEST_DIRECTORY}/.scalps/index.sqlite"
+    "automatic and one-job index comparison")
+compare_indexes("${sequential_index}" "${parallel_index}"
+    "parallel and one-job index comparison")
+compare_indexes("${sequential_index}" "${short_jobs_index}"
+    "short jobs and one-job index comparison")
 
 foreach(verbose_option IN ITEMS --verbose -v)
     run_scalps(result output error index --full "${verbose_option}")

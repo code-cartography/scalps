@@ -326,6 +326,7 @@ add_test(
     COMMAND ${CMAKE_COMMAND}
         -DSCALPS_EXECUTABLE=$<TARGET_FILE:scalps>
         -DSCALPS_INDEX_INSPECT=$<TARGET_FILE:scalps_cli_index_inspect>
+        -DSCALPS_INDEX_COMPARE=$<TARGET_FILE:scalps_cli_index_compare>
         -DSCALPS_INDEX_PREPARE=$<TARGET_FILE:scalps_cli_index_prepare>
         -DSCALPS_CLI_JSON_CHECK=$<TARGET_FILE:scalps_cli_json_check>
         -DPROJECT_VERSION=${PROJECT_VERSION}
