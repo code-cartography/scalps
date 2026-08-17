@@ -702,7 +702,7 @@ struct IncrementalExtraction {
 IncrementalExtraction extract_incremental_replacements(
     const LoadedCompilationDatabase &database,
     const IncrementalUpdatePlan &plan, std::ostream &error,
-    CompilerQueryService *query_service) {
+    CompilerQueryService *query_service, std::size_t job_count) {
     using CommandIdentity = std::pair<std::string, std::string>;
     std::set<CommandIdentity> requested;
     for (const auto &identity : plan.reextract) {
@@ -729,18 +729,12 @@ IncrementalExtraction extract_incremental_replacements(
     }
     extracted.database.total_command_count = extracted.database.commands.size();
 
-    std::vector<TranslationUnitExtractionResult> unit_results;
-    unit_results.reserve(extracted.database.commands.size());
-    for (std::size_t position = 0;
-         position < extracted.database.commands.size(); ++position) {
-        const auto &command = extracted.database.commands[position];
-        report_extraction_progress(
-            error, {position + 1, extracted.database.commands.size(),
-                    command.project_file});
-        unit_results.push_back(
-            extract_translation_unit(database, command, query_service));
-    }
-    extracted.result = compose_extraction_results(std::move(unit_results));
+    extracted.result = extract_definitions(
+        extracted.database,
+        [&error](const auto &progress) {
+            report_extraction_progress(error, progress);
+        },
+        query_service, job_count);
     const auto manifest = make_input_manifest(extracted.database,
                                               extracted.result, query_service);
     const auto artifacts = make_translation_unit_artifacts(
@@ -1190,7 +1184,7 @@ int run_index(const std::vector<std::string_view> &arguments,
         if (update_plan.kind == IndexUpdateKind::incremental) {
             auto extracted = extract_incremental_replacements(
                 database, update_plan.incremental, error,
-                query_service_pointer);
+                query_service_pointer, 0);
             report_finalizing(error);
             report_extraction_diagnostics(error,
                                           extracted.result.diagnostics);
