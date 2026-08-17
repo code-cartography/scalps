@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -484,7 +485,48 @@ void test_concurrent_query_cache(const fs::path &root) {
     const auto log = work / "driver.log";
     const auto marker = work / "driver.cwd";
     const auto driver = work / "allowed" / "bin" / "driver";
-    write_executable(driver, fake_driver_script(log, marker));
+    const auto c_started = work / "c.started";
+    const auto cxx_started = work / "cxx.started";
+    const auto release = work / "release";
+    write_executable(
+        driver,
+        "#!/bin/sh\n"
+        "printf '%s\\n' \"$0 $*\" >> '" +
+            log.string() +
+            "'\n"
+            "pwd > '" +
+            marker.string() +
+            "'\n"
+            "previous=\n"
+            "language=\n"
+            "for arg in \"$@\"; do\n"
+            "  if [ \"$arg\" = '-print-file-name=include' ]; then\n"
+            "    printf '%s\\n' '/builtin/include'\n"
+            "    exit 0\n"
+            "  fi\n"
+            "  if [ \"$previous\" = '-x' ]; then language=$arg; fi\n"
+            "  previous=$arg\n"
+            "done\n"
+            "if [ \"$language\" = 'c' ]; then\n"
+            "  : > '" +
+            c_started.string() +
+            "'\n"
+            "else\n"
+            "  : > '" +
+            cxx_started.string() +
+            "'\n"
+            "fi\n"
+            "while [ ! -e '" +
+            release.string() +
+            "' ]; do sleep 0.01; done\n"
+            "cat <<'EOF'\n"
+            "Target: x86_64-unknown-linux-gnu\n"
+            "#include <...> search starts here:\n"
+            " /sys/include\n"
+            " /builtin/include\n"
+            " /usr/include\n"
+            "End of search list.\n"
+            "EOF\n");
     const auto patterns = std::vector<scalps::QueryDriverPattern>{
         scalps::parse_query_driver_pattern(
             (work / "allowed" / "**").generic_string()),
@@ -521,6 +563,17 @@ void test_concurrent_query_cache(const fs::path &root) {
         std::this_thread::yield();
     }
     start.store(true, std::memory_order_release);
+
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while ((!fs::exists(c_started) || !fs::exists(cxx_started)) &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    const bool distinct_keys_started_together =
+        fs::exists(c_started) && fs::exists(cxx_started);
+    std::ofstream(release) << "continue\n";
+
     for (auto &thread : threads) {
         thread.join();
     }
@@ -538,6 +591,8 @@ void test_concurrent_query_cache(const fs::path &root) {
     }
     expect(service.execution_count() == 4,
            "each distinct successful key starts one process pair");
+    expect(distinct_keys_started_together,
+           "distinct query keys run concurrently");
 }
 
 void test_concurrent_failed_and_unauthorized_queries(const fs::path &root) {

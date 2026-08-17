@@ -867,7 +867,7 @@ CompilerQueryService::run_query(const CompilerQueryKey &key) {
     }
     probe_arguments.emplace_back("-");
 
-    ++execution_count_;
+    execution_count_.fetch_add(1, std::memory_order_relaxed);
     const auto probe = run_compiler_query_process(
         key.resolved_driver, probe_arguments, key.working_directory);
     if (probe.timed_out) {
@@ -893,7 +893,7 @@ CompilerQueryService::run_query(const CompilerQueryKey &key) {
         key.resolved_driver.string(),
         "-print-file-name=include",
     };
-    ++execution_count_;
+    execution_count_.fetch_add(1, std::memory_order_relaxed);
     const auto builtin_probe = run_compiler_query_process(
         key.resolved_driver, builtin_arguments, key.working_directory);
     if (builtin_probe.timed_out || builtin_probe.output_truncated) {
@@ -920,29 +920,35 @@ CompilerQueryService::query(const CompilerQueryKey &key) {
         return std::nullopt;
     }
 
-    const auto cache_key = key.fingerprint();
-    std::lock_guard<std::mutex> lock(cache_mutex_);
-    if (const auto found = cache_.find(cache_key); found != cache_.end()) {
-        return found->second;
-    }
-    if (const auto failed = failure_cache_.find(cache_key);
-        failed != failure_cache_.end()) {
-        throw QueryDriverError(failed->second);
+    std::promise<CompilerQueryResult> promise;
+    std::shared_future<CompilerQueryResult> future;
+    bool launch_query = false;
+    {
+        const auto cache_key = key.fingerprint();
+        std::lock_guard<std::mutex> lock(cache_mutex_);
+        if (const auto found = cache_.find(cache_key);
+            found != cache_.end()) {
+            future = found->second;
+        } else {
+            future = promise.get_future().share();
+            cache_.emplace(cache_key, future);
+            launch_query = true;
+        }
     }
 
-    try {
-        auto result = run_query(key);
-        cache_.emplace(cache_key, result);
-        return result;
-    } catch (const QueryDriverError &error) {
-        failure_cache_.emplace(cache_key, error.what());
-        throw;
+    if (launch_query) {
+        try {
+            promise.set_value(run_query(key));
+        } catch (...) {
+            promise.set_exception(std::current_exception());
+        }
     }
+
+    return future.get();
 }
 
 std::size_t CompilerQueryService::execution_count() const {
-    std::lock_guard<std::mutex> lock(cache_mutex_);
-    return execution_count_;
+    return execution_count_.load(std::memory_order_relaxed);
 }
 
 } // namespace scalps

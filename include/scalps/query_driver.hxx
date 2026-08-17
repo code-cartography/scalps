@@ -1,7 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <filesystem>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -157,9 +159,9 @@ private:
     CompilerQueryResult run_query(const CompilerQueryKey &key);
 
     std::vector<QueryDriverPattern> patterns_;
-    std::unordered_map<std::string, CompilerQueryResult> cache_;
-    std::unordered_map<std::string, std::string> failure_cache_;
-    std::size_t execution_count_ = 0;
+    std::unordered_map<std::string,
+                       std::shared_future<CompilerQueryResult>> cache_;
+    std::atomic<std::size_t> execution_count_ = 0;
     mutable std::mutex cache_mutex_;
 };
 
