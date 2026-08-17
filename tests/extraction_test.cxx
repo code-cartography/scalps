@@ -27,6 +27,29 @@ void expect(bool condition, std::string_view message) {
     }
 }
 
+void expect_equal(const scalps::ExtractionResult &actual,
+                  const scalps::ExtractionResult &expected,
+                  std::string_view description) {
+    expect(actual.attempted_translation_units ==
+                   expected.attempted_translation_units &&
+               actual.successful_translation_units ==
+                   expected.successful_translation_units &&
+               actual.failed_translation_units ==
+                   expected.failed_translation_units &&
+               actual.ignored_compiler_generated_definitions ==
+                   expected.ignored_compiler_generated_definitions &&
+               actual.ignored_template_instantiations ==
+                   expected.ignored_template_instantiations &&
+               actual.excluded_macro_generated_definitions ==
+                   expected.excluded_macro_generated_definitions &&
+               actual.skipped_definitions == expected.skipped_definitions &&
+               actual.appearances == expected.appearances &&
+               actual.dependencies == expected.dependencies &&
+               actual.exclusions == expected.exclusions &&
+               actual.diagnostics == expected.diagnostics,
+           description);
+}
+
 std::string read_file(const fs::path &path) {
     std::ifstream input(path, std::ios::binary);
     expect(input.good(), "fixture source can be opened");
@@ -364,41 +387,43 @@ void test_translation_unit_extraction(
            "each unit result includes its command source dependency");
 }
 
-void test_composed_extraction(
+scalps::ExtractionResult independently_extract(
     const scalps::LoadedCompilationDatabase &database,
-    const scalps::ExtractionResult &full_result,
     scalps::CompilerQueryService *query_service) {
     std::vector<scalps::TranslationUnitExtractionResult> translation_units;
     for (const auto &command : database.commands) {
         translation_units.push_back(
             scalps::extract_translation_unit(database, command, query_service));
     }
-    const auto composed =
-        scalps::compose_extraction_results(std::move(translation_units));
+    return scalps::compose_extraction_results(std::move(translation_units));
+}
 
-    expect(composed.attempted_translation_units ==
-                   full_result.attempted_translation_units &&
-               composed.successful_translation_units ==
-                   full_result.successful_translation_units &&
-               composed.failed_translation_units ==
-                   full_result.failed_translation_units &&
-               composed.ignored_compiler_generated_definitions ==
-                   full_result.ignored_compiler_generated_definitions &&
-               composed.ignored_template_instantiations ==
-                   full_result.ignored_template_instantiations &&
-               composed.excluded_macro_generated_definitions ==
-                   full_result.excluded_macro_generated_definitions &&
-               composed.skipped_definitions ==
-                   full_result.skipped_definitions,
-           "composed extraction preserves project counters");
-    expect(composed.appearances == full_result.appearances,
-           "composed extraction preserves appearance order and origins");
-    expect(composed.dependencies == full_result.dependencies,
-           "composed extraction preserves dependency order and command indexes");
-    expect(composed.exclusions == full_result.exclusions,
-           "composed extraction preserves project exclusion deduplication");
-    expect(composed.diagnostics == full_result.diagnostics,
-           "composed extraction preserves diagnostic order");
+scalps::ExtractionResult test_parallel_extraction_identity(
+    const scalps::LoadedCompilationDatabase &database,
+    scalps::CompilerQueryService *query_service) {
+    const auto expected = independently_extract(database, query_service);
+    const auto sequential =
+        scalps::extract_definitions(database, {}, query_service, 1);
+    const auto parallel =
+        scalps::extract_definitions(database, {}, query_service, 2);
+    const auto oversized =
+        scalps::extract_definitions(database, {}, query_service, 4);
+    const auto automatic =
+        scalps::extract_definitions(database, {}, query_service, 0);
+    const auto repeated =
+        scalps::extract_definitions(database, {}, query_service, 2);
+
+    expect_equal(sequential, expected,
+                 "sequential extraction matches independent composition");
+    expect_equal(parallel, expected,
+                 "parallel extraction preserves every result field");
+    expect_equal(oversized, expected,
+                 "worker counts above the command count preserve results");
+    expect_equal(automatic, expected,
+                 "automatic worker selection preserves results");
+    expect_equal(repeated, parallel,
+                 "repeated parallel extraction preserves result order");
+    return sequential;
 }
 
 void test_parse_failure(const scalps::CompilationCommand &valid_command,
@@ -420,35 +445,41 @@ void test_parse_failure(const scalps::CompilationCommand &valid_command,
          {}});
     database.commands.push_back(valid_command);
 
-    std::vector<scalps::ExtractionProgress> progress;
+    std::vector<scalps::ExtractionProgress> sequential_progress;
+    const auto sequential = scalps::extract_definitions(
+        database,
+        [&sequential_progress](const auto &update) {
+            sequential_progress.push_back(update);
+        },
+        query_service, 1);
+    std::vector<scalps::ExtractionProgress> parallel_progress;
     const auto result = scalps::extract_definitions(
         database,
-        [&progress](const auto &update) { progress.push_back(update); },
-        query_service);
-    std::vector<scalps::TranslationUnitExtractionResult> translation_units;
-    for (const auto &command : database.commands) {
-        translation_units.push_back(
-            scalps::extract_translation_unit(database, command, query_service));
-    }
+        [&parallel_progress](const auto &update) {
+            parallel_progress.push_back(update);
+        },
+        query_service, 2);
     const auto independently_composed =
-        scalps::compose_extraction_results(std::move(translation_units));
-    expect(progress.size() == 2 && progress[0].translation_unit == 1 &&
+        independently_extract(database, query_service);
+    const auto ordered_progress = [&](const auto &progress) {
+        return progress.size() == 2 && progress[0].translation_unit == 1 &&
                progress[0].translation_unit_count == 2 &&
                progress[0].project_file == "tests/fixtures/malformed.cxx" &&
                progress[1].translation_unit == 2 &&
                progress[1].translation_unit_count == 2 &&
-               progress[1].project_file == valid_command.project_file,
-           "progress reports every translation unit in processing order");
+               progress[1].project_file == valid_command.project_file;
+    };
+    expect(ordered_progress(sequential_progress) &&
+               ordered_progress(parallel_progress),
+           "sequential and parallel progress follow command order");
+    expect_equal(sequential, independently_composed,
+                 "sequential failed extraction matches independent units");
+    expect_equal(result, independently_composed,
+                 "parallel failed extraction matches independent units");
     expect(result.attempted_translation_units == 2 &&
                result.successful_translation_units == 1 &&
                result.failed_translation_units == 1,
            "processing continues after a malformed translation unit");
-    expect(independently_composed.appearances == result.appearances &&
-               independently_composed.dependencies == result.dependencies &&
-               independently_composed.exclusions == result.exclusions &&
-               independently_composed.diagnostics == result.diagnostics,
-           "independent failed and successful unit results compose in command "
-           "and diagnostic order");
     expect(result.dependencies.size() == 1 &&
                result.dependencies.front().command_index == 1,
            "only successful translation units retain dependency inputs");
@@ -489,7 +520,12 @@ void test_response_file_failure(
         database.commands.front().arguments.begin() + 1,
         "@" + response_file.string());
 
-    const auto result = scalps::extract_definitions(database, {}, query_service);
+    const auto sequential =
+        scalps::extract_definitions(database, {}, query_service, 1);
+    const auto result =
+        scalps::extract_definitions(database, {}, query_service, 2);
+    expect_equal(result, sequential,
+                 "parallel response-file failure preserves ordered results");
     std::error_code ignored;
     fs::remove(response_file, ignored);
     expect(result.attempted_translation_units == 2 &&
@@ -607,19 +643,9 @@ int main(int argc, char **argv) {
     const auto database = fixture_database(compile_commands, project_root);
     test_translation_unit_extraction(database, &query_service);
     const auto result =
-        scalps::extract_definitions(database, {}, &query_service);
-    test_composed_extraction(database, result, &query_service);
+        test_parallel_extraction_identity(database, &query_service);
     test_written_definitions(result, project_root);
     test_merged_definitions(result);
-
-    const auto repeated =
-        scalps::extract_definitions(database, {}, &query_service);
-    expect(result.appearances == repeated.appearances,
-           "repeated extraction returns definitions in stable order");
-    expect(result.diagnostics.size() == repeated.diagnostics.size(),
-           "repeated extraction returns a stable diagnostic count");
-    expect(result.dependencies == repeated.dependencies,
-           "repeated extraction returns dependencies in stable order");
 
     test_parse_failure(database.commands.front(), compiler, project_root,
                        &query_service);
