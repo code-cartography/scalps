@@ -7,11 +7,11 @@ This document describes how scalps chooses project definitions, builds a complet
 `scalps index` reads a compilation database, plans work against the prior complete generation, runs Clang only where required, merges repeated definitions across retained and newly extracted translation units, and replaces the SQLite index only when the complete run succeeds.
 
 ```text
-scalps index [--compile-commands <path>] [--project-root <path>] [--index <path>] [--query-driver <pattern>]... [--full] [-v|--verbose]
+scalps index [--compile-commands <path>] [--project-root <path>] [--index <path>] [--query-driver <pattern>]... [-j <count>|--jobs <count>] [--full] [-v|--verbose]
 scalps status [--compile-commands <path>] [--project-root <path>] [--index <path>] [--query-driver <pattern>]...
 ```
 
-The compilation database defaults to `build/compile_commands.json`. `--compile-commands` accepts either that JSON file or its containing directory. The project root defaults to the current working directory, and the output index defaults to `.scalps/index.sqlite` below that directory.
+The compilation database defaults to `build/compile_commands.json`. `--compile-commands` accepts either that JSON file or its containing directory. The project root defaults to the current working directory, and the output index defaults to `.scalps/index.sqlite` below that directory. Indexing uses the available hardware threads for extraction by default. `--jobs N` or `-j N` selects a positive job count explicitly; `--jobs 1` keeps extraction sequential.
 
 `--full` explicitly selects a clean rebuild and does not reuse translation-unit artifacts from an existing index. It is the stable comparison and recovery path for automatic incremental indexing. `-v` or `--verbose` prints non-fatal indexing warnings; they are hidden by default. With verbose indexing and `--query-driver`, scalps also prints the allowlist, each distinct resolved driver, its derived target and system includes, and how many accepted commands were authorized.
 
@@ -30,6 +30,16 @@ A normal indexing run matches current and stored commands by project-relative so
 A clean rebuild is selected for `--full`, an absent or suspect prior index, incompatible storage or artifact data, unavailable or incompatible manifest data, incomplete current compilation commands, unreadable dependencies, or freshness results that cannot support safe reuse. Precompiled-header and module options also require a clean rebuild because their complete dependency inputs are not yet recorded. An extractor-version change re-extracts every current command. A ranking-configuration-only change retains compatible raw artifacts and rebuilds the derived searchable rows.
 
 With `-v` or `--verbose`, the `Incremental work` summary reports counts for reusable, re-extracted, added, and removed translation units. Re-extracted counts cover matching commands whose command or recorded inputs changed; added commands are reported separately even though they also require extraction. When extraction runs, the summary reports its attempts and appearances. The final `Indexing summary` describes the complete candidate generation, including retained work, and its elapsed time is diagnostic rather than a performance guarantee. Without verbose, a successful update prints only `Refreshed in` and `Index written`.
+
+## Parallel extraction
+
+The default job count is the number of hardware threads reported by the system, with a minimum of one. The actual worker count is the smaller of the selected job count and the number of translation units that the update plan must extract. Empty and single-unit extraction sets do not start worker threads. An unchanged index performs no extraction and starts no workers.
+
+Each worker owns an independent Clang frontend, compilation command, diagnostic collector, and dependency capture. Multiple frontends can therefore hold their ASTs in memory at the same time. Peak extraction memory grows with the smaller of the job count and the number of selected translation units; use `--jobs 1` when memory is constrained.
+
+Progress is printed once for each selected compilation command, in compilation-command order, immediately before that unit begins extraction. A slow earlier unit may finish after a later unit, but completion order does not affect stored records or diagnostics. scalps composes all results in compilation-command order after every worker finishes.
+
+Parallel extraction does not change update planning, completeness checks, refresh locking, or publication. The index lock remains held for the entire extraction. A failed or incomplete run does not reach publication, and a successful complete generation is still installed with the same atomic replacement described below.
 
 ## Project boundary
 
@@ -109,7 +119,7 @@ Machine-readable search keeps the rule that failures leave stdout empty. A reade
 
 Errors, verbose warnings, and progress go to standard error. Default completion lines, verbose work and generation summaries, the successful index path, and `Index unchanged` go to standard output. Elapsed time uses a monotonic clock and covers compilation-database loading through the completed index write. For an incomplete run, it covers work through extraction and merging before scalps decides not to write an index.
 
-While extracting definitions, scalps writes the translation unit it is about to process to standard error and flushes the line immediately. The one-based position and total command count show overall progress, while the path identifies a translation unit if Clang takes unusually long to process it. After the last unit, it reports that finalization has begun:
+While extracting definitions, scalps writes each translation unit to standard error in compilation-command order and flushes the line immediately before its worker begins extraction. The one-based position and total command count show overall progress, while the path identifies a translation unit if Clang takes unusually long to process it. After every worker has finished, scalps reports that finalization has begun:
 
 ```text
 Indexing 1/2: src/editor.cxx

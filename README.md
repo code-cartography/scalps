@@ -79,7 +79,7 @@ scalps search "set line wrap mode"
 scalps context "Scintilla::Internal::Editor::SetWrapMode"
 ```
 
-By default, indexing reads `build/compile_commands.json`, treats the current directory as the project root, and writes `.scalps/index.sqlite`. `scalps status` checks whether the compilation commands or files used by that index have changed. Search reads the index and displays at most 10 definitions.
+By default, indexing reads `build/compile_commands.json`, treats the current directory as the project root, writes `.scalps/index.sqlite`, and extracts independent translation units using the available hardware threads. Pass `--jobs 1` for sequential extraction when lower peak memory use matters more than indexing speed. `scalps status` checks whether the compilation commands or files used by that index have changed. Search reads the index and displays at most 10 definitions.
 
 To index a different checkout or use explicit paths:
 
@@ -90,7 +90,7 @@ scalps search --index /tmp/scalpel-editor.sqlite --limit 5 "set line wrap mode"
 
 `--compile-commands` accepts either a `compile_commands.json` file or the directory containing it.
 
-`scalps index` plans the update automatically. It reports `Index unchanged` when every input is current, otherwise it reuses unaffected translation units and extracts only added, changed, or otherwise affected units. Default completion reports the refresh time and index path. Pass `-v` for the detailed work and generation summaries (reused, re-extracted, added, and removed translation units, extraction work, complete generation totals, and any compiler-query configuration).
+`scalps index` plans the update automatically. It reports `Index unchanged` when every input is current, otherwise it reuses unaffected translation units and extracts only added, changed, or otherwise affected units. `--jobs N` or `-j N` limits concurrent extraction to `N` jobs; the actual worker count cannot exceed the number of translation units selected for extraction. Default completion reports the refresh time and index path. Pass `-v` for the detailed work and generation summaries (reused, re-extracted, added, and removed translation units, extraction work, complete generation totals, and any compiler-query configuration).
 
 `scalps index --full` is the stable comparison and recovery switch. It requests a clean rebuild and ignores reusable translation-unit artifacts. A normal run also falls back to a clean rebuild when reuse cannot be proved safe, including a missing prior index, incompatible storage or artifact data, missing or incompatible manifest data, incomplete current commands, unreadable dependencies, and precompiled-header or module command modes whose complete inputs cannot yet be tracked.
 
