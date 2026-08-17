@@ -33,7 +33,7 @@ definitions using deterministic structural and lexical ranking.
 
 %files
 %license LICENSE
-%doc README.md
+%doc README.md CHANGELOG.md
 %{_bindir}/scalps
 
 %changelog

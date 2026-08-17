@@ -223,6 +223,7 @@ Use `scalps --help` for the complete command syntax and exit-status summary.
 
 ## Documentation
 
+- [Changelog](CHANGELOG.md)
 - [Indexing and index lifecycle](docs/indexing.md)
 - [Definition-aware source context](docs/context.md)
 - [Machine-readable search output](docs/machine-readable-output.md)
