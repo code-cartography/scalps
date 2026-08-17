@@ -16,6 +16,7 @@
 #include <clang/Tooling/Tooling.h>
 #include <llvm/ADT/SmallString.h>
 #include <llvm/ADT/SmallVector.h>
+#include <llvm/ADT/Statistic.h>
 #include <llvm/ADT/StringRef.h>
 #include <clang/AST/Decl.h>
 #include <clang/AST/DeclBase.h>
@@ -960,9 +961,18 @@ ExtractionResult extract_definitions(
                           .project_file});
         };
     }
+    const auto hardware_thread_count = std::thread::hardware_concurrency();
+    if (detail::effective_extraction_worker_count(
+            compilation_database.commands.size(), job_count,
+            hardware_thread_count) > 1) {
+        // LLVM lazily constructs its statistics registry and lock when a
+        // frontend first updates a statistic. Initialize both on the caller
+        // thread before frontends can reach that path concurrently.
+        static_cast<void>(llvm::GetStatistics());
+    }
     auto translation_units = detail::run_ordered_extraction_scheduler(
-        compilation_database.commands.size(), job_count,
-        std::thread::hardware_concurrency(), scheduled_progress,
+        compilation_database.commands.size(), job_count, hardware_thread_count,
+        scheduled_progress,
         [&](std::size_t command_index) {
             return extract_translation_unit(
                 compilation_database,
