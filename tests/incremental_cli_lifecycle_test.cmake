@@ -149,6 +149,32 @@ if(NOT error MATCHES "Finalizing\\.\\.\\.")
 endif()
 require_old_index_searchable("missing dependency preserves index")
 
+set(scenario "parallel extraction failure")
+reset_fixture(parallel_failure)
+write_commands("")
+build_baseline()
+file(APPEND "${project_directory}/shared.hxx"
+    "namespace fixture { inline int unpublishedValue() { return 8; } }\n")
+file(WRITE "${project_directory}/first.cxx"
+    "namespace fixture { int broken( { return 0; } }\n")
+run_scalps(result output error index -v --project-root .)
+require_equal("${result}" "1" "parallel extraction failure status")
+if(NOT output MATCHES
+       "extraction attempts: 1 successful, 1 failed of 2" OR
+   NOT error MATCHES "Indexing 1/2: first.cxx" OR
+   NOT error MATCHES "Indexing 2/2: second.cxx" OR
+   NOT error MATCHES "indexing was incomplete; no index was written")
+    message(FATAL_ERROR
+        "parallel extraction failure result:\n${output}\n${error}")
+endif()
+require_old_index_searchable("parallel failure preserves index")
+run_scalps(result output error search --limit 1 unpublishedValue)
+require_equal("${result}" "0" "parallel unpublished search status")
+if(output MATCHES "fixture::unpublishedValue")
+    message(FATAL_ERROR
+        "parallel failure published a successful sibling:\n${output}")
+endif()
+
 set(scenario "response file expansion failure")
 reset_fixture(response_file_failure)
 set(response_file "${project_directory}/options.rsp")

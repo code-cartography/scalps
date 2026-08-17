@@ -188,10 +188,14 @@ set(common
     "\"clang++\",\"-std=c++17\",\"-I${project_directory}\",\"-I${external_directory}\"")
 write_commands(
     "${common},\"-DMODE=2\",\"-c\",\"first.cxx\""
-    "${common},\"-DMODE=1\",\"-c\",\"second.cxx\"")
+    "${common},\"-DMODE=2\",\"-c\",\"second.cxx\"")
 run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "compile option change exit status")
-require_incremental_counts("${output}" 1 1 0 0 "compile option change")
+require_incremental_counts("${output}" 0 2 0 0 "compile option change")
+if(NOT error MATCHES "Indexing 1/2: first.cxx" OR
+   NOT error MATCHES "Indexing 2/2: second.cxx")
+    message(FATAL_ERROR "compile option extraction set:\n${error}")
+endif()
 compare_with_full("compile option change" firstValue sharedValue)
 
 set(scenario "new and removed commands")
@@ -200,6 +204,8 @@ use_standard_commands()
 build_baseline()
 file(WRITE "${project_directory}/third.cxx"
     "namespace fixture { int thirdValue() { return 3; } }\n")
+file(WRITE "${project_directory}/fourth.cxx"
+    "namespace fixture { int fourthValue() { return 4; } }\n")
 set(common
     "\"clang++\",\"-std=c++17\",\"-I${project_directory}\",\"-I${external_directory}\"")
 set(first
@@ -208,27 +214,62 @@ set(second
     "{\"directory\":\"${project_directory}\",\"file\":\"second.cxx\",\"arguments\":[${common},\"-DMODE=1\",\"-c\",\"second.cxx\"]}")
 set(third
     "{\"directory\":\"${project_directory}\",\"file\":\"third.cxx\",\"arguments\":[${common},\"-DMODE=1\",\"-c\",\"third.cxx\"]}")
+set(fourth
+    "{\"directory\":\"${project_directory}\",\"file\":\"fourth.cxx\",\"arguments\":[${common},\"-DMODE=1\",\"-c\",\"fourth.cxx\"]}")
 file(WRITE "${project_directory}/build/compile_commands.json"
-    "[${first},${second},${third}]")
+    "[${first},${second},${third},${fourth}]")
 run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "new command exit status")
-require_incremental_counts("${output}" 2 0 1 0 "new command")
+require_incremental_counts("${output}" 2 0 2 0 "new command")
 run_scalps(result output error search --limit 1 thirdValue)
 if(NOT output MATCHES "fixture::thirdValue")
     message(FATAL_ERROR "new file search result:\n${output}")
 endif()
-compare_with_full("new command" thirdValue firstValue)
+run_scalps(result output error search --limit 1 fourthValue)
+if(NOT output MATCHES "fixture::fourthValue")
+    message(FATAL_ERROR "second new file search result:\n${output}")
+endif()
+compare_with_full("new commands" thirdValue fourthValue)
 file(WRITE "${project_directory}/build/compile_commands.json"
     "[${first},${third}]")
-file(REMOVE "${project_directory}/second.cxx")
+file(REMOVE "${project_directory}/second.cxx"
+            "${project_directory}/fourth.cxx")
 run_scalps(result output error index -v --project-root .)
 require_equal("${result}" "0" "removed command exit status")
-require_incremental_counts("${output}" 2 0 0 1 "removed command")
+require_incremental_counts("${output}" 2 0 0 2 "removed command")
 run_scalps(result output error search --limit 1 secondValue)
 if(output MATCHES "fixture::secondValue")
     message(FATAL_ERROR "deleted file definition remains:\n${output}")
 endif()
 compare_with_full("removed command" thirdValue secondValue)
+
+set(scenario "mixed parallel replacements")
+reset_fixture(mixed_replacements)
+use_standard_commands()
+build_baseline()
+file(APPEND "${project_directory}/shared.hxx"
+    "namespace fixture { inline int mixedShared() { return 5; } }\n")
+file(WRITE "${project_directory}/third.cxx"
+    "namespace fixture { int mixedAdded() { return 6; } }\n")
+set(common
+    "\"clang++\",\"-std=c++17\",\"-I${project_directory}\",\"-I${external_directory}\"")
+set(first
+    "{\"directory\":\"${project_directory}\",\"file\":\"first.cxx\",\"arguments\":[${common},\"-DMODE=1\",\"-c\",\"first.cxx\"]}")
+set(second
+    "{\"directory\":\"${project_directory}\",\"file\":\"second.cxx\",\"arguments\":[${common},\"-DMODE=2\",\"-c\",\"second.cxx\"]}")
+set(third
+    "{\"directory\":\"${project_directory}\",\"file\":\"third.cxx\",\"arguments\":[${common},\"-DMODE=1\",\"-c\",\"third.cxx\"]}")
+file(WRITE "${project_directory}/build/compile_commands.json"
+    "[${first},${second},${third}]")
+run_scalps(result output error index -v --project-root .)
+require_equal("${result}" "0" "mixed replacement exit status")
+require_incremental_counts("${output}" 0 2 1 0 "mixed replacement")
+if(NOT error MATCHES "Indexing 1/3: first.cxx" OR
+   NOT error MATCHES "Indexing 2/3: second.cxx" OR
+   NOT error MATCHES "Indexing 3/3: third.cxx")
+    message(FATAL_ERROR "mixed replacement extraction set:\n${error}")
+endif()
+compare_with_full("mixed replacement" mixedShared mixedAdded secondValue)
 
 set(scenario "multiple commands for one source")
 reset_fixture(multiple_commands)
