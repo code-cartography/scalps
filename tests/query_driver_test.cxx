@@ -7,12 +7,75 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <new>
+#include <pthread.h>
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
+
+namespace {
+
+std::atomic<bool> allocation_gate_enabled = false;
+pthread_mutex_t allocation_gate = PTHREAD_MUTEX_INITIALIZER;
+
+void lock_allocation_gate_before_fork() {
+    if (allocation_gate_enabled.load(std::memory_order_relaxed) &&
+        pthread_mutex_lock(&allocation_gate) != 0) {
+        std::abort();
+    }
+}
+
+void unlock_allocation_gate_in_parent() {
+    if (allocation_gate_enabled.load(std::memory_order_relaxed) &&
+        pthread_mutex_unlock(&allocation_gate) != 0) {
+        std::abort();
+    }
+}
+
+void *allocate_with_test_gate(std::size_t size) {
+    const bool gate_enabled =
+        allocation_gate_enabled.load(std::memory_order_relaxed);
+    if (gate_enabled && pthread_mutex_lock(&allocation_gate) != 0) {
+        std::abort();
+    }
+    void *const memory = std::malloc(size == 0 ? 1 : size);
+    if (gate_enabled && pthread_mutex_unlock(&allocation_gate) != 0) {
+        std::abort();
+    }
+    if (memory == nullptr) {
+        throw std::bad_alloc();
+    }
+    return memory;
+}
+
+} // namespace
+
+void *operator new(std::size_t size) {
+    return allocate_with_test_gate(size);
+}
+
+void *operator new[](std::size_t size) {
+    return allocate_with_test_gate(size);
+}
+
+void operator delete(void *memory) noexcept {
+    std::free(memory);
+}
+
+void operator delete[](void *memory) noexcept {
+    std::free(memory);
+}
+
+void operator delete(void *memory, std::size_t) noexcept {
+    std::free(memory);
+}
+
+void operator delete[](void *memory, std::size_t) noexcept {
+    std::free(memory);
+}
 
 namespace {
 
@@ -308,15 +371,30 @@ void test_process_launch_with_live_threads(const fs::path &root) {
     const auto executable = work / "ok.sh";
     write_executable(executable, "#!/bin/sh\nprintf 'threaded-launch\\n'\n");
 
+    // Keep the allocation gate locked in the child. Any C++ allocation there
+    // will block until the process timeout, while exec replaces the gate.
+    expect(pthread_atfork(lock_allocation_gate_before_fork,
+                          unlock_allocation_gate_in_parent, nullptr) == 0,
+           "the child-allocation test gate is installed");
+    allocation_gate_enabled.store(true, std::memory_order_relaxed);
+
     std::atomic<bool> stop = false;
     std::atomic<std::size_t> ready = 0;
+    std::atomic<std::size_t> allocation_operations = 0;
     std::vector<std::thread> unrelated_threads;
     for (std::size_t index = 0; index < 4; ++index) {
-        unrelated_threads.emplace_back([&] {
-            ready.fetch_add(1, std::memory_order_release);
-            while (!stop.load(std::memory_order_acquire)) {
-                std::this_thread::yield();
-            }
+        unrelated_threads.emplace_back([&, index] {
+            bool announced = false;
+            do {
+                std::vector<unsigned char> allocation(
+                    16 * 1024, static_cast<unsigned char>(index));
+                allocation_operations.fetch_add(
+                    allocation.front() + 1, std::memory_order_relaxed);
+                if (!announced) {
+                    ready.fetch_add(1, std::memory_order_release);
+                    announced = true;
+                }
+            } while (!stop.load(std::memory_order_acquire));
         });
     }
     while (ready.load(std::memory_order_acquire) != unrelated_threads.size()) {
@@ -329,11 +407,14 @@ void test_process_launch_with_live_threads(const fs::path &root) {
     for (auto &thread : unrelated_threads) {
         thread.join();
     }
+    allocation_gate_enabled.store(false, std::memory_order_relaxed);
 
     expect(capture.exit_code == 0,
            "process launch succeeds while unrelated threads are alive");
     expect(capture.output == "threaded-launch\n",
            "multithreaded process launch captures output");
+    expect(allocation_operations.load(std::memory_order_relaxed) > 0,
+           "unrelated threads allocate throughout process launch");
 }
 
 std::string fake_driver_script(const fs::path &log_file,
